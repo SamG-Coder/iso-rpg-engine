@@ -11,8 +11,7 @@
 @group(0) @binding(8) var<storage, read> speciesTable: array<Species>;
 @group(0) @binding(9) var<storage, read> visible: array<u32>;
 
-@group(1) @binding(0) var cardColour: texture_2d_array<f32>;
-@group(1) @binding(1) var cardSurface: texture_2d_array<f32>;
+@group(1) @binding(0) var<storage, read> tiles: array<u32>; // of one species, see tile.wgsl
 
 struct Pixel {
   @location(0) albedo: vec4f, // square-root encoded, leaf mask in alpha
@@ -76,9 +75,9 @@ struct Card {
   @builtin(position) clip: vec4f,
   @location(0) uv: vec2f,
   @location(1) height: f32, // toward the eye, relative to the focus plane
-  @location(2) @interpolate(flat) layer: u32,
-  @location(3) @interpolate(flat) level: u32,
-  @location(4) @interpolate(flat) depthRadius: f32,
+  @location(2) @interpolate(flat) heading: u32,
+  @location(3) @interpolate(flat) size: vec2f, // in texels
+  @location(4) @interpolate(flat) depth: vec2f, // the deepest, in texels, and the length of a texel
   @location(5) @interpolate(flat) tint: vec3f,
   @location(6) @interpolate(flat) salt: u32,
 }
@@ -119,13 +118,11 @@ fn cardVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index
     height += rise * view.toEye.y;
   }
 
-  // Cards line up with the screen, so one mip level is exact for the whole card.
-  let density = species.texelsPerMetre / (view.pixelsPerMetre * item.scale);
-  let level = u32(clamp(round(log2(density)), 0.0, species.levels - 1.0));
-  let layer = (u32(view.heading) + 8u - u32(item.heading)) % 8u;
+  let heading = (u32(view.heading) + 8u - u32(item.heading)) % 8u;
+  let density = species.texelsPerMetre;
   return Card(
-    clipPosition(point), uv, height, layer, level,
-    species.depthRadius * item.scale, leafTint(item.tint), scramble(id),
+    clipPosition(point), uv, height, heading, round((species.rect.zw - species.rect.xy) * density),
+    vec2f(species.depthRadius * density, item.scale / density), leafTint(item.tint), scramble(id),
   );
 }
 
@@ -133,12 +130,6 @@ struct CardPixel {
   @location(0) albedo: vec4f,
   @location(1) normal: vec4f,
   @builtin(frag_depth) depth: f32,
-}
-
-fn decodeNormal(e: vec2f) -> vec3f {
-  let p = e * 2.0 - 1.0;
-  let q = vec2f(p.x + p.y, p.x - p.y) * 0.5;
-  return normalize(vec3f(q, 1.0 - abs(q.x) - abs(q.y)));
 }
 
 // How see-through a plant is at a pixel. Only what rises in front of the character opens up, and
@@ -152,20 +143,25 @@ fn openingAt(pixel: vec2f, height: f32) -> f32 {
 
 @fragment
 fn cardFragment(in: Card) -> CardPixel {
-  let size = vec2f(textureDimensions(cardColour, in.level));
-  let texel = vec2u(clamp(in.uv * size, vec2f(0.0), size - 1.0));
-  let colour = textureLoad(cardColour, texel, in.layer, in.level);
+  let texel = vec2u(clamp(in.uv * in.size, vec2f(0.0), in.size - 1.0));
+  let across = vec2u(in.size) / TILE;
+  let tile = tiles[(in.heading * across.y + texel.y / TILE) * across.x + texel.x / TILE];
+  if (tile == 0u) { discard; }
+  let i = (texel.y % TILE) * TILE + texel.x % TILE;
+  let code = (tiles[tile + i / 4u] >> (i % 4u * 8u)) & 255u;
+  if (code == 0u) { discard; }
+  let seen = unpackTexel(code);
   // Coverage becomes a probability. Accumulated frames turn it back into clean edges.
   seed = scramble(u32(in.clip.x) + scramble(u32(in.clip.y) + scramble(u32(view.frame) ^ in.salt)));
-  if (colour.a <= random()) { discard; }
+  if (seen.coverage <= random()) { discard; }
 
-  let surface = textureLoad(cardSurface, texel, in.layer, in.level);
-  let bits = u32(surface.b * 255.0 + 0.5) * 256u + u32(surface.a * 255.0 + 0.5);
-  let height = in.height + (f32(bits >> 1u) / 32767.0 * 2.0 - 1.0) * in.depthRadius;
+  let first = tile + TEXEL_WORDS + seen.surface * SURFACE_WORDS;
+  let surface = unpackSurface(vec4u(tiles[first], tiles[first + 1u], tiles[first + 2u], tiles[first + 3u]), in.depth.x);
+  let place = placeInTile(texel);
+  let height = in.height + dot(place, surface.depth) * in.depth.y;
   if (random() < openingAt(in.clip.xy, height)) { discard; }
-  let leaf = f32(bits & 1u);
-  let n = decodeNormal(surface.rg);
-  let normal = view.right * n.x + view.up * n.y + view.toEye * n.z;
-  let albedo = colour.rgb * sqrt(mix(vec3f(1.0), in.tint, leaf));
-  return CardPixel(vec4f(albedo, leaf), vec4f(normal, height), toDepth(height));
+  let n = vec2f(dot(place, surface.normalX), dot(place, surface.normalY));
+  let normal = normalize(view.right * n.x + view.up * n.y + view.toEye * sqrt(max(1.0 - dot(n, n), 4e-4)));
+  let colour = mix(surface.dark, surface.bright, seen.blend) * sqrt(mix(vec3f(1.0), in.tint, surface.leaf));
+  return CardPixel(vec4f(colour, surface.leaf), vec4f(normal, height), toDepth(height));
 }

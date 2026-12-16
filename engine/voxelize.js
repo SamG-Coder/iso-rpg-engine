@@ -6,8 +6,13 @@ const SMALLEST_VOXEL = 0.03 // metres
 const ALPHA_CUTOFF = 0.43
 export const BLOCK = 8 // voxels. Bricks are whole blocks, and their bounds are stored in blocks
 
-// How far a ray may jump, in voxels. Three bits pick one. Keep in step with rays.wgsl
+const FILLED = 2 ** 31 // marks a block that is kept. Keep in step with rays.wgsl
+export const PLANK = 32 // blocks side by side
+
+// How far a ray may jump from an empty voxel, and from the near corner of an empty block. Both in
+// voxels. Three bits pick one. Keep in step with rays.wgsl
 const JUMPS = [1, 2, 3, 4, 6, 8, 12, 16]
+const STRIDES = [8, 10, 12, 14, 16, 24, 32, 38]
 
 const ceilTo = (value, step) => Math.ceil(value / step) * step
 
@@ -55,9 +60,10 @@ export function voxelize(parts, { min, max }) {
     for (let c = 0; c < 3; c++) texels[i * 4 + c] = 255 * Math.sqrt(Math.min(1, colour[i * 3 + c] / weight[i]))
     texels[i * 4 + 3] = Math.max(1, 255 * (1 - Math.exp(-blocked[i])))
   }
-  const blocks = occupiedBlocks(texels, dims)
-  storeJumps(texels, dims)
-  return { voxel, min, dims, texels, blocks }
+  const { jumps, strides } = emptyReach(texels, dims)
+  const words = new Uint32Array(texels.buffer)
+  for (let i = 0; i < count; i++) words[i] ||= jumps[i]
+  return { voxel, min, ...packBlocks(words, strides, dims) }
 }
 
 // Visits evenly spread points over every triangle that survive the alpha test.
@@ -103,46 +109,93 @@ function triangleArea(p, a, b, c) {
   return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2
 }
 
-// Coordinates of every block that holds at least one voxel, three numbers each.
-function occupiedBlocks(texels, dims) {
-  const [w, h, d] = dims
-  const [across, down] = [w / BLOCK, h / BLOCK]
-  const occupied = new Uint8Array(across * down * (d / BLOCK))
-  for (let z = 0, i = 3; z < d; z++)
-    for (let y = 0; y < h; y++) {
-      const row = across * ((y >> 3) + down * (z >> 3))
-      for (let x = 0; x < w; x++, i += 4) if (texels[i]) occupied[row + (x >> 3)] = 1
+// Three quarters of a tree's box are empty air. So only the blocks that hold something are kept, and
+// a directory says for every block of the box where it went, or how far a ray may jump from there.
+//   `size`       of the box in blocks
+//   `filled`     coordinates of the blocks that hold something, three numbers each
+//   `voxels`     of those blocks: colour and opacity, or jumps where empty. Blocks lie side by side
+//                in planks, ready to be copied into a 3D texture
+//   `directory`  FILLED plus the number of the block, or how far the emptiness reaches from it
+function packBlocks(words, strides, dims) {
+  const size = dims.map((length) => length / BLOCK)
+  const directory = strides
+  const filled = []
+  // Along a winding curve, so that blocks close to each other are stored close to each other.
+  for (const [x, y, z] of windingOrder(size)) {
+    if (!holdsSomething(words, dims, x, y, z)) continue
+    directory[x + size[0] * (y + size[1] * z)] = FILLED + filled.length / 3
+    filled.push(x, y, z)
+  }
+
+  const blocks = filled.length / 3
+  const voxels = new Uint32Array(Math.ceil(blocks / PLANK) * PLANK * BLOCK ** 3)
+  for (let b = 0; b < blocks; b++) {
+    const [x, y, z] = filled.slice(b * 3, b * 3 + 3).map((block) => block * BLOCK)
+    const start = Math.floor(b / PLANK) * PLANK * BLOCK ** 3 + (b % PLANK) * BLOCK
+    for (let line = 0; line < BLOCK ** 2; line++) {
+      const from = x + dims[0] * (y + (line % BLOCK) + dims[1] * (z + Math.floor(line / BLOCK)))
+      voxels.set(words.subarray(from, from + BLOCK), start + line * PLANK * BLOCK)
     }
-  const blocks = []
-  occupied.forEach((found, i) => {
-    if (found) blocks.push(i % across, Math.floor(i / across) % down, Math.floor(i / (across * down)))
-  })
-  return Uint8Array.from(blocks)
+  }
+  return { size, filled: Uint8Array.from(filled), voxels, directory }
 }
 
-// Empty voxels have no colour, so their 24 colour bits say how far a ray may jump: three bits
-// for each of the eight ways it can head. Every jump stays inside a cube known to be empty.
-function storeJumps(texels, [w, h, d]) {
-  // A border of open space around the brick saves bounds checks.
+// Coordinates whose bits are taken in turn from one counter: near in number means near in space.
+function* windingOrder([w, h, d]) {
+  for (let n = 0; n < 32 ** 3; n++) {
+    let [x, y, z] = [0, 0, 0]
+    for (let bit = 0; bit < 5; bit++) {
+      x |= ((n >> (bit * 3)) & 1) << bit
+      y |= ((n >> (bit * 3 + 1)) & 1) << bit
+      z |= ((n >> (bit * 3 + 2)) & 1) << bit
+    }
+    if (x < w && y < h && z < d) yield [x, y, z]
+  }
+}
+
+function holdsSomething(words, [w, h], bx, by, bz) {
+  for (let z = bz * BLOCK; z < (bz + 1) * BLOCK; z++)
+    for (let y = by * BLOCK; y < (by + 1) * BLOCK; y++) {
+      const row = w * (y + h * z) + bx * BLOCK
+      for (let x = 0; x < BLOCK; x++) if (words[row + x] >>> 24) return true // opacity
+    }
+  return false
+}
+
+// Says how far a ray may go without meeting anything: from every empty voxel, and from the near
+// corner of every block. Three bits for each of the eight ways it can head. Both stay inside a cube
+// known to be empty.
+function emptyReach(texels, [w, h, d]) {
+  const jumps = new Uint32Array(w * h * d)
+  const strides = new Uint32Array(jumps.length / BLOCK ** 3)
+  // A border of open space around the box saves bounds checks.
   const [row, slab] = [w + 2, (w + 2) * (h + 2)]
   const cube = new Uint8Array(slab * (d + 2))
-  const longest = JUMPS.at(-1)
-  const code = Uint8Array.from({ length: longest + 1 }, (_, size) => Math.max(0, JUMPS.findLastIndex((jump) => jump <= size)))
+  const longest = STRIDES.at(-1)
+  const [jumpCode, strideCode] = [JUMPS, STRIDES].map((lengths) =>
+    Uint8Array.from({ length: longest + 1 }, (_, size) =>
+      Math.max(
+        0,
+        lengths.findLastIndex((length) => length <= size),
+      ),
+    ),
+  )
 
   for (let octant = 0; octant < 8; octant++) {
     const [sx, sy, sz] = [1, 2, 4].map((bit) => (octant & bit ? 1 : -1))
     const [dx, dy, dz] = [sx, sy * row, sz * slab]
-    const [byte, shift] = [(octant * 3) >> 3, (octant * 3) & 7]
+    const nearX = sx > 0 ? 0 : BLOCK - 1
     cube.fill(longest)
     // The largest empty cube growing from a voxel is one more than the smallest of its neighbours'.
     for (let k = 0; k < d; k++)
       for (let j = 0; j < h; j++) {
         const [y, z] = [sy > 0 ? h - 1 - j : j, sz > 0 ? d - 1 - k : k]
+        const alongCorners = y % BLOCK === (sy > 0 ? 0 : BLOCK - 1) && z % BLOCK === (sz > 0 ? 0 : BLOCK - 1)
         let x = sx > 0 ? w - 1 : 0
         for (let i = 0; i < w; i++, x -= sx) {
-          const texel = (x + w * (y + h * z)) * 4
+          const cell = x + w * (y + h * z)
           const at = x + 1 + row * (y + 1) + slab * (z + 1)
-          if (texels[texel + 3]) {
+          if (texels[cell * 4 + 3]) {
             cube[at] = 0
             continue
           }
@@ -153,11 +206,15 @@ function storeJumps(texels, [w, h, d]) {
           if (cube[at + dx + dz] < size) size = cube[at + dx + dz]
           if (cube[at + dy + dz] < size) size = cube[at + dy + dz]
           if (cube[at + dx + dy + dz] < size) size = cube[at + dx + dy + dz]
-          cube[at] = size < longest ? size + 1 : longest
-          const bits = code[cube[at]] << shift
-          texels[texel + byte] |= bits
-          if (bits > 255) texels[texel + byte + 1] |= bits >> 8
+          if (size < longest) size++
+          cube[at] = size
+          jumps[cell] |= jumpCode[size] << (octant * 3)
+          if (alongCorners && x % BLOCK === nearX) {
+            const block = (x >> 3) + (w >> 3) * ((y >> 3) + (h >> 3) * (z >> 3))
+            strides[block] |= strideCode[size] << (octant * 3)
+          }
         }
       }
   }
+  return { jumps, strides }
 }

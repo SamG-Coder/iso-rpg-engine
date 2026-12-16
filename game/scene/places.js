@@ -220,5 +220,9 @@ export const FEATURE_REACH = 32 // metres from the middle that features may cove
 // The places whose features may reach into a square.
 export const placesNear = ([x, z], size) =>
   Object.values(PLACES).filter(
-    ({ at }) => at[0] > x - FEATURE_REACH && at[0] < x + size + FEATURE_REACH && at[1] > z - FEATURE_REACH && at[1] < z + size + FEATURE_REACH,
+    ({ at }) =>
+      at[0] > x - FEATURE_REACH &&
+      at[0] < x + size + FEATURE_REACH &&
+      at[1] > z - FEATURE_REACH &&
+      at[1] < z + size + FEATURE_REACH,
   )

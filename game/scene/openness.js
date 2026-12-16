@@ -39,7 +39,9 @@ const PATTERNS = {
     const [u, v] = [x * 0.94 + z * 0.342, z * 0.94 - x * 0.342]
     const bend = 9 * noise(x / 70, z / 70, 360)
     const [a, b] = [(u + bend) / 118, (v + bend) / 92]
-    return Math.min(Math.abs(a - Math.round(a)) * 118, Math.abs(b - Math.round(b)) * 92) + 3 * noise(x / 26, z / 26, 361)
+    return (
+      Math.min(Math.abs(a - Math.round(a)) * 118, Math.abs(b - Math.round(b)) * 92) + 3 * noise(x / 26, z / 26, 361)
+    )
   },
 }
 

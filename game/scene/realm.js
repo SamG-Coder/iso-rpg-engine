@@ -12,7 +12,6 @@ import { FIELD_TURF } from './species.js'
 const WORKERS = Math.max(1, Math.min(3, navigator.hardwareConcurrency - 2))
 const SLACK = 20 // metres the hero may stray from the middle of the window
 const GROW_AHEAD = 110 // metres beyond the window at which species start to grow
-const KEEP = 220 // metres beyond the window up to which they stay, if there is room
 
 const WATER = {
   // Brown woodland water: red and blue fade first. Tint is the colour of what floats in it.
@@ -70,7 +69,7 @@ export class Realm {
   // Call this every frame with the place of the hero.
   follow([x, z]) {
     const chunk = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`
-    if (chunk !== this.#lastChunk) this.#tend(x, z)
+    if (chunk !== this.#lastChunk) this.#lookAhead(x, z)
     this.#lastChunk = chunk
     if (this.#moving) return
     const { origin } = this.engine.world
@@ -81,12 +80,10 @@ export class Realm {
       .finally(() => (this.#moving = null))
   }
 
-  // Grows what lies ahead and frees what was left behind. The window may still lag behind the hero,
-  // so whatever grows in it counts as needed too.
-  #tend(x, z) {
-    const around = (metres) => windowAt(originFor(x, z), Math.ceil(metres / CHUNK))
-    const needed = this.#speciesOf([...around(GROW_AHEAD), ...windowAt(this.engine.world.origin, 1)])
-    this.flora.tend(needed, this.#speciesOf(around(KEEP)), nextFrame).catch(() => {}) // already reported
+  // Grows what lies ahead, long before it comes into view.
+  #lookAhead(x, z) {
+    const ahead = this.#speciesOf(windowAt(originFor(x, z), Math.ceil(GROW_AHEAD / CHUNK)))
+    this.flora.need(ahead, nextFrame).catch(() => {}) // already reported
   }
 
   // The window moves only once all its new chunks are there, so nothing half-built is ever seen.
@@ -133,7 +130,8 @@ export class Realm {
     if (!this.#regions.has(key)) {
       const found = new Set()
       for (let dz = 0; dz <= CHUNK; dz += 8)
-        for (let dx = 0; dx <= CHUNK; dx += 8) for (const [index] of regionsAt(i * CHUNK + dx, j * CHUNK + dz)) found.add(index)
+        for (let dx = 0; dx <= CHUNK; dx += 8)
+          for (const [index] of regionsAt(i * CHUNK + dx, j * CHUNK + dz)) found.add(index)
       this.#regions.set(key, [...found])
     }
     return this.#regions.get(key)

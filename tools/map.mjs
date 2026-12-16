@@ -13,18 +13,43 @@ const STEP = Number(process.argv[2] ?? 4)
 const FILE = process.argv[3] ?? 'docs/map.png'
 
 const SOIL = {
-  meadow: [92, 107, 47], litter: [100, 80, 46], dirt: [150, 112, 78], gravel: [145, 133, 116],
-  sand: [206, 180, 135], mud: [72, 58, 45], dry: [160, 128, 76], alpine: [112, 114, 84],
+  meadow: [92, 107, 47],
+  litter: [100, 80, 46],
+  dirt: [150, 112, 78],
+  gravel: [145, 133, 116],
+  sand: [206, 180, 135],
+  mud: [72, 58, 45],
+  dry: [160, 128, 76],
+  alpine: [112, 114, 84],
 }
 const CROWNS = {
-  stillmere: [62, 92, 34], goldacre: [80, 110, 44], elderwood: [34, 62, 30], bluebells: [88, 118, 48],
-  darkfir: [24, 50, 38], highlands: [44, 74, 48], heath: [120, 70, 60], fen: [72, 92, 50], coast: [66, 92, 50],
-  sunward: [70, 92, 60], blight: [62, 50, 46], emberwood: [186, 76, 24], downs: [130, 150, 70],
+  stillmere: [62, 92, 34],
+  goldacre: [80, 110, 44],
+  elderwood: [34, 62, 30],
+  bluebells: [88, 118, 48],
+  darkfir: [24, 50, 38],
+  highlands: [44, 74, 48],
+  heath: [120, 70, 60],
+  fen: [72, 92, 50],
+  coast: [66, 92, 50],
+  sunward: [70, 92, 60],
+  blight: [62, 50, 46],
+  emberwood: [186, 76, 24],
+  downs: [130, 150, 70],
 }
 const CROPS = {
-  wheat: [214, 178, 92], barley: [196, 184, 112], rapeseed: [222, 204, 40], hay: [128, 140, 58], ploughed: [112, 80, 56],
-  orchard: [92, 124, 52], sunflowers: [214, 160, 40], cabbages: [116, 146, 104], lavender: [130, 100, 168],
-  olives: [132, 140, 92], vines: [104, 130, 56], fallow: [166, 138, 86],
+  wheat: [214, 178, 92],
+  barley: [196, 184, 112],
+  rapeseed: [222, 204, 40],
+  hay: [128, 140, 58],
+  ploughed: [112, 80, 56],
+  orchard: [92, 124, 52],
+  sunflowers: [214, 160, 40],
+  cabbages: [116, 146, 104],
+  lavender: [130, 100, 168],
+  olives: [132, 140, 92],
+  vines: [104, 130, 56],
+  fallow: [166, 138, 86],
 }
 
 const side = Math.round((2 * HALF) / STEP)
@@ -82,7 +107,8 @@ writeFileSync(FILE, png(side, side, pixels))
 // --- Checks ---------------------------------------------------------------
 
 const total = spots.length * STEP * STEP
-for (const [name, area] of Object.entries(areas)) console.log(REGIONS[name].title.padEnd(24), `${((100 * area) / total).toFixed(1)} %`)
+for (const [name, area] of Object.entries(areas))
+  console.log(REGIONS[name].title.padEnd(24), `${((100 * area) / total).toFixed(1)} %`)
 
 // Spreads out from the start over everything that can be walked on. Steps that are too steep stop
 // the hero both ways, so whatever he reaches he can also leave.
@@ -102,7 +128,9 @@ for (let head = 0; head < queue.length; head++) {
   }
 }
 const firm = spots.filter(stands).length
-console.log(`ground to stand on: ${((100 * firm) / spots.length).toFixed(0)} % of the map, ${((100 * queue.length) / firm).toFixed(1)} % of it reached`)
+console.log(
+  `ground to stand on: ${((100 * firm) / spots.length).toFixed(0)} % of the map, ${((100 * queue.length) / firm).toFixed(1)} % of it reached`,
+)
 let failed = 0
 for (const { title, at } of Object.values(PLACES)) {
   const { height, above } = spotAt(...at)

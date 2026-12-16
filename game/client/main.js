@@ -16,7 +16,10 @@ const ease = (from, to, rate, seconds) => from + (to - from) * (1 - Math.exp(-ra
 
 function sunAt(hour) {
   const progress = (hour - DAY.start) / (DAY.end - DAY.start)
-  return { elevation: Math.max(0.02, Math.sin(progress * Math.PI) * DAY.steepest), azimuth: 0.4 + progress * Math.PI * 1.1 }
+  return {
+    elevation: Math.max(0.02, Math.sin(progress * Math.PI) * DAY.steepest),
+    azimuth: 0.4 + progress * Math.PI * 1.1,
+  }
 }
 
 async function start() {
@@ -60,7 +63,11 @@ async function start() {
     camera.viewHeight = Math.abs(zoom - camera.viewHeight) < 0.02 ? zoom : ease(camera.viewHeight, zoom, 12, seconds)
     const open = engine.isHidden(hero.position) ? 1 : 0
     const strength = ease(engine.cut?.strength ?? 0, open, CUT.rate, seconds)
-    engine.cut = { position: [...hero.position], radius: CUT.radius, strength: Math.abs(strength - open) < 0.01 ? open : strength }
+    engine.cut = {
+      position: [...hero.position],
+      radius: CUT.radius,
+      strength: Math.abs(strength - open) < 0.01 ? open : strength,
+    }
     engine.render()
   }
   Object.assign(window, { engine, hero, walker, land, realm, advance }) // for the console

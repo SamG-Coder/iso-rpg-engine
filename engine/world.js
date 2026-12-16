@@ -1,9 +1,7 @@
 // The part of the world that is in memory: a window of chunks around the camera. Everything on the
 // GPU has a fixed size and wraps around, so moving on replaces chunks and never allocates.
-import { BrickAtlas } from './bricks.js'
-import {
-  CELLS, CHUNK, INSTANCE_FLOATS, MAX_INSTANCES, MAX_PARTS, PART_WORDS, TEXELS, WINDOW_CHUNKS,
-} from './chunk.js'
+import { BrickStore } from './bricks.js'
+import { CELLS, CHUNK, INSTANCE_FLOATS, MAX_INSTANCES, MAX_PARTS, PART_WORDS, TEXELS, WINDOW_CHUNKS } from './chunk.js'
 import { uploadImage } from './impostor.js'
 
 const WINDOW = CHUNK * WINDOW_CHUNKS // metres
@@ -20,17 +18,16 @@ const wrap = (value) => ((value % WINDOW_CHUNKS) + WINDOW_CHUNKS) % WINDOW_CHUNK
 const slotOf = (i, j) => wrap(j) * WINDOW_CHUNKS + wrap(i)
 
 export class World {
-  species = [] // by the index that instances carry. Entries stay reserved when a species leaves
+  species = [] // by the index that instances carry
   chunks = new Array(SLOTS).fill(null)
   origin = [0, 0] // the first chunk of the window, counted in chunks
   version = 0 // goes up with every change to what stands in the world
-  #names = new Map()
   #heights = new Float32Array(SIDE_TEXELS ** 2 * 2) // of the ground and of the water
   #cells = new Float32Array(SIDE_CELLS ** 2 * 4)
 
   // `ground` lists up to eight soils, `water` says how all water looks. Where it is and how high it
   // stands comes with the chunks.
-  constructor(device, { ground, water, brickDepth = 640 }) {
+  constructor(device, { ground, water }) {
     this.device = device
     this.water = water
     const { STORAGE, UNIFORM, COPY_DST } = GPUBufferUsage
@@ -40,7 +37,7 @@ export class World {
     this.speciesTable = buffer(MAX_SPECIES * SPECIES_FLOATS * 4)
     this.cells = buffer(this.#cells.byteLength)
     this.brickParts = buffer(SLOTS * MAX_PARTS * PART_WORDS * 4)
-    this.bricks = new BrickAtlas(device, brickDepth)
+    this.bricks = new BrickStore(device)
 
     const texture = (format, layers) =>
       device.createTexture({
@@ -54,31 +51,31 @@ export class World {
     this.soil = texture('rgba8unorm', 2)
     const { size } = ground[0]
     const image = { width: size, height: size }
-    this.groundAlbedo = uploadImage(device, image, 'rgba8unorm-srgb', ground.map(({ albedo, albedoMips }) => ({ data: albedo, mips: albedoMips })))
-    this.groundNormal = uploadImage(device, image, 'rgba8unorm', ground.map(({ normal, normalMips }) => ({ data: normal, mips: normalMips })))
+    this.groundAlbedo = uploadImage(
+      device,
+      image,
+      'rgba8unorm-srgb',
+      ground.map(({ albedo, albedoMips }) => ({ data: albedo, mips: albedoMips })),
+    )
+    this.groundNormal = uploadImage(
+      device,
+      image,
+      'rgba8unorm',
+      ground.map(({ normal, normalMips }) => ({ data: normal, mips: normalMips })),
+    )
   }
 
   // --- Species ------------------------------------------------------------
 
-  // Returns what chunk.js has to know about a species in order to plant it. `place` is where its
-  // brick stands in the atlas.
-  addSpecies(name, { card, brick, place, followsGround }) {
-    if (!this.#names.has(name)) this.#names.set(name, this.#names.size)
-    const index = this.#names.get(name)
-    this.species[index] = { name, card, place, solid: !!brick }
-    const { rect, depthRadius, texelsPerMetre, mipLevelCount } = card
-    const row = new Float32Array([...rect, depthRadius, texelsPerMetre, mipLevelCount, followsGround ? 1 : 0])
+  // Returns what chunk.js has to know about a species in order to plant it.
+  addSpecies(name, { card, brick, followsGround }) {
+    const index = this.species.push({ name, card, solid: !!brick }) - 1
+    const { rect, depthRadius, texelsPerMetre } = card
+    const row = new Float32Array([...rect, depthRadius, texelsPerMetre, followsGround ? 1 : 0, 0])
     this.device.queue.writeBuffer(this.speciesTable, index * row.byteLength, row)
-    return { index, brick: brick && { min: brick.min, voxel: brick.voxel, blocks: brick.blocks, place } }
-  }
-
-  removeSpecies(name) {
-    const index = this.#names.get(name)
-    const { card, place } = this.species[index]
-    if (place) this.bricks.remove(place)
-    card.colour.destroy()
-    card.surface.destroy()
-    this.species[index] = null
+    if (!brick) return { index }
+    const { min, voxel, size, filled } = brick
+    return { index, brick: { min, voxel, size, filled, directory: this.bricks.add(brick) } }
   }
 
   // --- Chunks -------------------------------------------------------------
@@ -116,10 +113,23 @@ export class World {
     const [column, row] = [wrap(i) * TEXELS, wrap(j) * TEXELS]
     const size = [TEXELS, TEXELS]
     for (let line = 0; line < TEXELS; line++)
-      this.#heights.set(heights.subarray(line * TEXELS * 2, (line + 1) * TEXELS * 2), ((row + line) * SIDE_TEXELS + column) * 2)
+      this.#heights.set(
+        heights.subarray(line * TEXELS * 2, (line + 1) * TEXELS * 2),
+        ((row + line) * SIDE_TEXELS + column) * 2,
+      )
     const texels = this.fullHeights ? heights : new Float16Array(heights)
-    queue.writeTexture({ texture: this.heights, origin: [column, row] }, texels, { bytesPerRow: TEXELS * 2 * texels.BYTES_PER_ELEMENT }, size)
-    queue.writeTexture({ texture: this.soil, origin: [column, row] }, soil, { bytesPerRow: TEXELS * 4, rowsPerImage: TEXELS }, [...size, 2])
+    queue.writeTexture(
+      { texture: this.heights, origin: [column, row] },
+      texels,
+      { bytesPerRow: TEXELS * 2 * texels.BYTES_PER_ELEMENT },
+      size,
+    )
+    queue.writeTexture(
+      { texture: this.soil, origin: [column, row] },
+      soil,
+      { bytesPerRow: TEXELS * 4, rowsPerImage: TEXELS },
+      [...size, 2],
+    )
     queue.writeBuffer(this.instances, slot * MAX_INSTANCES * INSTANCE_FLOATS * 4, instances)
     queue.writeBuffer(this.brickParts, slot * MAX_PARTS * PART_WORDS * 4, parts)
     this.#storeCells(chunk, slot)

@@ -44,7 +44,8 @@ export class Land {
 
   *#near(x, z) {
     const [ci, cj] = [Math.floor(x / CELL), Math.floor(z / CELL)]
-    for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) yield* this.#cells.get(key(i, j))?.items ?? []
+    for (let i = ci - 1; i <= ci + 1; i++)
+      for (let j = cj - 1; j <= cj + 1; j++) yield* this.#cells.get(key(i, j))?.items ?? []
   }
 
   // Ground that can be stood on, trees aside.
@@ -66,7 +67,8 @@ export class Land {
     for (const item of this.#near(nx, nz)) {
       const gap = Math.hypot(nx - item.x, nz - item.z)
       const least = item.radius + BODY
-      if (gap < least && gap > 1e-4) [nx, nz] = [item.x + ((nx - item.x) / gap) * least, item.z + ((nz - item.z) / gap) * least]
+      if (gap < least && gap > 1e-4)
+        [nx, nz] = [item.x + ((nx - item.x) / gap) * least, item.z + ((nz - item.z) / gap) * least]
     }
     const open = (px, pz) => this.isFirm(px, pz) && this.#canClimb(x, z, px, pz)
     if (open(nx, nz)) return [nx, nz]
@@ -135,10 +137,11 @@ export class Land {
         }
     }
     const corners = []
-    for (let node = closest; node; node = node.parent) corners.unshift([from[0] + node.i * STEP, from[1] + node.j * STEP])
+    for (let node = closest; node; node = node.parent)
+      corners.unshift([from[0] + node.i * STEP, from[1] + node.j * STEP])
     if (this.#clearLine(corners.at(-1), goal)) corners.push(goal)
     const path = []
-    for (let at = 0; at < corners.length - 1; ) {
+    for (let at = 0; at < corners.length - 1;) {
       let next = corners.length - 1
       while (next > at + 1 && !this.#clearLine(corners[at], corners[next])) next--
       path.push(corners[next])
@@ -159,7 +162,7 @@ class Heap {
   push(rank, value) {
     const items = this.#items
     items.push({ rank, value })
-    for (let i = items.length - 1; i > 0; ) {
+    for (let i = items.length - 1; i > 0;) {
       const parent = (i - 1) >> 1
       if (items[parent].rank <= items[i].rank) break
       ;[items[parent], items[i]] = [items[i], items[parent]]
@@ -173,9 +176,10 @@ class Heap {
     const last = items.pop()
     if (items.length) {
       items[0] = last
-      for (let i = 0; ; ) {
+      for (let i = 0; ;) {
         let least = i
-        for (const child of [2 * i + 1, 2 * i + 2]) if (child < items.length && items[child].rank < items[least].rank) least = child
+        for (const child of [2 * i + 1, 2 * i + 2])
+          if (child < items.length && items[child].rank < items[least].rank) least = child
         if (least === i) break
         ;[items[least], items[i]] = [items[i], items[least]]
         i = least

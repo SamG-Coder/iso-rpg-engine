@@ -1,14 +1,17 @@
-// Smart impostors. The camera sees a pixel-exact card for each of its headings,
-// with albedo, normal, depth and leaf mask. Rays see the voxel brick (bricks.js).
+// Smart impostors. The camera sees a pixel-exact card for each of its headings, with albedo,
+// normal, depth and leaf mask, packed into tiles. Rays see the voxel brick (bricks.js).
 import { HEADINGS, viewBasis } from './camera.js'
 import { bindGroup, computePipeline, createBuffer, uniformBuffer } from './gpu.js'
 import { makeMips } from './mips.js'
 import captureCode from './shaders/capture.wgsl?raw'
-import downsampleCode from './shaders/downsample.wgsl?raw'
+import encodeCode from './shaders/encode.wgsl?raw'
+import tileCode from './shaders/tile.wgsl?raw'
 
 const FORMAT = 'rgba8unorm'
 const SUPERSAMPLE = 2
-const { TEXTURE_BINDING, STORAGE_BINDING, RENDER_ATTACHMENT, COPY_DST } = GPUTextureUsage
+const TILE = 8 // texels. Both keep in step with tile.wgsl
+const MOST_TILE_WORDS = 48
+const { TEXTURE_BINDING, RENDER_ATTACHMENT, COPY_DST } = GPUTextureUsage
 
 export class ImpostorBaker {
   constructor(device, { texelsPerMetre = 96, maxCardSize = 2048 } = {}) {
@@ -34,93 +37,88 @@ export class ImpostorBaker {
       fragment: { module, targets: [{ format: FORMAT }, { format: FORMAT }] },
       depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
     })
-    this.downsample = computePipeline(device, downsampleCode)
+    this.encode = computePipeline(device, tileCode + encodeCode)
   }
 
   // `frame` comes from cardframe.js. `pause` is awaited between pieces of work, so that a game can
-  // go on drawing frames.
+  // go on drawing frames. Returns the card: its tiles, see tile.wgsl, and its measures.
   async bake(parts, frame, pause = () => {}) {
     const { device } = this
-    const views = Array.from({ length: HEADINGS }, (_, heading) => viewBasis(heading))
     const { depthRadius } = frame
     const rect = [...frame.rect]
     const extent = [rect[2] - rect[0], rect[3] - rect[1]]
     const texelsPerMetre = Math.min(this.texelsPerMetre, this.maxCardSize / Math.max(...extent))
-    // Whole multiples of 16 keep the first mips aligned.
-    const size = extent.map((metres) => Math.ceil((metres * texelsPerMetre) / 16) * 16)
-    rect[2] = rect[0] + size[0] / texelsPerMetre
-    rect[3] = rect[1] + size[1] / texelsPerMetre
+    const across = extent.map((metres) => Math.ceil((metres * texelsPerMetre) / TILE)) // whole tiles
+    rect[2] = rect[0] + (across[0] * TILE) / texelsPerMetre
+    rect[3] = rect[1] + (across[1] * TILE) / texelsPerMetre
 
-    const mipLevelCount = Math.floor(Math.log2(Math.min(...size)))
-    const [colour, surface] = [0, 1].map(() =>
+    const [colour, surface, depth] = [FORMAT, FORMAT, 'depth32float'].map((format) =>
       device.createTexture({
-        size: [...size, HEADINGS],
-        mipLevelCount,
-        format: FORMAT,
-        usage: TEXTURE_BINDING | STORAGE_BINDING,
-      }),
-    )
-    const [fineColour, fineSurface, depth] = [FORMAT, FORMAT, 'depth32float'].map((format) =>
-      device.createTexture({
-        size: size.map((length) => length * SUPERSAMPLE),
+        size: across.map((tiles) => tiles * TILE * SUPERSAMPLE),
         format,
         usage: RENDER_ATTACHMENT | TEXTURE_BINDING,
       }),
     )
+    const directoryWords = across[0] * across[1] * HEADINGS
+    const buffer = (bytes, usage) => device.createBuffer({ size: bytes, usage })
+    const { STORAGE, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage
+    const directory = buffer(directoryWords * 4, STORAGE | COPY_SRC)
+    const tiles = buffer(4 + directoryWords * MOST_TILE_WORDS * 4, STORAGE | COPY_SRC)
+    const used = buffer(4, MAP_READ | COPY_DST)
     const meshes = []
     for (const part of parts) meshes.push(await this.upload(part, pause))
 
-    for (const [layer, view] of views.entries()) {
+    for (let heading = 0; heading < HEADINGS; heading++) {
       const encoder = device.createCommandEncoder()
-      const uniforms = uniformBuffer(
-        device,
-        new Float32Array([...view.right, depthRadius, ...view.up, 0, ...view.toEye, 0, ...rect]),
-      )
-      const pass = encoder.beginRenderPass({
-        colorAttachments: [fineColour, fineSurface].map((texture) => ({
-          view: texture.createView(),
-          loadOp: 'clear',
-          storeOp: 'store',
-        })),
-        depthStencilAttachment: {
-          view: depth.createView(),
-          depthClearValue: 1,
-          depthLoadOp: 'clear',
-          depthStoreOp: 'discard',
-        },
-      })
-      pass.setPipeline(this.capture)
-      for (const mesh of meshes) {
-        pass.setBindGroup(0, bindGroup(device, this.capture, [uniforms, mesh.material, this.sampler, ...mesh.maps]))
-        mesh.vertices.forEach((buffer, slot) => pass.setVertexBuffer(slot, buffer))
-        pass.setIndexBuffer(mesh.index, 'uint32')
-        pass.drawIndexed(mesh.count)
-      }
+      const { right, up, toEye } = viewBasis(heading)
+      const view = uniformBuffer(device, new Float32Array([...right, depthRadius, ...up, 0, ...toEye, 0, ...rect]))
+      this.draw(encoder, meshes, view, { colour, surface, depth })
+      const card = uniformBuffer(device, cardUniform(across, heading, directoryWords, depthRadius * texelsPerMetre))
+      const pass = encoder.beginComputePass()
+      pass.setPipeline(this.encode)
+      pass.setBindGroup(0, bindGroup(device, this.encode, [card, colour, surface, directory, tiles]))
+      pass.dispatchWorkgroups(...across)
       pass.end()
-
-      const level = (texture, baseMipLevel) =>
-        texture.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel, mipLevelCount: 1 })
-      let source = [fineColour.createView(), fineSurface.createView()]
-      for (let mip = 0; mip < mipLevelCount; mip++) {
-        const target = [level(colour, mip), level(surface, mip)]
-        this.reduce(encoder, source, target, size.map((length) => length >> mip))
-        source = target
-      }
+      if (heading === HEADINGS - 1) encoder.copyBufferToBuffer(tiles, 0, used, 0, 4)
       device.queue.submit([encoder.finish()])
-      uniforms.destroy()
+      for (const uniforms of [view, card]) uniforms.destroy()
       await pause()
     }
 
-    for (const texture of [fineColour, fineSurface, depth]) texture.destroy()
-    for (const mesh of meshes) mesh.destroy()
-    return { colour, surface, rect, depthRadius, texelsPerMetre, mipLevelCount, bytes: cardBytes(size) }
+    // Only now is it known how much was written.
+    await used.mapAsync(MAP_READ)
+    const tileBytes = new Uint32Array(used.getMappedRange())[0] * 4
+    const bytes = directory.size + tileBytes
+    const packed = buffer(bytes, STORAGE | COPY_DST)
+    const encoder = device.createCommandEncoder()
+    encoder.copyBufferToBuffer(directory, 0, packed, 0, directory.size)
+    encoder.copyBufferToBuffer(tiles, 4, packed, directory.size, tileBytes)
+    device.queue.submit([encoder.finish()])
+    for (const resource of [colour, surface, depth, directory, tiles, used, ...meshes]) resource.destroy()
+    return { tiles: packed, rect, depthRadius, texelsPerMetre, bytes }
   }
 
-  reduce(encoder, source, target, [width, height]) {
-    const pass = encoder.beginComputePass()
-    pass.setPipeline(this.downsample)
-    pass.setBindGroup(0, bindGroup(this.device, this.downsample, [...source, ...target]))
-    pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8))
+  draw(encoder, meshes, view, { colour, surface, depth }) {
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [colour, surface].map((texture) => ({
+        view: texture.createView(),
+        loadOp: 'clear',
+        storeOp: 'store',
+      })),
+      depthStencilAttachment: {
+        view: depth.createView(),
+        depthClearValue: 1,
+        depthLoadOp: 'clear',
+        depthStoreOp: 'discard',
+      },
+    })
+    pass.setPipeline(this.capture)
+    for (const mesh of meshes) {
+      pass.setBindGroup(0, bindGroup(this.device, this.capture, [view, mesh.material, this.sampler, ...mesh.maps]))
+      mesh.vertices.forEach((vertices, slot) => pass.setVertexBuffer(slot, vertices))
+      pass.setIndexBuffer(mesh.index, 'uint32')
+      pass.drawIndexed(mesh.count)
+    }
     pass.end()
   }
 
@@ -132,7 +130,11 @@ export class ImpostorBaker {
     const index = createBuffer(device, part.index, GPUBufferUsage.INDEX)
     const material = uniformBuffer(device, new Float32Array([part.leaf ? 1 : 0]))
     const maps = []
-    for (const [image, format] of [[part.albedo, 'rgba8unorm-srgb'], [part.normal, FORMAT], [part.orm, FORMAT]]) {
+    for (const [image, format] of [
+      [part.albedo, 'rgba8unorm-srgb'],
+      [part.normal, FORMAT],
+      [part.orm, FORMAT],
+    ]) {
       maps.push(uploadImage(device, image, format))
       await pause()
     }
@@ -141,7 +143,13 @@ export class ImpostorBaker {
   }
 }
 
-const cardBytes = ([width, height]) => Math.round(width * height * HEADINGS * 8 * (4 / 3))
+// Laid out like `Card` in encode.wgsl.
+function cardUniform(across, heading, directoryWords, depthRadius) {
+  const data = new ArrayBuffer(32)
+  new Uint32Array(data).set([...across, heading, directoryWords])
+  new Float32Array(data)[4] = depthRadius
+  return new Uint8Array(data)
+}
 
 // Uploads a texture with its mips. Missing ones are averaged here, which takes time.
 export function uploadImage(device, image, format, layers = [image]) {

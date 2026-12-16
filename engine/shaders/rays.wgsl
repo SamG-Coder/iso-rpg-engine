@@ -6,15 +6,17 @@
 @group(0) @binding(3) var linearRepeat: sampler;
 @group(0) @binding(4) var soil: texture_2d_array<f32>;
 @group(0) @binding(5) var groundAlbedo: texture_2d_array<f32>;
-@group(0) @binding(6) var bricks: texture_3d<u32>; // colour and opacity, or jumps where empty
+@group(0) @binding(6) var voxels: texture_3d<u32>; // of filled blocks, see below
 @group(0) @binding(7) var<storage, read> cells: array<vec4f>; // first part, count, roof, ground top
 @group(0) @binding(8) var<storage, read> brickParts: array<BrickPart>;
+@group(0) @binding(10) var<storage, read> directories: array<u32>; // what each block of a brick holds
 
 // The piece of one plant's voxel brick that lies inside one grid cell.
 struct BrickPart {
   corner: vec3f, cosine: f32, // the turn is scaled, so it converts metres to voxels
   sine: f32, voxelMetres: f32,
-  low: u32, high: u32, // occupied bounds in blocks of 8 voxels, then where the brick is in the atlas
+  low: u32, // occupied bounds in blocks, 3 x 5 bits. Then the start of the directory
+  high: u32, // the upper bounds. Then the width and height of the brick in blocks, 5 bits each
 }
 
 // Rays carry only what finds the surface again. `matterAt` works out the rest for the last hit.
@@ -36,23 +38,26 @@ const SOLID = 217u; // opacity of 255 above which a voxel counts as a surface
 override STOP_ABOVE = false; // pays off in small shaders only, the light pass gets slower
 const SELF_SKIP = 2.0; // voxels ignored around the ray origin. Screen-space rays cover that gap.
 
-fn unpackBlocks(bits: u32) -> vec3i {
-  return vec3i((vec3u(bits) >> vec3u(0u, 8u, 16u)) & vec3u(255u)) * 8;
+// A brick is a box of blocks, and a block is 8 x 8 x 8 voxels. Only blocks that hold something are
+// stored. The directory tells where, or how far a ray may go from an empty one. A stored
+// voxel is a colour and an opacity, or tells how many voxels a ray may jump if it is empty.
+// Keep in step with voxelize.js and bricks.js
+const BLOCK = 8;
+const FILLED = 0x80000000u;
+const DIRECTORY_STEP = 8u;
+
+// Where a stored block lies in the texture, which is 32 blocks wide and high.
+fn blockPlace(entry: u32) -> vec3i {
+  return vec3i((vec3u(entry & ~FILLED) >> vec3u(0u, 5u, 10u)) & vec3u(31u, 31u, 0xffffu)) * BLOCK;
 }
 
-// Bricks stand on squares, four by four. Keep in step with bricks.js
-const ATLAS_SQUARE = 84;
+fn unpackBlocks(bits: u32) -> vec3i { return vec3i((vec3u(bits) >> vec3u(0u, 5u, 10u)) & vec3u(31u)) * BLOCK; }
 
-fn atlasPlace(part: BrickPart) -> vec3i {
-  let square = vec2i((vec2u(part.high) >> vec2u(24u, 26u)) & vec2u(3u));
-  return vec3i(square * ATLAS_SQUARE, i32(part.low >> 24u) * 8);
-}
-
-// Voxels a ray may jump over, from three bits stored in an empty voxel: 1, 2, 3, 4, 6, 8, 12 or 16.
-fn jumpLength(texel: vec4u, octant: u32) -> i32 {
-  let bits = texel.r | (texel.g << 8u) | (texel.b << 16u);
-  let code = (bits >> (octant * 3u)) & 7u;
-  return i32((0xFB753210u >> (code * 4u)) & 15u) + 1;
+// How far a ray may jump, from three bits for each way it can head. Either 1, 2, 3, 4, 6, 8, 12 or 16
+// voxels from an empty voxel, or 8, 10, 12, 14, 16, 24, 32 or 38 from the near corner of an empty block.
+fn reachOf(bits: u32, shift: u32, isBlock: bool) -> i32 {
+  let code = ((bits >> shift) & 7u) * 4u;
+  return select(i32((0xFB753210u >> code) & 15u) + 1, i32((0xFC843210u >> code) & 15u) * 2 + BLOCK, isBlock);
 }
 
 // Walks one brick between two distances. Empty voxels know how much open space lies ahead.
@@ -78,8 +83,11 @@ fn traceBrick(index: u32, part: BrickPart, origin: vec3f, direction: vec3f, near
 
   let forward = sign(ray);
   let ahead = ray > vec3f(0.0);
-  let octant = dot(vec3u(ahead), vec3u(1u, 2u, 4u));
-  let atlas = atlasPlace(part);
+  let shift = dot(vec3u(ahead), vec3u(3u, 6u, 12u)); // to the three bits for this way
+  let towards = select(vec3i(-1), vec3i(1), ahead);
+  let cornerNear = select(vec3i(1), vec3i(0), ahead); // corner of a box, seen from where the ray comes from
+  let directory = (part.low >> 15u) * DIRECTORY_STEP;
+  let size = vec2i((vec2u(part.high) >> vec2u(15u, 20u)) & vec2u(31u));
   // One random number decides how much opacity the ray survives. Multiplying up the
   // transmittance gives the same odds as rolling a die in every voxel.
   let luck = random();
@@ -87,18 +95,24 @@ fn traceBrick(index: u32, part: BrickPart, origin: vec3f, direction: vec3f, near
   var voxel = clamp(vec3i(floor(start + ray * t)), low, high - 1);
   var axis = vec3f(0.0); // the faces crossed last, pointing along the ray
   for (var i = 0; i < 200 && t < end; i++) {
-    let texel = textureLoad(bricks, atlas + voxel, 0);
-    var jump = 1;
-    if (texel.a == 0u) {
-      jump = jumpLength(texel, octant);
+    let block = voxel >> vec3u(3u);
+    let entry = directories[directory + u32(block.x + size.x * (block.y + size.y * block.z))];
+    var corner = (block + cornerNear) * BLOCK;
+    var reach = 0;
+    if (entry < FILLED) {
+      reach = reachOf(entry, shift, true);
     } else {
-      transmittance *= 1.0 - f32(texel.a) / 255.0;
+      let texel = textureLoad(voxels, blockPlace(entry) + (voxel & vec3i(BLOCK - 1)), 0).x;
+      let opacity = texel >> 24u;
+      corner = voxel + cornerNear;
+      reach = select(reachOf(texel, shift, false), 1, opacity > 0u);
+      transmittance *= 1.0 - f32(opacity) / 255.0;
       if (transmittance < luck) {
         let faces = dot(vec3u(axis + 1.0), vec3u(1u, 4u, 16u));
-        return Hit(t, pack4xU8(texel), (index << 6u) | faces);
+        return Hit(t, texel, (index << 6u) | faces);
       }
     }
-    let edge = vec3f(voxel + select(vec3i(1 - jump), vec3i(jump), ahead));
+    let edge = vec3f(corner + towards * reach);
     let exits = (edge - start) * inverse;
     t = max(t, min(exits.x, min(exits.y, exits.z)));
     axis = select(vec3f(0.0), forward, exits <= vec3f(t));
@@ -184,7 +198,7 @@ fn traceRay(origin: vec3f, along: vec3f, limit: f32, anyHit: bool) -> Hit {
         let index = u32(data.x) + i;
         let part = brickParts[index];
         // The tallest come first. Once the ray passes over one, it passes over the rest.
-        if (STOP_ABOVE && lowest > part.corner.y + f32((part.high >> 5u) & 0x7f8u) * part.voxelMetres) { break; }
+        if (STOP_ABOVE && lowest > part.corner.y + f32(unpackBlocks(part.high).y) * part.voxelMetres) { break; }
         let found = traceBrick(index, part, origin, direction, t, nearest);
         if (found.distance >= 0.0) {
           if (anyHit) { return found; }

@@ -35,7 +35,7 @@ struct Instance {
 
 struct Species {
   rect: vec4f, // card bounds in metres: right, up
-  depthRadius: f32, texelsPerMetre: f32, levels: f32, followsGround: f32,
+  depthRadius: f32, texelsPerMetre: f32, followsGround: f32, pad: f32,
 }
 
 const REFRACTION = 1.333;

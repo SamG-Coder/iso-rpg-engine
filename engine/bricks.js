@@ -1,58 +1,62 @@
-// Keeps the voxel bricks of all species in one 3D texture, so a ray needs a single binding.
-// The floor of the texture is a grid of squares. A brick takes as many squares as it is wide and
-// stands at any height above them. Species come and go, so there are gaps between bricks.
-import { BLOCK } from './voxelize.js'
+// Keeps the voxel bricks of all species: a 3D texture with the filled blocks of all of them, and a
+// buffer with their directories, see voxelize.js. Species are only ever added. All those of a large
+// map fit into a hundred megabytes or so.
+import { GrowingBuffer } from './gpu.js'
+import { BLOCK, PLANK } from './voxelize.js'
 
-const SQUARE = 84 // voxels. Two make the widest brick. Keep in step with rays.wgsl
-const SIDE = 4 // squares
+const FILLED = 2 ** 31
+const SIDE = PLANK * BLOCK // voxels. The texture is one plank wide and as many planks high
+const PLANK_WORDS = SIDE * BLOCK ** 2
+const DIRECTORY_STEP = 8 // entries. Directories start at multiples of it, see rays.wgsl
 
-export class BrickAtlas {
-  #taken = Array.from({ length: SIDE ** 2 }, () => []) // { start, end } of the bricks over a square
+export class BrickStore {
+  #planks = 0
 
-  constructor(device, depth) {
+  constructor(device) {
     this.device = device
-    this.depth = depth
-    this.texture = device.createTexture({
-      size: [SQUARE * SIDE, SQUARE * SIDE, depth],
+    this.voxels = this.#createTexture(8)
+    this.directories = new GrowingBuffer(device, 2 ** 19)
+  }
+
+  #createTexture(layers) {
+    const { TEXTURE_BINDING, COPY_SRC, COPY_DST } = GPUTextureUsage
+    return this.device.createTexture({
+      size: [SIDE, SIDE, layers * BLOCK],
       dimension: '3d',
-      format: 'rgba8uint',
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+      format: 'r32uint',
+      usage: TEXTURE_BINDING | COPY_SRC | COPY_DST,
     })
   }
 
-  // Returns where the brick went: its square and its first block from the bottom. Returns null if
-  // there is no room for it.
-  add({ dims, texels }) {
-    const [wide, deep] = [dims[0], dims[1]].map((voxels) => Math.ceil(voxels / SQUARE))
-    let best = null
-    for (let v = 0; v + deep <= SIDE; v += deep)
-      for (let u = 0; u + wide <= SIDE; u += wide) {
-        const squares = Array.from({ length: wide * deep }, (_, k) => (v + Math.floor(k / wide)) * SIDE + u + (k % wide))
-        const start = this.#lowestGap(squares, dims[2])
-        if (!best || start < best.start) best = { start, squares }
-      }
-    if (best.start + dims[2] > this.depth) return null
-    const taken = { start: best.start, end: best.start + dims[2] }
-    for (const square of best.squares) this.#taken[square].push(taken)
-    const [square] = best.squares
-    const origin = [(square % SIDE) * SQUARE, Math.floor(square / SIDE) * SQUARE, best.start]
-    const layout = { bytesPerRow: dims[0] * 4, rowsPerImage: dims[1] }
-    this.device.queue.writeTexture({ texture: this.texture, origin }, texels, layout, dims)
-    return { square, block: best.start / BLOCK }
+  get bytes() {
+    return (this.#planks * PLANK_WORDS + this.directories.words) * 4
   }
 
-  #lowestGap(squares, height) {
-    const taken = squares.flatMap((square) => this.#taken[square]).sort((a, b) => a.start - b.start)
-    let start = 0
-    for (const brick of taken) {
-      if (brick.start - start >= height) break
-      start = Math.max(start, brick.end)
-    }
-    return start
+  // Returns where the directory starts, in steps. Afterwards `voxels` may be another texture.
+  add({ voxels, directory }) {
+    const first = this.#planks
+    this.#planks += voxels.length / PLANK_WORDS
+    this.#makeRoom()
+    for (let plank = first; plank < this.#planks; plank++)
+      this.device.queue.writeTexture(
+        { texture: this.voxels, origin: [0, (plank % PLANK) * BLOCK, Math.floor(plank / PLANK) * BLOCK] },
+        voxels,
+        { offset: (plank - first) * PLANK_WORDS * 4, bytesPerRow: SIDE * 4, rowsPerImage: BLOCK },
+        [SIDE, BLOCK, BLOCK],
+      )
+    const entries = new Uint32Array(Math.ceil(directory.length / DIRECTORY_STEP) * DIRECTORY_STEP)
+    entries.set(directory.map((entry) => (entry >= FILLED ? entry + first * PLANK : entry)))
+    return this.directories.append(entries) / DIRECTORY_STEP
   }
 
-  remove({ square, block }) {
-    const gone = this.#taken[square].find(({ start }) => start === block * BLOCK)
-    this.#taken = this.#taken.map((bricks) => bricks.filter((brick) => brick !== gone))
+  #makeRoom() {
+    const old = this.voxels
+    const layers = Math.ceil(this.#planks / PLANK)
+    if (layers * BLOCK <= old.depthOrArrayLayers) return
+    this.voxels = this.#createTexture(Math.max(layers, (old.depthOrArrayLayers / BLOCK) * 2))
+    const encoder = this.device.createCommandEncoder()
+    encoder.copyTextureToTexture({ texture: old }, { texture: this.voxels }, [SIDE, SIDE, old.depthOrArrayLayers])
+    this.device.queue.submit([encoder.finish()])
+    old.destroy()
   }
 }

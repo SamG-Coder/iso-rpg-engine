@@ -67,8 +67,8 @@ function buildGrid([x0, z0], heightAt, plants) {
     if (!brick) continue
     const turn = brickTurn(item, brick)
     const parts = new Map()
-    for (let b = 0; b < brick.blocks.length; b += 3) {
-      const block = brick.blocks.subarray(b, b + 3)
+    for (let b = 0; b < brick.filled.length; b += 3) {
+      const block = brick.filled.subarray(b, b + 3)
       const [x, z] = turn.toWorld(block[0] + 0.5, block[2] + 0.5)
       const range = (metres) => [
         Math.max(0, Math.floor((metres - turn.reach) / CELL)),
@@ -78,7 +78,7 @@ function buildGrid([x0, z0], heightAt, plants) {
       for (let j = back; j <= front; j++)
         for (let i = left; i <= right; i++) {
           const cell = j * CELLS + i
-          if (!parts.has(cell)) parts.set(cell, { ...turn, place: brick.place, low: [...block], high: [...block] })
+          if (!parts.has(cell)) parts.set(cell, { ...turn, brick, low: [...block], high: [...block] })
           const { low, high } = parts.get(cell)
           for (let axis = 0; axis < 3; axis++) {
             low[axis] = Math.min(low[axis], block[axis])
@@ -96,7 +96,8 @@ function buildGrid([x0, z0], heightAt, plants) {
   lists.forEach((list, i) => {
     const [x, z] = [x0 + (i % CELLS) * CELL, z0 + Math.floor(i / CELLS) * CELL]
     let ground = -Infinity
-    for (let dz = 0; dz <= CELL; dz++) for (let dx = 0; dx <= CELL; dx++) ground = Math.max(ground, heightAt(x + dx, z + dz) + 0.1)
+    for (let dz = 0; dz <= CELL; dz++)
+      for (let dx = 0; dx <= CELL; dx++) ground = Math.max(ground, heightAt(x + dx, z + dz) + 0.1)
     // The tallest plants block the most light, so they are tested first.
     list.sort((a, b) => roofOf(b) - roofOf(a))
     list.length = Math.min(list.length, MAX_PARTS - start)
@@ -133,11 +134,14 @@ function brickTurn({ x, y, z, scale, heading }, { min, voxel }) {
 function packParts(parts) {
   const floats = new Float32Array(parts.length * PART_WORDS)
   const words = new Uint32Array(floats.buffer)
-  const pack = ([x, y, z], extra) => x | (y << 8) | (z << 16) | (extra << 24)
-  parts.forEach(({ corner, cosine, sine, voxelMetres, low, high, place }, i) => {
+  const pack = ([x, y, z], extra) => x | (y << 5) | (z << 10) | (extra << 15)
+  parts.forEach(({ corner, cosine, sine, voxelMetres, low, high, brick }, i) => {
     floats.set([...corner, cosine, sine, voxelMetres], i * PART_WORDS)
-    words[i * PART_WORDS + 6] = pack(low, place.block)
-    words[i * PART_WORDS + 7] = pack(high.map((block) => block + 1), place.square)
+    words[i * PART_WORDS + 6] = pack(low, brick.directory)
+    words[i * PART_WORDS + 7] = pack(
+      high.map((block) => block + 1),
+      brick.size[0] | (brick.size[1] << 5),
+    )
   })
   return floats
 }

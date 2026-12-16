@@ -5,10 +5,28 @@
 // `sink` sets it into the ground, `floats` lays it on the water.
 // `light` plants are too thin or too many for rays to bother with. They still get light themselves.
 
-const tree = (species, recipe, spacing, scale, trunk) => ({ kind: 'tree', recipe: { species, ...recipe }, spacing, scale, trunk })
-const plant = (species, seed, spacing, scale, more) => ({ kind: 'plant', recipe: { species, seed }, spacing, scale, ...more })
+const tree = (species, recipe, spacing, scale, trunk) => ({
+  kind: 'tree',
+  recipe: { species, ...recipe },
+  spacing,
+  scale,
+  trunk,
+})
+const plant = (species, seed, spacing, scale, more) => ({
+  kind: 'plant',
+  recipe: { species, seed },
+  spacing,
+  scale,
+  ...more,
+})
 // Rocks come in any size. Width and depth are shares of the height.
-const rock = (species, seed, shape, spacing, scale, more) => ({ kind: 'plant', recipe: { species, seed, ...shape }, spacing, scale, ...more })
+const rock = (species, seed, shape, spacing, scale, more) => ({
+  kind: 'plant',
+  recipe: { species, seed, ...shape },
+  spacing,
+  scale,
+  ...more,
+})
 const light = { light: true }
 
 export const SPECIES = {
@@ -68,7 +86,10 @@ export const SPECIES = {
   dwarfpine: tree('Mountain Pine', { seed: 4, height: 3.4 }, 3.4, [0.6, 1.1], 0.3),
   granite: rock('Banded Gneiss', 3, {}, 2.2, [0.6, 2], { trunk: 0.8, sink: 0.25 }),
   scree: rock('Alpine Scree', 6, {}, 2.2, [0.7, 1.3], { sink: 0.05 }),
-  quartzvein: rock('Quartz Vein Schist', 5, { height: 1.2, width: 1.3, depth: 0.9 }, 1.7, [0.6, 1.6], { trunk: 0.6, sink: 0.2 }),
+  quartzvein: rock('Quartz Vein Schist', 5, { height: 1.2, width: 1.3, depth: 0.9 }, 1.7, [0.6, 1.6], {
+    trunk: 0.6,
+    sink: 0.2,
+  }),
   cottongrass: plant('Cotton Grass', 3, 0.4, [0.9, 1.5], light),
 
   // Hollow Heath
@@ -78,7 +99,10 @@ export const SPECIES = {
   gorse: plant('Western Gorse', 5, 1.2, [0.9, 1.7]),
   moorgrass: plant('Purple Moor Grass', 3, 0.9, [0.6, 1], light),
   erratic: rock('Glacial Erratic', 6, {}, 1.8, [0.7, 1.9], { trunk: 0.85, sink: 0.25 }),
-  standingstone: rock('Glacial Erratic', 14, { height: 2.4, width: 0.52, depth: 0.34 }, 1.4, [0.8, 1.4], { trunk: 0.5, sink: 0.35 }),
+  standingstone: rock('Glacial Erratic', 14, { height: 2.4, width: 0.52, depth: 0.34 }, 1.4, [0.8, 1.4], {
+    trunk: 0.5,
+    sink: 0.35,
+  }),
 
   // Candlefen
   alder: tree('Black Alder', { seed: 11, height: 12 }, 6, [0.75, 1.1], 0.3),
@@ -111,7 +135,10 @@ export const SPECIES = {
   thorns: plant('Blackthorn', 8, 3, [0.4, 0.8], { trunk: 0.3 }),
   splintered: plant('Splintered Stump', 3, 1.5, [0.8, 1.5], { trunk: 0.4 }),
   scoria: rock('Volcanic Scoria', 4, {}, 1.2, [0.6, 2.4], { trunk: 0.4, sink: 0.12 }),
-  obsidian: rock('Obsidian Shard', 2, { height: 0.9, width: 0.7, depth: 0.45 }, 0.9, [0.4, 1.2], { trunk: 0.2, sink: 0.1 }),
+  obsidian: rock('Obsidian Shard', 2, { height: 0.9, width: 0.7, depth: 0.45 }, 0.9, [0.4, 1.2], {
+    trunk: 0.2,
+    sink: 0.1,
+  }),
 
   // Emberwood
   maple: tree('Sugar Maple', { seed: 5, height: 14, autumn: 0.9 }, 9, [0.75, 1.1], 0.4),
@@ -139,9 +166,32 @@ export const TURF = {
   tussock: turf('tussock', 58),
   pasture: turf('pasture', 64),
   prairie: turf('prairie', 71),
-  wheat: turf('prairie', 82, { height: 0.82, density: 190, bend: 0.2, patchiness: 0.08, dryness: 0.9, green: '#a98a3c', tips: '#e3c06a' }),
-  barley: turf('prairie', 83, { height: 0.66, density: 200, bend: 0.5, patchiness: 0.08, dryness: 0.7, green: '#9a9650', tips: '#ded08c' }),
+  wheat: turf('prairie', 82, {
+    height: 0.82,
+    density: 190,
+    bend: 0.2,
+    patchiness: 0.08,
+    dryness: 0.9,
+    green: '#a98a3c',
+    tips: '#e3c06a',
+  }),
+  barley: turf('prairie', 83, {
+    height: 0.66,
+    density: 200,
+    bend: 0.5,
+    patchiness: 0.08,
+    dryness: 0.7,
+    green: '#9a9650',
+    tips: '#ded08c',
+  }),
 }
 
 // What covers the ground of a field, between the rows or all over. Bare earth where nothing is named.
-export const FIELD_TURF = { wheat: 'wheat', barley: 'barley', hay: 'meadow', orchard: 'meadow', olives: 'pasture', fallow: 'pasture' }
+export const FIELD_TURF = {
+  wheat: 'wheat',
+  barley: 'barley',
+  hay: 'meadow',
+  orchard: 'meadow',
+  olives: 'pasture',
+  fallow: 'pasture',
+}

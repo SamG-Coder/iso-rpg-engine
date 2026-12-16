@@ -32,7 +32,8 @@ const WHERE = {
   beach: (spot) => dry(spot) * between(spot.sea, 4, 48),
   dune: (spot) => dry(spot) * smooth(30, 55, spot.sea) * spot.open,
 }
-const suits = (where, spot) => (WHERE[where] ? WHERE[where](spot) : spot.field?.crop === where && spot.field.border > 1.7 ? 1 : 0)
+const suits = (where, spot) =>
+  WHERE[where] ? WHERE[where](spot) : spot.field?.crop === where && spot.field.border > 1.7 ? 1 : 0
 
 const reachOf = (spot, region) => spot.regions.find(([index]) => index === region)?.[1] ?? 0
 
@@ -84,7 +85,8 @@ export class Planter {
   // Those of the eight chunks around it.
   around(i, j) {
     const found = []
-    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) if (di || dj) found.push(...this.plants(i + di, j + dj))
+    for (let dj = -1; dj <= 1; dj++)
+      for (let di = -1; di <= 1; di++) if (di || dj) found.push(...this.plants(i + di, j + dj))
     return found
   }
 
@@ -102,14 +104,17 @@ export class Planter {
     const turn = (a, b) => (a & 1) + 2 * (b & 1)
     for (let dj = -1; dj <= 1; dj++)
       for (let di = -1; di <= 1; di++)
-        if (turn(i + di, j + dj) < turn(i, j)) for (const plant of this.plants(i + di, j + dj)) if (SPECIES[plant.species]) occupy(plant)
+        if (turn(i + di, j + dj) < turn(i, j))
+          for (const plant of this.plants(i + di, j + dj)) if (SPECIES[plant.species]) occupy(plant)
 
     const place = (species, x, z, [low, high] = SPECIES[species].scale, luck = random, forced = false) => {
       const { kind, spacing, trunk = 0, sink = 0, floats } = SPECIES[species]
       const scale = low + (high - low) * luck()
       const radius = (spacing * scale) / 2
       const isTree = kind === 'tree'
-      const fits = isTree ? crowns.fits({ x, z, radius }) && floor.fits({ x, z, radius: trunk * scale }) : floor.fits({ x, z, radius })
+      const fits = isTree
+        ? crowns.fits({ x, z, radius }) && floor.fits({ x, z, radius: trunk * scale })
+        : floor.fits({ x, z, radius })
       if (!fits && !forced) return
       const y = floats ? patch.spotAt(x, z).level : patch.heightAt(x, z) - sink * scale
       const plant = { species, x, y, z, scale, heading: Math.floor(luck() * 8), tint: luck() }
@@ -119,7 +124,9 @@ export class Planter {
 
     const [x0, z0] = patch.corner
     this.#setFeatures(patch, place)
-    const rules = patch.regions.flatMap((region) => REGIONS[REGION_NAMES[region]].plants.map((rule) => ({ ...rule, region })))
+    const rules = patch.regions.flatMap((region) =>
+      REGIONS[REGION_NAMES[region]].plants.map((rule) => ({ ...rule, region })),
+    )
     // Trees choose their places first.
     rules.sort((a, b) => (SPECIES[a.species].kind === 'tree' ? 0 : 1) - (SPECIES[b.species].kind === 'tree' ? 0 : 1))
     for (const { species, where, each, patch: width, rows, region } of rules) {
@@ -133,7 +140,9 @@ export class Planter {
         if (chance > 0 && random() < chance) place(species, x, z)
       }
       if (rows) for (const [x, z] of rowsAcross(patch.corner, rows)) consider(x, z)
-      else for (let tries = CHUNK ** 2 / each; tries > random(); tries--) consider(x0 + random() * CHUNK, z0 + random() * CHUNK)
+      else
+        for (let tries = CHUNK ** 2 / each; tries > random(); tries--)
+          consider(x0 + random() * CHUNK, z0 + random() * CHUNK)
     }
     this.#layTurf(patch, plants)
     return plants
@@ -175,7 +184,15 @@ export class Planter {
         const room = smooth(1.5, 2.9, spot.road) * smooth(0.06, 0.24, spot.above) * smooth(0.75, 0.5, spot.slope)
         if (room < 0.4) continue
         const scale = (0.45 + 0.55 * room) * (0.8 + 0.3 * luck(5))
-        plants.push({ species, x, y: patch.heightAt(x, z), z, scale, heading: Math.floor(luck(6) * 8), tint: 0.35 + 0.3 * luck(7) })
+        plants.push({
+          species,
+          x,
+          y: patch.heightAt(x, z),
+          z,
+          scale,
+          heading: Math.floor(luck(6) * 8),
+          tint: 0.35 + 0.3 * luck(7),
+        })
       }
   }
 
@@ -188,9 +205,14 @@ export class Planter {
       if (rest < 0) break
     }
     const { grass, cover = 1 } = REGIONS[REGION_NAMES[index]]
-    if (spot.field) return spot.field.border < 1.6 ? grass.open : spot.field.border > 2.3 ? (FIELD_TURF[spot.field.crop] ?? null) : null
+    if (spot.field)
+      return spot.field.border < 1.6
+        ? grass.open
+        : spot.field.border > 2.3
+          ? (FIELD_TURF[spot.field.crop] ?? null)
+          : null
     const shaded = luck > spot.open
-    if (clamp(luck * 1.7 % 1) > cover * (shaded ? 0.55 : 1)) return null
+    if (clamp((luck * 1.7) % 1) > cover * (shaded ? 0.55 : 1)) return null
     return shaded ? grass.wood : grass.open
   }
 }
@@ -198,7 +220,12 @@ export class Planter {
 // Points on straight rows through a chunk. The rows run on into the next one.
 function* rowsAcross([x0, z0], [apart, along]) {
   const [sin, cos] = [Math.sin(FIELD_TURN), Math.cos(FIELD_TURN)]
-  const corners = [[x0, z0], [x0 + CHUNK, z0], [x0, z0 + CHUNK], [x0 + CHUNK, z0 + CHUNK]]
+  const corners = [
+    [x0, z0],
+    [x0 + CHUNK, z0],
+    [x0, z0 + CHUNK],
+    [x0 + CHUNK, z0 + CHUNK],
+  ]
   const range = (turn, step) => {
     const places = corners.map(turn)
     return [Math.floor(Math.min(...places) / step), Math.ceil(Math.max(...places) / step)]

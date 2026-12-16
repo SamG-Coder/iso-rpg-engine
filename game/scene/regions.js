@@ -35,7 +35,10 @@ export const REGIONS = {
   },
   goldacre: {
     title: 'Goldacre',
-    sites: [[480, 130], [760, 330]],
+    sites: [
+      [480, 130],
+      [760, 330],
+    ],
     height: 9.5,
     form: 'plain',
     open: 0.76,
@@ -100,7 +103,10 @@ export const REGIONS = {
     form: 'gullies',
     open: 0.3,
     woods: 'spurs',
-    soil: [{ litter: 0.5, alpine: 0.5 }, { litter: 0.85, mud: 0.15 }],
+    soil: [
+      { litter: 0.5, alpine: 0.5 },
+      { litter: 0.85, mud: 0.15 },
+    ],
     grass: { open: 'woodland', wood: null },
     plants: [
       { species: 'spruce', where: 'wood', each: 11 },
@@ -114,7 +120,12 @@ export const REGIONS = {
   },
   highlands: {
     title: 'The Greyback Highlands',
-    sites: [[-300, -1650], [-1150, -1780], [620, -1760], [1350, -1850]],
+    sites: [
+      [-300, -1650],
+      [-1150, -1780],
+      [620, -1760],
+      [1350, -1850],
+    ],
     height: 47,
     form: 'crags',
     open: 0.6,
@@ -132,12 +143,18 @@ export const REGIONS = {
   },
   heath: {
     title: 'Hollow Heath',
-    sites: [[1400, -300], [1720, 120]],
+    sites: [
+      [1400, -300],
+      [1720, 120],
+    ],
     height: 28.5,
     form: 'knolls',
     open: 0.7,
     woods: 'copses',
-    soil: [{ alpine: 0.65, dry: 0.35 }, { alpine: 0.5, litter: 0.5 }],
+    soil: [
+      { alpine: 0.65, dry: 0.35 },
+      { alpine: 0.5, litter: 0.5 },
+    ],
     grass: { open: 'alpine', wood: 'alpine' },
     plants: [
       { species: 'rowan', where: 'wood', each: 34 },
@@ -150,12 +167,18 @@ export const REGIONS = {
   },
   fen: {
     title: 'Candlefen',
-    sites: [[330, 980], [-40, 1210]],
+    sites: [
+      [330, 980],
+      [-40, 1210],
+    ],
     height: 0.35, // above the ground water
     form: 'bog',
     open: 0.6,
     woods: 'scattered',
-    soil: [{ mud: 0.55, meadow: 0.45 }, { mud: 0.7, litter: 0.3 }],
+    soil: [
+      { mud: 0.55, meadow: 0.45 },
+      { mud: 0.7, litter: 0.3 },
+    ],
     grass: { open: 'sedge', wood: 'sedge' },
     plants: [
       { species: 'alder', where: 'wood', each: 18 },
@@ -170,7 +193,12 @@ export const REGIONS = {
   },
   coast: {
     title: 'Saltwind Coast',
-    sites: [[-900, 1700], [-200, 1780], [700, 1800], [1500, 1820]],
+    sites: [
+      [-900, 1700],
+      [-200, 1780],
+      [700, 1800],
+      [1500, 1820],
+    ],
     height: 4.6,
     form: 'dunes',
     open: 0.68,
@@ -217,7 +245,10 @@ export const REGIONS = {
     form: 'cracks',
     open: 0.5,
     woods: 'scattered',
-    soil: [{ mud: 0.6, gravel: 0.4 }, { mud: 0.85, litter: 0.15 }],
+    soil: [
+      { mud: 0.6, gravel: 0.4 },
+      { mud: 0.85, litter: 0.15 },
+    ],
     grass: { open: null, wood: null },
     plants: [
       { species: 'deadoak', where: 'wood', each: 18 },
@@ -252,7 +283,10 @@ export const REGIONS = {
     form: 'downs',
     open: 0.68,
     woods: 'copses',
-    soil: [{ meadow: 0.6, dry: 0.4 }, { meadow: 0.6, litter: 0.4 }],
+    soil: [
+      { meadow: 0.6, dry: 0.4 },
+      { meadow: 0.6, litter: 0.4 },
+    ],
     grass: { open: 'prairie', wood: 'prairie' },
     plants: [
       { species: 'aspen', where: 'wood', each: 13 },

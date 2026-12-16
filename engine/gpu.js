@@ -21,6 +21,37 @@ export function createBuffer(device, data, usage) {
   return buffer
 }
 
+// A storage buffer of 32-bit words that only ever gets longer.
+export class GrowingBuffer {
+  words = 0
+
+  constructor(device, bytes) {
+    this.device = device
+    this.buffer = this.#create(bytes)
+  }
+
+  #create(size) {
+    const { STORAGE, COPY_SRC, COPY_DST } = GPUBufferUsage
+    return this.device.createBuffer({ size, usage: STORAGE | COPY_SRC | COPY_DST })
+  }
+
+  // Returns the number of the first word. Afterwards `buffer` may be another one.
+  append(data) {
+    const start = this.words
+    this.words += data.length
+    if (this.words * 4 > this.buffer.size) {
+      const larger = this.#create(Math.max(this.buffer.size * 2, this.words * 4))
+      const encoder = this.device.createCommandEncoder()
+      encoder.copyBufferToBuffer(this.buffer, 0, larger, 0, start * 4)
+      this.device.queue.submit([encoder.finish()])
+      this.buffer.destroy()
+      this.buffer = larger
+    }
+    this.device.queue.writeBuffer(this.buffer, start * 4, data)
+    return start
+  }
+}
+
 export const storageBuffer = (device, data) => createBuffer(device, data, GPUBufferUsage.STORAGE)
 export const uniformBuffer = (device, data) => createBuffer(device, data, GPUBufferUsage.UNIFORM)
 

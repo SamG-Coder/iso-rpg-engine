@@ -66,7 +66,11 @@ function roundTile(tile, radius) {
 function buildModel({ kind, recipe }) {
   const { light, ...form } = recipe
   const parts = jobs[kind](form)
-  return { parts, frame: cardFrame(parts), brick: light || kind === 'grass' ? null : voxelize(parts, meshBounds(parts)) }
+  return {
+    parts,
+    frame: cardFrame(parts),
+    brick: light || kind === 'grass' ? null : voxelize(parts, meshBounds(parts)),
+  }
 }
 
 function buildGround({ recipe, size }) {

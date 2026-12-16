@@ -71,7 +71,8 @@ export class Patch {
     const [s, t] = [u - i, v - j]
     const at = j * BROAD_NODES + i
     const read = (grid) =>
-      (grid[at] * (1 - s) + grid[at + 1] * s) * (1 - t) + (grid[at + BROAD_NODES] * (1 - s) + grid[at + BROAD_NODES + 1] * s) * t
+      (grid[at] * (1 - s) + grid[at + 1] * s) * (1 - t) +
+      (grid[at + BROAD_NODES] * (1 - s) + grid[at + BROAD_NODES + 1] * s) * t
     for (const name of FIELDS) spot[name] = read(this.#broad[name])
     spot.regions.length = 0
     for (const [index, grid] of this.#regions) {
@@ -93,7 +94,9 @@ export class Patch {
     const soil = new Uint8Array(count * 4 * 2)
     const weights = new Float64Array(LAYERS.length)
     for (let k = 0; k < count; k++) {
-      const [x, z] = [k % TEXELS, Math.floor(k / TEXELS)].map((texel, axis) => this.corner[axis] + ((texel + 0.5) / TEXELS) * CHUNK)
+      const [x, z] = [k % TEXELS, Math.floor(k / TEXELS)].map(
+        (texel, axis) => this.corner[axis] + ((texel + 0.5) / TEXELS) * CHUNK,
+      )
       const spot = this.spotAt(x, z)
       heights.set([spot.height, spot.level], k * 2)
       soilAt(spot, weights)

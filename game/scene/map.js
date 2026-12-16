@@ -69,7 +69,8 @@ function landAt(x, z) {
   const distances = regionDistances(x, z)
   const road = roadDistance(x, z)
   let land = 0
-  for (const [index, weight] of shares(distances, BORDER)) land += weight * (LIST[index].height + (index === FEN ? fenLevel(z) : 0))
+  for (const [index, weight] of shares(distances, BORDER))
+    land += weight * (LIST[index].height + (index === FEN ? fenLevel(z) : 0))
   // Roads pick the gentle ground.
   const calm = smooth(4, 22, road)
   const regions = shares(distances, BLEND)
@@ -124,7 +125,9 @@ export function cropAt(x, z, regions, open) {
 export function opennessAt(x, z, regions = regionsAt(x, z), edge = waterAt(x, z).edge) {
   let open = 0
   for (const [index, weight] of regions) open += weight * openShare(LIST[index], x, z)
-  for (const { at: [px, pz] } of Object.values(PLACES)) {
+  for (const {
+    at: [px, pz],
+  } of Object.values(PLACES)) {
     const distance = Math.hypot(x - px, z - pz)
     if (distance < 40) open = Math.max(open, smooth(31, 17, distance + 5 * noise(x / 9, z / 9, 41)))
   }
@@ -143,7 +146,13 @@ export function spotAt(x, z, slope = 0) {
 
 // The soil of fields. Others lie bare.
 const FIELD_SOIL = {
-  wheat: 'meadow', barley: 'meadow', hay: 'meadow', rapeseed: 'meadow', orchard: 'meadow', fallow: 'dry', olives: 'dry',
+  wheat: 'meadow',
+  barley: 'meadow',
+  hay: 'meadow',
+  rapeseed: 'meadow',
+  orchard: 'meadow',
+  fallow: 'dry',
+  olives: 'dry',
 }
 
 // Weights of the ground layers at a spot. They add up to one.

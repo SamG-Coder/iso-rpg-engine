@@ -7,6 +7,7 @@ import viewCode from './shaders/view.wgsl?raw'
 import worldCode from './shaders/world.wgsl?raw'
 import terrainCode from './shaders/terrain.wgsl?raw'
 import soilCode from './shaders/soil.wgsl?raw'
+import tileCode from './shaders/tile.wgsl?raw'
 import gbufferCode from './shaders/gbuffer.wgsl?raw'
 import raysCode from './shaders/rays.wgsl?raw'
 import radianceCode from './shaders/radiance.wgsl?raw'
@@ -71,7 +72,9 @@ export class Renderer {
 
   createPipelines() {
     const { device } = this
-    const raster = device.createShaderModule({ code: viewCode + worldCode + terrainCode + soilCode + gbufferCode })
+    const raster = device.createShaderModule({
+      code: viewCode + worldCode + terrainCode + soilCode + tileCode + gbufferCode,
+    })
     const surfacePipeline = (name, topology) =>
       device.createRenderPipeline({
         layout: 'auto',
@@ -93,12 +96,17 @@ export class Renderer {
     this.sunPipeline = computePipeline(device, rays + surfaceCode + sunCode, { STOP_ABOVE: 1 })
     this.lightPipeline = computePipeline(device, rays + surfaceCode + radianceCode + materialCode + lightCode)
     this.waterPipeline = computePipeline(device, rays + surfaceCode + radianceCode + waterCode, { STOP_ABOVE: 1 })
-    this.filterPipelines = FILTER_SPACINGS.map((SPACING) =>
-      computePipeline(device, viewCode + filterCode, { SPACING }),
+    this.filterPipelines = FILTER_SPACINGS.map((SPACING) => computePipeline(device, viewCode + filterCode, { SPACING }))
+    const actorLight = computePipeline(device, rays + radianceCode + materialCode + actorsCode + actorLightCode, {
+      STOP_ABOVE: 1,
+    })
+    this.actors = new ActorLayer(
+      device,
+      createActorPipelines(device, viewCode + actorsCode + actorDrawCode, actorLight),
     )
-    const actorLight = computePipeline(device, rays + radianceCode + materialCode + actorsCode + actorLightCode, { STOP_ABOVE: 1 })
-    this.actors = new ActorLayer(device, createActorPipelines(device, viewCode + actorsCode + actorDrawCode, actorLight))
-    const present = device.createShaderModule({ code: viewCode + worldCode + terrainCode + actorsCode + presentCode + ripplesCode + presenceCode })
+    const present = device.createShaderModule({
+      code: viewCode + worldCode + terrainCode + actorsCode + presentCode + ripplesCode + presenceCode,
+    })
     this.presentPipeline = device.createRenderPipeline({
       layout: 'auto',
       vertex: { module: present },
@@ -116,7 +124,11 @@ export class Renderer {
     this.cache = buffer(CACHE_SIDE ** 2 * CACHE_LAYERS * CACHE_CELL_BYTES, GPUBufferUsage.STORAGE)
 
     const filtering = { magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' }
-    const repeat = (this.repeat = device.createSampler({ ...filtering, addressModeU: 'repeat', addressModeV: 'repeat' }))
+    const repeat = (this.repeat = device.createSampler({
+      ...filtering,
+      addressModeU: 'repeat',
+      addressModeV: 'repeat',
+    }))
     const { info, heights, soil, groundAlbedo, groundNormal, instances, speciesTable } = world
     const shared = [this.view, info, heights, repeat, soil, groundAlbedo]
 
@@ -125,15 +137,27 @@ export class Renderer {
       ...[this.view, null, heights, repeat, null, null, null],
       ...[instances, speciesTable, this.visible],
     ])
-    const trees = [world.bricks.texture, world.cells, world.brickParts]
-    const rays = [...shared, ...trees]
-    this.sunRayGroup = bindGroup(device, this.sunPipeline, [this.view, info, heights, repeat, null, null, ...trees])
-    this.cacheGroup = bindGroup(device, this.cachePipeline, [...rays, this.cache])
-    this.rayGroup = bindGroup(device, this.lightPipeline, [...rays, this.cache])
-    this.waterRayGroup = bindGroup(device, this.waterPipeline, [...rays, this.cache])
-    const { light } = this.actors.pipelines
-    this.actorRayGroup = bindGroup(device, light, [this.view, info, heights, repeat, null, null, ...trees, this.cache])
-    this.actorLightGroup = bindGroup(device, light, this.actors.lightTextures, 1)
+    this.actorLightGroup = bindGroup(device, this.actors.pipelines.light, this.actors.lightTextures, 1)
+    this.bindRays()
+  }
+
+  // Everything that rays look at. The store of bricks replaces its resources when it needs more room.
+  bindRays() {
+    const { device, world } = this
+    const { info, heights, soil, groundAlbedo, cells, brickParts, bricks } = world
+    const [voxels, directories] = [bricks.voxels, bricks.directories.buffer]
+    const bind = (pipeline, colours, cache) =>
+      bindGroup(device, pipeline, [
+        ...[this.view, info, heights, this.repeat, ...(colours ? [soil, groundAlbedo] : [null, null])],
+        ...[voxels, cells, brickParts, cache && this.cache, directories],
+      ])
+    this.sunRayGroup = bind(this.sunPipeline, false, false)
+    this.actorRayGroup = bind(this.actors.pipelines.light, false, true)
+    this.cacheGroup = bind(this.cachePipeline, true, true)
+    this.rayGroup = bind(this.lightPipeline, true, true)
+    this.waterRayGroup = bind(this.waterPipeline, true, true)
+    this.boundVoxels = voxels
+    this.boundDirectories = directories
   }
 
   // Screen-sized textures. History comes in pairs: one to read, one to write.
@@ -225,7 +249,11 @@ export class Renderer {
         const ids = found.get(species)
         const [left, bottom, right, top] = world.species[species].card.rect
         for (let id = first, at = first * INSTANCE_FLOATS; id < first + count; id++, at += INSTANCE_FLOATS) {
-          const [x, y, z] = [instances[at] - camera.focus[0], instances[at + 1] - camera.focus[1], instances[at + 2] - camera.focus[2]]
+          const [x, y, z] = [
+            instances[at] - camera.focus[0],
+            instances[at + 1] - camera.focus[1],
+            instances[at + 2] - camera.focus[2],
+          ]
           const scale = instances[at + 3]
           const across = x * camera.right[0] + y * camera.right[1] + z * camera.right[2]
           const rise = x * camera.up[0] + y * camera.up[1] + z * camera.up[2]
@@ -250,7 +278,7 @@ export class Renderer {
   // The bindings of a species' card, made when it is first seen.
   cardsOf(index) {
     const { card } = this.world.species[index]
-    return (card.group ??= bindGroup(this.device, this.cardPipeline, [card.colour, card.surface], 1))
+    return (card.group ??= bindGroup(this.device, this.cardPipeline, [card.tiles], 1))
   }
 
   // `historyLimit` caps how many old frames a pixel may lean on. `cacheRefreshes` does so for the cache.
@@ -264,6 +292,8 @@ export class Renderer {
     if (reset || moved || this.culled !== world.version) this.cull(camera)
     this.culled = world.version
     if (past.pixelsPerMetre !== camera.pixelsPerMetre) historyLimit = Math.min(historyLimit, 4)
+    const { voxels, directories } = world.bricks
+    if (this.boundVoxels !== voxels || this.boundDirectories !== directories.buffer) this.bindRays()
     const water = this.waterInView ? (followed ? WATER.followed : WATER.new) : WATER.none
 
     this.viewData.set([
@@ -313,7 +343,9 @@ export class Renderer {
   // Where a point of the world lies in the image, in pixels.
   toScreen(camera, point) {
     const offset = point.map((value, i) => value - camera.focus[i])
-    return [dot(offset, camera.right), -dot(offset, camera.up)].map((metres, i) => metres * camera.pixelsPerMetre + this.size[i] / 2)
+    return [dot(offset, camera.right), -dot(offset, camera.up)].map(
+      (metres, i) => metres * camera.pixelsPerMetre + this.size[i] / 2,
+    )
   }
 
   // Characters are drawn and lit anew every frame, also over an image that is finished.
@@ -349,7 +381,13 @@ export class Renderer {
     dispatch(this.bridgePipeline, [groups.bridge], ...screen)
     use(this.sunPipeline, [this.sunRayGroup, this.sunGroup])
     compute.dispatchWorkgroupsIndirect(this.queue, 0)
-    dispatch(this.cachePipeline, [this.cacheGroup], CACHE_SIDE / 4, Math.ceil(CACHE_LAYERS / CACHE_SLICES / 4), CACHE_SIDE / 4)
+    dispatch(
+      this.cachePipeline,
+      [this.cacheGroup],
+      CACHE_SIDE / 4,
+      Math.ceil(CACHE_LAYERS / CACHE_SLICES / 4),
+      CACHE_SIDE / 4,
+    )
     dispatch(this.lightPipeline, [this.rayGroup, groups.light], ...screen)
     if (this.waterInView) dispatch(this.waterPipeline, [this.waterRayGroup, groups.water], ...screen)
     this.filterPipelines.forEach((pipeline, i) => dispatch(pipeline, [this.filterGroups[i]], ...screen))
