@@ -1,6 +1,7 @@
 // A fixed-pitch orthographic camera that only ever sits on whole pixels.
 // Whole-pixel panning is what lets the path tracer keep its samples while scrolling.
 
+const DEPTH_STEP = 64 // metres
 export const HEADINGS = 8 // camera and trees turn in steps of 45 degrees
 export const ELEVATION = Math.atan(Math.SQRT1_2) // true isometric, 35.26 degrees
 
@@ -18,10 +19,9 @@ export function viewBasis(heading) {
 }
 
 export class IsoCamera {
-  target = [0, 0] // ground position, x and z in metres
+  target = [0, 0, 0] // what the camera looks at, in metres
   heading = 1
   viewHeight = 34 // metres of screen-plane shown top to bottom
-  reach = Infinity // how far the target may leave the world centre
 
   get basis() {
     return viewBasis(this.heading)
@@ -29,17 +29,6 @@ export class IsoCamera {
 
   turn(steps) {
     this.heading = (this.heading + steps + HEADINGS) % HEADINGS
-  }
-
-  // Moves by a screen-space distance in metres.
-  pan(right, up) {
-    const { basis } = this
-    const depth = up / Math.sin(ELEVATION)
-    const run = Math.cos(ELEVATION)
-    this.target[0] += basis.right[0] * right - (basis.toEye[0] / run) * depth
-    this.target[1] += basis.right[2] * right - (basis.toEye[2] / run) * depth
-    const distance = Math.hypot(...this.target)
-    if (distance > this.reach) this.target = this.target.map((value) => (value * this.reach) / distance)
   }
 
   // Turns a direction on screen, right and up, into one on the ground, x and z.
@@ -53,10 +42,11 @@ export class IsoCamera {
   project(screenHeight) {
     const basis = this.basis
     const pixelsPerMetre = screenHeight / this.viewHeight
-    const ground = [this.target[0], 0, this.target[1]]
-    const origin = [basis.right, basis.up].map((axis) => Math.round(dot(ground, axis) * pixelsPerMetre))
+    const origin = [basis.right, basis.up].map((axis) => Math.round(dot(this.target, axis) * pixelsPerMetre))
+    // The depth of the focus moves in steps, because finished pixels remember heights relative to it.
+    const depth = Math.round(dot(this.target, basis.toEye) / DEPTH_STEP) * DEPTH_STEP
     const focus = [0, 1, 2].map(
-      (i) => (basis.right[i] * origin[0] + basis.up[i] * origin[1]) / pixelsPerMetre,
+      (i) => (basis.right[i] * origin[0] + basis.up[i] * origin[1]) / pixelsPerMetre + basis.toEye[i] * depth,
     )
     return { ...basis, pixelsPerMetre, origin, focus }
   }

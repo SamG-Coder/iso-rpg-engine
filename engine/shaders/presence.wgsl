@@ -7,6 +7,7 @@
 @group(0) @binding(14) var actorSun: texture_depth_2d_array;
 @group(0) @binding(15) var depthBuffer: texture_depth_2d;
 
+const MOST_SUN = 0.86; // of the light on a surface, some always comes from the sky
 const BODY = 0.34; // metres, how far a standing body darkens the ground around it
 
 // The share of sunlight that the characters leave over at a point of the world.
@@ -48,8 +49,9 @@ fn shadeWorld(pixel: vec2i, colour: vec3f) -> vec3f {
   if (actors.count == 0u || depth >= 1.0) { return colour; }
   let p = worldPosition(vec2f(pixel) + 0.5 + view.jitter, depth);
   let normal = textureLoad(normalBuffer, pixel, 0).xyz;
-  let direct = textureLoad(carried, pixel, 0).x * luminance(view.sunColour) * abs(dot(normal, view.sunDirection)) / PI;
-  let sunShare = clamp(direct / max(luminance(textureLoad(irradiance, pixel, 0).rgb), 1e-4), 0.0, 1.0);
+  let facing = dot(normal, view.sunDirection);
+  let direct = textureLoad(carried, pixel, 0).x * luminance(view.sunColour) * max(facing, -0.5 * facing) / PI;
+  let sunShare = clamp(direct / max(luminance(textureLoad(irradiance, pixel, 0).rgb), 1e-4), 0.0, MOST_SUN);
   return colour * ((1.0 - sunShare) * skyPastActors(p) + sunShare * sunPastActors(p));
 }
 

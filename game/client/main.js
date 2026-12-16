@@ -33,7 +33,7 @@ async function start() {
   const walker = new Walker(hero, person.motions, land)
   const { camera } = engine
   engine.sun = sunAt(HOUR)
-  camera.target = [x, z]
+  camera.target = [...hero.position]
   camera.viewHeight = ZOOM.start
   let zoom = ZOOM.start
 
@@ -50,8 +50,7 @@ async function start() {
     walker.steer = input.steer && camera.toGround(input.steer)
     walker.update(seconds)
 
-    const [hx, , hz] = hero.position
-    camera.target = [ease(camera.target[0], hx, FOLLOW, seconds), ease(camera.target[1], hz, FOLLOW, seconds)]
+    camera.target = camera.target.map((value, i) => ease(value, hero.position[i], FOLLOW, seconds))
     camera.viewHeight = Math.abs(zoom - camera.viewHeight) < 0.02 ? zoom : ease(camera.viewHeight, zoom, 12, seconds)
     const open = engine.isHidden(hero.position) ? 1 : 0
     const strength = ease(engine.cut?.strength ?? 0, open, CUT.rate, seconds)
