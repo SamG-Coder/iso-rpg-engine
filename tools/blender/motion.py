@@ -76,6 +76,8 @@ def step(p, sign):
     target.y += STRIDE * (p - 0.235 - progress)
     clearance = 0.038 + 0.040 * bump(p, 0.68, 0.07) + 0.050 * bump(p, 0.96, 0.07)
     target.z += 0.006 + math.sin(math.pi * swing) ** 2 * clearance
+    # Clear the toe as the sole uncurls, before the main swing reaches its peak.
+    target.z += 0.010 * (ease((p - TOE_OFF) / 0.06) - ease((p - TOE_OFF - 0.06) / 0.11))
     toe = push * (1 - ease((p - TOE_OFF) / 0.24))
     return target, pitch, toe
 
