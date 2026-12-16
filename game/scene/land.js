@@ -2,13 +2,16 @@
 // get around it.
 import { CHUNK, WINDOW_CHUNKS } from '../../engine/chunk.js'
 import { HALF } from './map.js'
-import { STEEPEST, WADE } from './walking.js'
+import { STEEPEST, WADE, drag } from './walking.js'
 
 const CELL = 8 // metres, for looking up obstacles. Chunks are whole cells
 const BORDER = 60 // metres at the edge of the map that nobody can enter
 const STEP = 0.75 // metres between the points a path is searched on
 const BODY = 0.28 // metres, radius of a person
-const SEARCH_LIMIT = 12000 // points looked at before a path is given up
+const SEARCH = 160 // points per side of the square that is searched
+const MIDDLE = SEARCH / 2
+const BEYOND = 8 // metres behind an obstacle in which to look for a free spot
+const DETOUR = 1.02 // a straight line may take this much longer than the corners it replaces
 
 const key = (i, j) => i * 73856093 + j
 
@@ -43,33 +46,46 @@ export class Land {
     return this.#world().groundHeight(x, z)
   }
 
-  *#near(x, z) {
+  // The first obstacle that touches a circle.
+  #hit(x, z, margin) {
     const [ci, cj] = [Math.floor(x / CELL), Math.floor(z / CELL)]
     for (let i = ci - 1; i <= ci + 1; i++)
-      for (let j = cj - 1; j <= cj + 1; j++) yield* this.#cells.get(key(i, j))?.items ?? []
+      for (let j = cj - 1; j <= cj + 1; j++) {
+        const items = this.#cells.get(key(i, j))?.items
+        if (!items) continue
+        for (const item of items) {
+          const [dx, dz, least] = [item.x - x, item.z - z, item.radius + margin]
+          if (dx * dx + dz * dz < least * least) return item
+        }
+      }
+    return null
+  }
+
+  // How deep the water is, zero on dry land.
+  depth(x, z) {
+    const world = this.#world()
+    return world.height(x, z) - world.groundHeight(x, z)
   }
 
   // Ground that can be stood on, trees aside.
   isFirm(x, z) {
     if (Math.max(Math.abs(x), Math.abs(z)) > HALF - BORDER) return false
-    const world = this.#world()
-    return world.covers(x, z) && world.height(x, z) - world.groundHeight(x, z) < WADE
+    return this.#world().covers(x, z) && this.depth(x, z) < WADE
   }
 
   isFree(x, z, margin = BODY) {
-    if (!this.isFirm(x, z)) return false
-    for (const item of this.#near(x, z)) if (Math.hypot(item.x - x, item.z - z) < item.radius + margin) return false
-    return true
+    return this.isFirm(x, z) && !this.#hit(x, z, margin)
   }
 
   // Moves from one point toward another, gliding along whatever is in the way.
   slide([x, z], [toX, toZ]) {
     let [nx, nz] = [toX, toZ]
-    for (const item of this.#near(nx, nz)) {
-      const gap = Math.hypot(nx - item.x, nz - item.z)
+    for (let pushes = 0; pushes < 3; pushes++) {
+      const item = this.#hit(nx, nz, BODY - 1e-3)
+      if (!item) break
+      const gap = Math.max(1e-4, Math.hypot(nx - item.x, nz - item.z))
       const least = item.radius + BODY
-      if (gap < least && gap > 1e-4)
-        [nx, nz] = [item.x + ((nx - item.x) / gap) * least, item.z + ((nz - item.z) / gap) * least]
+      ;[nx, nz] = [item.x + ((nx - item.x) / gap) * least, item.z + ((nz - item.z) / gap) * least]
     }
     const open = (px, pz) => this.isFirm(px, pz) && this.#canClimb(x, z, px, pz)
     if (open(nx, nz)) return [nx, nz]
@@ -95,61 +111,144 @@ export class Land {
     return Math.abs(this.height(toX, toZ) - this.height(x, z)) < STEEPEST * Math.hypot(toX - x, toZ - z) + 0.02
   }
 
-  #clearLine([ax, az], [bx, bz]) {
+  // How long a straight walk takes, in metres of dry land, or Infinity if something is in the way.
+  lineCost([ax, az], [bx, bz]) {
     const length = Math.hypot(bx - ax, bz - az)
+    const steps = Math.ceil(length / 0.3)
     let [x, z] = [ax, az]
-    for (let t = 0.3; t < length; t += 0.3) {
-      const [nx, nz] = [ax + ((bx - ax) * t) / length, az + ((bz - az) * t) / length]
-      if (!this.isFree(nx, nz) || !this.#canClimb(x, z, nx, nz)) return false
+    let cost = 0
+    for (let k = 1; k <= steps; k++) {
+      const [nx, nz] = [ax + ((bx - ax) * k) / steps, az + ((bz - az) * k) / steps]
+      if (!this.isFree(nx, nz) || !this.#canClimb(x, z, nx, nz)) return Infinity
+      cost += (length / steps) * drag(this.depth(nx, nz))
       ;[x, z] = [nx, nz]
     }
-    return true
+    return cost
   }
 
-  // Corners to walk through from one point to another, or an empty list. This is A* on a fine
-  // grid, after which every corner that a straight line can skip is dropped.
+  // Where to go for someone who wants to walk toward a spot without stopping. Behind a rock or a tree
+  // in the way, and out on a lake as far as feet can reach.
+  toward(from, wish) {
+    if (this.isFree(...wish)) return wish
+    const far = Math.hypot(wish[0] - from[0], wish[1] - from[1])
+    const way = wish.map((value, axis) => (value - from[axis]) / Math.max(far, 1e-3))
+    const at = (metres) => from.map((value, axis) => value + way[axis] * metres)
+    const isWater = !this.isFirm(...wish)
+    for (let metres = far; isWater ? metres > 0 : metres < far + BEYOND; metres += isWater ? -0.3 : 0.4)
+      if (this.isFree(...at(metres))) return at(metres)
+    return this.nearestFree(...wish)
+  }
+
+  // Corners to walk through from one point to another, or an empty list. This is A* on a fine grid
+  // around the walker, after which every corner that a straight line can skip is dropped. The cost
+  // is time, so a path leads around deep water where that is quicker.
   findPath(from, wish) {
-    const goal = this.nearestFree(...wish)
+    const goal = this.nearestFree(...wish) ?? this.toward(from, wish)
     if (!goal) return []
-    if (this.#clearLine(from, goal)) return [goal]
-    const toGoal = (i, j) => Math.hypot(from[0] + i * STEP - goal[0], from[1] + j * STEP - goal[1])
-    const open = new Heap()
-    const best = new Map([[key(0, 0), { i: 0, j: 0, cost: 0, parent: null }]])
-    open.push(toGoal(0, 0), best.get(key(0, 0)))
-    let closest = best.get(key(0, 0))
-    for (let looked = 0; open.size && looked < SEARCH_LIMIT; looked++) {
-      const node = open.pop()
-      if (node.done) continue
-      node.done = true
-      if (toGoal(node.i, node.j) < toGoal(closest.i, closest.j)) closest = node
-      if (toGoal(node.i, node.j) < STEP) break
-      for (let di = -1; di <= 1; di++)
-        for (let dj = -1; dj <= 1; dj++) {
-          if (!di && !dj) continue
-          const [i, j] = [node.i + di, node.j + dj]
-          const cost = node.cost + Math.hypot(di, dj) * STEP
-          const known = best.get(key(i, j))
-          if (known && known.cost <= cost) continue
-          const [x, z] = [from[0] + i * STEP, from[1] + j * STEP]
-          if (!this.isFree(x, z) || !this.#canClimb(x - di * STEP, z - dj * STEP, x, z)) continue
-          const next = { i, j, cost, parent: node }
-          best.set(key(i, j), next)
-          open.push(cost + toGoal(i, j), next)
-        }
+    const straight = Math.hypot(goal[0] - from[0], goal[1] - from[1])
+    if (this.lineCost(from, goal) <= straight * 1.1) return [goal]
+    const { corners, costs } = this.#search(from, goal)
+    const last = this.lineCost(corners.at(-1), goal)
+    if (last < Infinity) {
+      corners.push(goal)
+      costs.push(costs.at(-1) + last)
     }
-    const corners = []
-    for (let node = closest; node; node = node.parent)
-      corners.unshift([from[0] + node.i * STEP, from[1] + node.j * STEP])
-    if (this.#clearLine(corners.at(-1), goal)) corners.push(goal)
+    const isShortcut = (a, b) => this.lineCost(corners[a], corners[b]) <= (costs[b] - costs[a]) * DETOUR
     const path = []
     for (let at = 0; at < corners.length - 1;) {
-      let next = corners.length - 1
-      while (next > at + 1 && !this.#clearLine(corners[at], corners[next])) next--
-      path.push(corners[next])
-      at = next
+      at = furthest(at + 1, corners.length - 1, (next) => isShortcut(at, next))
+      path.push(corners[at])
     }
     return path
   }
+
+  // The quickest way over the grid to the goal, or to the point from which it is nearest.
+  #search(from, goal) {
+    const grid = this.#survey(from)
+    const cost = new Float32Array(SEARCH ** 2).fill(Infinity)
+    const parent = new Int32Array(SEARCH ** 2).fill(-1)
+    const done = new Uint8Array(SEARCH ** 2)
+    const toGoal = (index) => {
+      const dx = from[0] + ((index % SEARCH) - MIDDLE) * STEP - goal[0]
+      const dz = from[1] + (Math.floor(index / SEARCH) - MIDDLE) * STEP - goal[1]
+      return Math.sqrt(dx * dx + dz * dz)
+    }
+    const start = MIDDLE * SEARCH + MIDDLE
+    const open = new Heap()
+    cost[start] = 0
+    open.push(toGoal(start), start)
+    let closest = start
+    let least = toGoal(start)
+    while (open.size) {
+      const index = open.pop()
+      if (done[index]) continue
+      done[index] = 1
+      const left = toGoal(index)
+      if (left < least) [closest, least] = [index, left]
+      if (left < STEP) break
+      const [i, j] = [index % SEARCH, Math.floor(index / SEARCH)]
+      const height = grid.height(index)
+      for (let dj = -1; dj <= 1; dj++)
+        for (let di = -1; di <= 1; di++) {
+          if ((!di && !dj) || i + di < 0 || j + dj < 0 || i + di >= SEARCH || j + dj >= SEARCH) continue
+          const next = index + dj * SEARCH + di
+          if (done[next] || grid.drag(next) < 0) continue
+          const step = di && dj ? STEP * Math.SQRT2 : STEP
+          const total = cost[index] + step * grid.drag(next)
+          if (total >= cost[next] || Math.abs(grid.height(next) - height) >= STEEPEST * step + 0.02) continue
+          cost[next] = total
+          parent[next] = index
+          open.push(total + toGoal(next), next)
+        }
+    }
+    const way = []
+    for (let index = closest; index >= 0; index = parent[index]) way.unshift(index)
+    const place = (index) => [
+      from[0] + ((index % SEARCH) - MIDDLE) * STEP,
+      from[1] + (Math.floor(index / SEARCH) - MIDDLE) * STEP,
+    ]
+    return { corners: way.map(place), costs: way.map((index) => cost[index]) }
+  }
+
+  // The land around a spot as a grid that is worked out where somebody looks: the height, and the drag
+  // of the water, which is -1 where nobody can stand.
+  #survey([x0, z0]) {
+    const heights = new Float32Array(SEARCH ** 2).fill(NaN)
+    const drags = new Float32Array(SEARCH ** 2)
+    const edge = MIDDLE * STEP
+    for (const { items } of this.#cells.values())
+      for (const { x, z, radius } of items) {
+        const [u, v, reach] = [(x - x0 + edge) / STEP, (z - z0 + edge) / STEP, (radius + BODY) / STEP]
+        for (let j = Math.max(0, Math.ceil(v - reach)); j <= Math.min(SEARCH - 1, v + reach); j++)
+          for (let i = Math.max(0, Math.ceil(u - reach)); i <= Math.min(SEARCH - 1, u + reach); i++)
+            if ((i - u) ** 2 + (j - v) ** 2 < reach ** 2) drags[j * SEARCH + i] = -1
+      }
+    const x = (index) => x0 + ((index % SEARCH) - MIDDLE) * STEP
+    const z = (index) => z0 + (Math.floor(index / SEARCH) - MIDDLE) * STEP
+    return {
+      height: (index) => {
+        if (Number.isNaN(heights[index])) heights[index] = this.height(x(index), z(index))
+        return heights[index]
+      },
+      drag: (index) => {
+        if (!drags[index]) drags[index] = this.isFirm(x(index), z(index)) ? drag(this.depth(x(index), z(index))) : -1
+        return drags[index]
+      },
+    }
+  }
+}
+
+// The last of a row of numbers that passes, if those that pass come first. It tries ever longer steps
+// and then closes in, so a long row takes few tries.
+function furthest(first, last, passes) {
+  let good = first
+  let step = 1
+  while (good < last && passes(Math.min(last, good + step))) {
+    good = Math.min(last, good + step)
+    step *= 2
+  }
+  for (; step >= 1; step = Math.floor(step / 2)) if (good + step <= last && passes(good + step)) good += step
+  return good
 }
 
 // A heap that gives back the entry with the lowest rank.

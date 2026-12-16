@@ -8,6 +8,8 @@ const cape = frequency(0.96, 90)
 const skirt = frequency(0.39, 420)
 const locks = frequency(0.32, 110)
 
+const HEM = 0.6 // metres above the soles, where skirts and tunics end
+
 class Spring {
   offset = 0
   velocity = 0
@@ -66,7 +68,7 @@ export class Cloth {
   swing = new Spring()
   trail = new Spring()
 
-  update({ position: [x, , z], heading, motion, skeleton }, time, pose) {
+  update({ position: [x, , z], heading, motion, skeleton, soak }, time, pose) {
     const dt = time - this.time
     const dx = x - this.x
     const dz = z - this.z
@@ -115,6 +117,12 @@ export class Cloth {
     if (reset || dt === 0) return
 
     const speed = Math.min(5, Math.hypot(dx, dz) / dt)
+    // Wet cloth is heavy: it swings slowly and clings. Where the water reaches it, it floats up.
+    const heavy = soak?.at(HEM) ?? 0
+    const afloat = Math.min(1, Math.max(0, ((soak?.depth ?? 0) - HEM + 0.05) / 0.25))
+    const loose = 1 - 0.65 * heavy * (1 - afloat)
+    const slow = skirt * (1 - 0.45 * Math.max(heavy, afloat))
+    const drift = afloat * Math.sin(time * 1.7)
     const sideways = (dx * Math.cos(heading) - dz * Math.sin(heading)) / dt
     const yaw = Math.atan2(Math.sin(turn), Math.cos(turn)) / dt
     const sway = clamp(0.023 * yaw - 0.035 * sideways, 0.15)
@@ -130,8 +138,8 @@ export class Cloth {
       this.train.step(this.shoulder.offset, cape, h)
       this.drag.step(0.064 * speed + 0.021 * Math.abs(step), 17, h)
       this.lift.step(this.drag.offset, cape, h)
-      this.hem.step(0.14 * sway - 0.009 * step, skirt, h)
-      this.flare.step(0.005 * speed + 0.009 * Math.abs(step), skirt, h)
+      this.hem.step((0.14 * sway - 0.009 * step) * loose + 0.02 * drift, slow, h)
+      this.flare.step((0.005 * speed + 0.009 * Math.abs(step)) * loose + afloat * 0.075 + 0.012 * drift, slow, h)
       this.swing.step(0.42 * sway + 0.018 * step, locks, h)
       this.trail.step(0.015 * speed + 0.012 * Math.abs(step), locks, h)
     }

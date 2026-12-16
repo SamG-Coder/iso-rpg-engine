@@ -61,7 +61,7 @@ export function attachTouch(surface, { report, send }) {
     const tapped = stick.hidden && fingers.size === 1 && event.timeStamp - finger.since < TAP.milliseconds
     fingers.delete(event.pointerId)
     release()
-    if (tapped && event.type === 'pointerup') send('walk', { x: event.offsetX, y: event.offsetY, first: true })
+    if (tapped && event.type === 'pointerup') send('walk', { x: event.offsetX, y: event.offsetY })
   }
   surface.addEventListener('pointerup', lift)
   surface.addEventListener('pointercancel', lift)

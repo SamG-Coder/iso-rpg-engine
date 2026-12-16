@@ -5,15 +5,17 @@ import { Wardrobe } from '../characters/wardrobe.js'
 import { START } from '../scene/map.js'
 import { Realm } from '../scene/realm.js'
 import { createCloseUp } from './closeup.js'
-import { ease, settle } from './ease.js'
+import { Glide, settle } from './ease.js'
+import { Guide } from './guide.js'
 import { Input } from './input/input.js'
 import { CreationScreen, savedHero } from './screens/creation.js'
+import { Hud } from './screens/hud.js'
 
-const ZOOM = { min: 11, max: 40, start: 20, rate: 12 } // metres of view height, and how fast it follows
-const DRAW_BACK = 1.4 // the same when the game begins and the camera leaves the close view
-const FOLLOW = 5 // how fast the camera follows, per second
+const ZOOM = { min: 11, max: 40, start: 20, rate: 16 } // metres of view height, and how fast it follows
+const DRAW_BACK = 2.6 // the same when the game begins and the camera leaves the close view
+const FOLLOW = 10 // how fast the camera follows, per second
 const CUT = { radius: 2.7, rate: 7 } // the see-through circle in metres, and how fast it opens
-const HOUR = 9
+const HOUR = 17 // the sun stands beyond the land then, seen from the usual side, and glitters on water
 const DAY = { start: 5, end: 20.5, steepest: 1.02 } // hours, and noon height in radians
 const PLACE = new URLSearchParams(location.search).get('at')?.split(',').map(Number) // ?at=x,z starts there at once
 
@@ -21,7 +23,7 @@ function sunAt(hour) {
   const progress = (hour - DAY.start) / (DAY.end - DAY.start)
   return {
     elevation: Math.max(0.02, Math.sin(progress * Math.PI) * DAY.steepest),
-    azimuth: 0.4 + progress * Math.PI * 1.1,
+    azimuth: 6.72 - progress * Math.PI * 1.1,
   }
 }
 
@@ -29,14 +31,16 @@ function sunAt(hour) {
 // has to be done every frame.
 function createGame(engine, realm, hero, walker, input) {
   const { camera } = engine
-  const { land } = realm
   let zoom = ZOOM.start
   let rate = DRAW_BACK
+  const scale = new Glide(Math.log(camera.viewHeight)) // zooming multiplies, so it glides in logarithms
+  const look = camera.target.map((value) => new Glide(value))
 
-  input.addEventListener('walk', ({ detail: { x, y } }) => {
-    const [wx, , wz] = engine.pick(x, y)
-    walker.path = land.findPath([hero.position[0], hero.position[2]], [wx, wz])
-  })
+  const guide = new Guide(engine, realm.land, walker)
+  const hud = new Hud(walker)
+
+  input.addEventListener('walk', ({ detail }) => guide.go(detail))
+  input.addEventListener('pace', () => hud.toggle())
   input.addEventListener('zoom', ({ detail }) => {
     zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, zoom * detail))
     rate = ZOOM.rate
@@ -45,11 +49,14 @@ function createGame(engine, realm, hero, walker, input) {
 
   return (seconds) => {
     walker.steer = input.steer && camera.toGround(input.steer)
+    guide.update(seconds, input.lead)
     walker.update(seconds)
     realm.follow([hero.position[0], hero.position[2]])
 
-    camera.target = camera.target.map((value, i) => ease(value, hero.position[i], FOLLOW, seconds))
-    camera.viewHeight = settle(camera.viewHeight, zoom, rate, seconds, 0.02)
+    camera.viewHeight = Math.exp(scale.toward(Math.log(zoom), rate, seconds, 1e-5))
+    const rests = !walker.moving && !scale.velocity
+    const goal = rests ? camera.snap(hero.position) : hero.position
+    camera.target = look.map((glide, i) => glide.toward(goal[i], FOLLOW, seconds))
     const open = engine.isHidden(hero.position) ? 1 : 0
     engine.cut = {
       position: [...hero.position],

@@ -9,6 +9,7 @@ import { roadDistance } from './roads.js'
 import { hidesPlace, placesNear } from './places.js'
 import { REGIONS, REGION_NAMES } from './regions.js'
 import { FIELD_TURF, SPECIES } from './species.js'
+import { TRODDEN, dampnessAt, grassAt } from './turf.js'
 
 const REMEMBERED = 160 // chunks
 const ROADSIDE = 2.4 // metres from the middle of a road that plants leave free
@@ -25,6 +26,7 @@ const WHERE = {
   edge: (spot) => dry(spot) * 4 * spot.open * (1 - spot.open),
   open: (spot) => dry(spot) * spot.open,
   anywhere: dry,
+  damp: (spot) => dry(spot) * smooth(0.5, 0.75, dampnessAt(spot)),
   crag: (spot) => dry(spot) * smooth(0.4, 0.6, spot.slope),
   roadside: (spot) => (spot.above > DRY ? between(spot.road, 2.9, 4.3) : 0),
   hedge: (spot) => (spot.field ? between(spot.field.border, 0, 1.2) : 0),
@@ -188,24 +190,29 @@ export class Planter {
         const [x, z] = [(i + 0.4 * luck(1)) * TURF_STEP, (j + 0.4 * luck(2)) * TURF_STEP]
         if (x < x0 || z < z0 || x >= x0 + CHUNK || z >= z0 + CHUNK) continue
         const spot = patch.spotAt(x, z)
-        const species = this.#turfAt(spot, luck(3), luck(4))
-        if (!species) continue
-        const room = smooth(1.5, 2.9, spot.road) * smooth(0.06, 0.24, spot.above) * smooth(0.75, 0.5, spot.slope)
-        if (room < 0.4) continue
-        const scale = (0.45 + 0.55 * room) * (0.8 + 0.3 * luck(5))
+        const sward = this.#swardAt(spot, luck(3), luck(4))
+        if (!sward) continue
+        const room = smooth(1.25, 2.9, spot.road) * smooth(0.06, 0.24, spot.above) * smooth(0.75, 0.5, spot.slope)
+        if (room < 0.1) continue
+        const damp = dampnessAt(spot)
+        // Along a path only short grass is left, in small tufts.
+        const isTrodden = room < 0.3 + 0.25 * luck(8)
+        const lush = 0.5 + 0.5 * noise(x / 7.5, z / 7.5, 311)
         plants.push({
-          species,
+          species: isTrodden ? TRODDEN : grassAt(sward, spot, damp, luck(9)),
           x,
           y: patch.heightAt(x, z),
           z,
-          scale,
+          scale: (0.3 + 0.7 * room) * (0.78 + 0.22 * luck(5) + 0.2 * lush),
           heading: Math.floor(luck(6) * 8),
-          tint: 0.35 + 0.3 * luck(7),
+          // Dry ground turns yellow, and no two patches have quite the same green.
+          tint: clamp(0.52 - 0.4 * damp + 0.3 * noise(x / 13, z / 13, 312) + 0.16 * luck(7)),
         })
       }
   }
 
-  #turfAt(spot, pick, luck) {
+  // What kind of sward covers a spot, or null where the ground is bare.
+  #swardAt(spot, pick, luck) {
     let rest = pick
     let index = spot.regions[0][0]
     for (const [candidate, weight] of spot.regions) {

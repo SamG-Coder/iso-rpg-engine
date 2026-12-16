@@ -18,6 +18,11 @@ struct View {
   cut: vec4f, // a see-through circle: middle and radius in pixels, and how open it is
   cacheCorner: vec2f, // of the light cache, in whole cells
   softness: f32, // radius in pixels by which everything but the characters is blurred
+  pad: f32,
+  marker: vec4f, // a ring on the ground: its middle, radius and strength
+  shift: vec2f, // the part of a pixel by which final.wgsl moves the image, right and up
+  pad2: vec2f,
+  wake: vec4f, // the grid of wake.wgsl: its corner and width in metres, and whether anything is on it
 }
 
 const WATER_NONE = 0.0; // no water on screen
@@ -47,14 +52,19 @@ fn clipPosition(point: vec3f) -> vec4f {
   return vec4f(clip, toDepth(dot(point - view.focus, view.toEye)), 1.0);
 }
 
-// Where this pixel was last frame. Panning moves the image by whole pixels, so the match is exact.
-fn previousPixel(pixel: vec2i) -> vec2i {
+// Where the middle of this pixel was last frame. Panning moves the image by whole pixels, so the match
+// is exact. Zooming scales it, and without perspective it stays the same image.
+fn previousPlace(pixel: vec2i) -> vec2f {
   let flip = vec2f(1.0, -1.0);
   let centre = view.size * 0.5;
   let worldPixel = view.origin + (vec2f(pixel) + 0.5 - centre) * flip;
   let ratio = view.previousPixelsPerMetre / view.pixelsPerMetre;
-  return vec2i(floor((worldPixel * ratio - view.previousOrigin) * flip + centre));
+  return (worldPixel * ratio - view.previousOrigin) * flip + centre;
 }
+
+fn previousPixel(pixel: vec2i) -> vec2i { return vec2i(floor(previousPlace(pixel))); }
+
+fn isZooming() -> bool { return view.previousPixelsPerMetre != view.pixelsPerMetre; }
 
 fn onScreen(pixel: vec2i) -> bool {
   return all(pixel >= vec2i(0)) && all(pixel < vec2i(view.size));

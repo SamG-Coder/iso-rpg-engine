@@ -48,6 +48,18 @@ fn bounceLight(s: Surface, pixel: vec2i, xi: vec2f) -> vec3f {
   return gain * shade(Matter(other.albedo, normal), other.position);
 }
 
+// Reads between the pixels. While zooming, the nearest one would make the image crawl.
+fn between(map: texture_2d<f32>, place: vec2f) -> vec4f {
+  let corner = floor(place - 0.5);
+  let f = place - 0.5 - corner;
+  let low = clamp(vec2i(corner), vec2i(0), vec2i(view.size) - 2);
+  return mix(
+    mix(textureLoad(map, low, 0), textureLoad(map, low + vec2i(1, 0), 0), f.x),
+    mix(textureLoad(map, low + vec2i(0, 1), 0), textureLoad(map, low + 1, 0), f.x),
+    f.y,
+  );
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let pixel = vec2i(id.xy);
@@ -63,7 +75,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var history = vec4f(0.0);
   var albedo = vec3f(0.0);
   var carried = vec4f(0.0);
-  if (onScreen(source)) {
+  if (onScreen(source) && isZooming()) {
+    let place = previousPlace(pixel);
+    history = between(previousLight, place);
+    albedo = between(previousAlbedo, place).rgb;
+    carried = between(previousCarried, place);
+  } else if (onScreen(source)) {
     history = textureLoad(previousLight, source, 0);
     albedo = textureLoad(previousAlbedo, source, 0).rgb;
     carried = textureLoad(previousCarried, source, 0);

@@ -14,6 +14,8 @@ struct ActorTile {
   hem: vec2f, // sway and flare
   hair: vec2f, // lateral swing and trailing ends
   mantle: vec4f, // left and right sleeve displacement in chest space (out, forward)
+  wet: array<vec4f, 2>, // wetness of eight bands, from the soles up, see wading.js
+  water: vec4f, // metres of water they stand in
 }
 
 struct ActorList {

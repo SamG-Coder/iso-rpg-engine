@@ -26,6 +26,17 @@ struct Drawn {
   @location(2) hair: vec2f,
   @location(3) point: vec3f,
   @location(4) rest: vec3f,
+  @location(5) wet: f32,
+}
+
+const BAND = 0.22; // metres, keep in step with wading.js
+
+fn wetnessAt(actor: u32, height: f32) -> f32 {
+  let band = clamp(height / BAND - 0.5, 0.0, 6.999);
+  let low = u32(band);
+  let high = low + 1u;
+  let wet = actors.tiles[actor].wet;
+  return mix(wet[low / 4u][low % 4u], wet[high / 4u][high % 4u], fract(band));
 }
 
 fn posed(v: Vertex) -> Drawn {
@@ -98,7 +109,7 @@ fn posed(v: Vertex) -> Drawn {
     let free = select(0.24, 0.75, look.hair > 0.5);
     p += down * (free * t * t / inverseLength);
   }
-  return Drawn(vec4f(), (m * vec4f(normal, 0.0)).xyz, v.colour, v.hair, p, v.position);
+  return Drawn(vec4f(), (m * vec4f(normal, 0.0)).xyz, v.colour, v.hair, p, v.position, wetnessAt(v.actor, v.position.y));
 }
 
 @vertex
@@ -202,6 +213,19 @@ fn drawActor(in: Drawn) -> Seen {
     let wear = mottle(uv * 31.0, width * 31.0);
     colour *= 1.0 + 0.1 * grain + 0.12 * wear;
     roughness = clamp(roughness - 0.1 + 0.07 * grain + 0.05 * wear, 0.31, 0.68);
+  }
+  // Water fills the gaps between fibres: cloth turns darker and deeper in colour, and a film on top
+  // shines. On skin it stands in beads.
+  if (in.wet > 0.005 && look.hair < 0.5) {
+    // It shows fully long before the cloth is full, and dries in patches.
+    let soaked = smoothstep(0.02, 0.5, in.wet);
+    let spots = clamp(soaked + 0.35 * mottle(uv * 22.0, width * 22.0) * (1.0 - abs(soaked * 2.0 - 1.0)), 0.0, 1.0);
+    if (material == CLOTH || material == LEATHER) {
+      colour = mix(colour, colour * (0.2 + 0.22 * colour / max(luminance(colour), 0.02)), spots);
+      roughness = mix(roughness, select(0.36, 0.24, material == LEATHER), spots);
+    } else if (material == SKIN) {
+      roughness = mix(roughness, 0.3 + 0.2 * mottle(uv * 90.0, width * 90.0), spots * 0.9);
+    }
   }
   return Seen(vec4f(sqrt(colour), roughness), vec4f(normal * 0.5 + 0.5, f32(material) / 3.0));
 }

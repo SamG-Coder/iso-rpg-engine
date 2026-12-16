@@ -8,6 +8,7 @@ struct Card {
   tiles: vec2u, heading: u32,
   directoryWords: u32, // tiles come after the directory
   depthRadius: f32, // in texels
+  firstRow: u32, // of tiles that this dispatch works on
 }
 
 struct Tiles { used: atomic<u32>, words: array<u32> }
@@ -157,8 +158,9 @@ fn fit(k: u32) {
 }
 
 @compute @workgroup_size(1)
-fn main(@builtin(workgroup_id) id: vec3u) {
-  let corner = id.xy * TILE;
+fn main(@builtin(workgroup_id) group: vec3u) {
+  let id = vec2u(group.x, group.y + card.firstRow);
+  let corner = id * TILE;
   var filled = false;
   for (var i = 0u; i < TEXELS; i++) {
     texels[i] = loadTexel((corner + vec2u(i % TILE, i / TILE)) * 2u);

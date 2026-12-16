@@ -6,7 +6,7 @@
 struct World {
   corner: vec2f, // of the window, in metres
   top: f32, steepest: f32, // highest point of any tree, and the slope of the land
-  waterAbsorption: vec3f, ripple: f32, // absorption is per metre, ripple is how steep the waves are
+  waterAbsorption: vec3f, ripple: f32, // absorption is per metre, ripple is how steep the waves are in a fresh wind
   waterTint: vec3f, reflectivity: f32,
 }
 

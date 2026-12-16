@@ -1,10 +1,14 @@
-// The frame: rasterise -> bridge -> sun rays -> refresh cache -> light -> water -> filter -> present.
+// The frame: rasterise -> bridge -> sun rays -> refresh cache -> light -> water -> filter -> present -> final.
 import { ActorLayer, createActorPipelines } from './actors.js'
 import { dot } from './camera.js'
 import { MAX_INSTANCES, TEXELS, WINDOW_CHUNKS } from './chunk.js'
 import { Culling } from './culling.js'
 import { GPUTimer, bindGroup, computePipeline } from './gpu.js'
-import { CACHE_CELL, CACHE_LAYERS, CACHE_SIDE, CACHE_SLICES, SIZES } from './sizes.js'
+import { Drops } from './drops.js'
+import { Wading } from './wading.js'
+import { Wake } from './wake.js'
+import { Waves } from './waves.js'
+import { CACHE_CELL, CACHE_LAYERS, CACHE_SIDE, CACHE_SLICES, SIZES, WAVE_SIZES } from './sizes.js'
 import viewCode from './shaders/view.wgsl?raw'
 import worldStructs from './shaders/world.wgsl?raw'
 import terrainCode from './shaders/terrain.wgsl?raw'
@@ -21,6 +25,7 @@ import materialCode from './shaders/material.wgsl?raw'
 import lightCode from './shaders/light.wgsl?raw'
 import waterCode from './shaders/water.wgsl?raw'
 import filterCode from './shaders/filter.wgsl?raw'
+import finalCode from './shaders/final.wgsl?raw'
 import presentCode from './shaders/present.wgsl?raw'
 import ripplesCode from './shaders/ripples.wgsl?raw'
 import actorsCode from './shaders/actors.wgsl?raw'
@@ -31,6 +36,9 @@ import presenceCode from './shaders/presence.wgsl?raw'
 const worldCode = SIZES + worldStructs
 
 const GUARD = 48 // pixels lit beyond each edge, so panning reveals finished light
+const EDGE = 2 // pixels around the image that is shown, for the curve in final.wgsl
+const ZOOM_HISTORY = 10 // frames a pixel may lean on while the image changes its scale
+const SHOWN = 'rgb10a2unorm' // format of the graded image
 const FILTER_SPACINGS = [1, 2, 4, 8] // an even count leaves the result in the first texture
 const CHUNK_VERTICES = TEXELS ** 2 * 6
 const CACHE_CELL_BYTES = 64
@@ -87,18 +95,14 @@ export class Renderer {
       STOP_ABOVE: 1,
     })
     const present = device.createShaderModule({
-      code: viewCode + worldCode + terrainCode + actorsCode + presentCode + ripplesCode + presenceCode,
+      code: viewCode + worldCode + WAVE_SIZES + terrainCode + actorsCode + presentCode + ripplesCode + presenceCode,
     })
-    const presentPass = (entryPoint, format) =>
+    const final = device.createShaderModule({ code: viewCode + finalCode })
+    const imagePass = (module, entryPoint, format, constants) =>
       device.createRenderPipelineAsync({
         layout: 'auto',
-        vertex: { module: present },
-        fragment: {
-          module: present,
-          entryPoint,
-          targets: [{ format }],
-          constants: entryPoint === 'fs' ? { GUARD } : {},
-        },
+        vertex: { module },
+        fragment: { module, entryPoint, targets: [{ format }], constants },
       })
     const compiling = {
       terrainPipeline: surfacePipeline('terrain', 'triangle-list'),
@@ -111,9 +115,13 @@ export class Renderer {
       filterPipelines: Promise.all(
         FILTER_SPACINGS.map((SPACING) => computePipeline(device, viewCode + filterCode, { SPACING })),
       ),
+      waves: Waves.create(device),
+      wake: Wake.create(device),
+      drops: Drops.create(device, SHOWN, GUARD - EDGE),
       actorPipelines: createActorPipelines(device, viewCode + actorsCode + actorDrawCode, actorLight),
-      softPipeline: presentPass('softFs', 'rgba16float'),
-      presentPipeline: presentPass('fs', this.format),
+      softPipeline: imagePass(present, 'softFs', 'rgba16float'),
+      presentPipeline: imagePass(present, 'fs', SHOWN, { GUARD: GUARD - EDGE }),
+      finalPipeline: imagePass(final, 'fs', this.format, { EDGE }),
     }
     const compiled = await Promise.all(Object.values(compiling))
     Object.keys(compiling).forEach((name, i) => (this[name] = compiled[i]))
@@ -123,12 +131,14 @@ export class Renderer {
   createWorldBindings() {
     const { device, world } = this
     this.actors = new ActorLayer(device, this.actorPipelines)
+    this.wading = new Wading(world, this.wake, this.drops)
     const buffer = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST })
-    this.viewData = new Float32Array(60)
+    this.viewData = new Float32Array(72)
     this.view = buffer(this.viewData.byteLength, GPUBufferUsage.UNIFORM)
     this.visible = buffer(WINDOW_CHUNKS ** 2 * MAX_INSTANCES * 4, GPUBufferUsage.STORAGE)
     this.cache = buffer(CACHE_SIDE ** 2 * CACHE_LAYERS * CACHE_CELL_BYTES, GPUBufferUsage.STORAGE)
 
+    this.clamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
     const filtering = { magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' }
     const repeat = (this.repeat = device.createSampler({
       ...filtering,
@@ -143,6 +153,7 @@ export class Renderer {
       ...[this.view, null, heights, repeat, null, null, null],
       ...[instances, speciesTable, this.visible],
     ])
+    this.wake.bind(world, this.repeat)
     this.bindRays()
   }
 
@@ -185,6 +196,7 @@ export class Renderer {
     const waterSize = this.world.water ? size : [1, 1]
     const targets = {
       albedo: texture('rgba8unorm', RENDER_ATTACHMENT),
+      shown: texture(SHOWN, RENDER_ATTACHMENT, [width + 2 * EDGE, height + 2 * EDGE]),
       normal: texture('rgba16float', RENDER_ATTACHMENT),
       depth: texture('depth32float', RENDER_ATTACHMENT),
       sunlight: texture('rg32float', STORAGE_BINDING),
@@ -239,31 +251,24 @@ export class Renderer {
     this.filterGroups = this.filterPipelines.map((pipeline, i) =>
       bindGroup(device, pipeline, [this.view, irradiance[i % 2], normal, irradiance[1 - (i % 2)]]),
     )
+    this.drops.bind(this.view, this.targets.depth)
+    this.finalGroup = bindGroup(device, this.finalPipeline, [this.view, this.targets.shown, this.clamp])
     this.bindActors()
   }
 
   // Everything that looks at the tiles of the characters, which are replaced when the zoom asks for it.
   bindActors() {
     const { device, actors, targets, world } = this
-    const { light, meanAlbedo, irradiance, normal, sunlight, carried, bed, mirror, water, depth, soft } = targets
+    const { light, meanAlbedo, irradiance, normal, carried, bed, mirror, water, depth, soft } = targets
     this.actorLightGroup = bindGroup(device, actors.pipelines.light, actors.lightBindings(), 1)
-    const [info, colour, height, sunDepth] = actors.presentBindings()
+    const [waves, wake] = [this.waves.texture, this.wake.texture]
     this.presentGroups = [0, 1].map((now) => {
-      const image = [this.view, light[now], meanAlbedo[now], irradiance[0], normal]
+      const image = [this.view, light[now], meanAlbedo[now], irradiance[0], normal, null]
       const land = [world.info, carried[now], bed[now], mirror[now], water[now]]
-      const rest = [sunDepth, depth, world.heights, this.repeat]
+      const rest = [...actors.presentBindings(), depth, world.heights, this.repeat]
       return {
-        soft: bindGroup(device, this.softPipeline, [...image, null, ...land, info, null, null, ...rest]),
-        whole: bindGroup(device, this.presentPipeline, [
-          ...image,
-          sunlight,
-          ...land,
-          info,
-          colour,
-          height,
-          ...rest,
-          soft,
-        ]),
+        soft: bindGroup(device, this.softPipeline, [...image, ...land, ...rest, null, waves, wake]),
+        whole: bindGroup(device, this.presentPipeline, [...image, ...land, ...rest, soft, waves, wake]),
       }
     })
     this.boundTiles = actors.version
@@ -285,7 +290,7 @@ export class Renderer {
 
   // `historyLimit` caps how many old frames a pixel may lean on. `cacheRefreshes` does so for the cache.
   // A `finished` image needs no more light. Only its water moves on.
-  render(camera, { time, sky, lantern, historyLimit, cacheRefreshes, debugView, finished, cut, softness }) {
+  render(camera, { time, sky, lantern, historyLimit, cacheRefreshes, debugView, finished, cut, softness, marker }) {
     const { device, size, world } = this
     const past = this.previous ?? camera
     const reset = !this.previous || past.heading !== camera.heading
@@ -294,11 +299,13 @@ export class Renderer {
     world.useCardsFor(camera.pixelsPerMetre)
     if (reset || moved || this.culled !== world.version) this.cull(camera)
     this.culled = world.version
-    if (past.pixelsPerMetre !== camera.pixelsPerMetre) historyLimit = Math.min(historyLimit, 4)
+    if (past.pixelsPerMetre !== camera.pixelsPerMetre) historyLimit = Math.min(historyLimit, ZOOM_HISTORY)
     const { voxels, directories } = world.bricks
     if (this.boundVoxels !== voxels || this.boundDirectories !== directories.buffer) this.bindRays()
     const water = this.waterInView ? (followed ? WATER.followed : WATER.new) : WATER.none
 
+    const encoder = device.createCommandEncoder()
+    this.moveActors(encoder, camera, time)
     this.viewData.set([
       ...[...camera.right, camera.pixelsPerMetre],
       ...[...camera.up, past.pixelsPerMetre],
@@ -315,17 +322,20 @@ export class Renderer {
       ...[time, water, cut.feet, cut.moved ? 1 : 0],
       ...[...this.toScreen(camera, cut.position), cut.radius * camera.pixelsPerMetre, cut.strength],
       ...[camera.target[0], camera.target[2]].map((metres) => Math.floor(metres / CACHE_CELL) - CACHE_SIDE / 2),
-      softness,
+      ...[softness, 0],
+      ...(marker ? [...marker.position, marker.radius, marker.strength] : [0, 0, 0, 0]),
+      ...[...camera.shift, 0, 0],
+      ...this.wake.view,
     ])
     device.queue.writeBuffer(this.view, 0, this.viewData)
 
-    const encoder = device.createCommandEncoder()
     if (!finished) {
       this.trace(encoder, this.frameGroups[this.frame % 2])
       this.previous = camera
       this.frame++
     }
-    const begun = this.drawActors(encoder, camera, finished, time)
+    const begun = this.drawActors(encoder, finished)
+    if (this.waterInView) this.waves.update(encoder, time)
     this.present(encoder, this.presentGroups[(this.frame + 1) % 2], { softness, alone: finished && !begun })
     const timed = this.timer.resolve(encoder)
     device.queue.submit([encoder.finish()])
@@ -340,11 +350,19 @@ export class Renderer {
     )
   }
 
-  // Characters are drawn and lit anew every frame, also over an image that is finished.
-  drawActors(encoder, camera, finished, time) {
-    const { actors } = this
-    actors.update(camera, time)
+  // Poses the characters and lets them stir the water around the first of them.
+  moveActors(encoder, camera, time) {
+    const { actors, wake } = this
+    actors.update(camera, time, this.wading)
     if (this.boundTiles !== actors.version) this.bindActors()
+    const [x, , z] = actors.shown[0]?.position ?? camera.target
+    wake.update(encoder, [x, z], Math.min(0.1, Math.max(0, time - (this.time ?? time))))
+    this.time = time
+  }
+
+  // Characters are drawn and lit anew every frame, also over an image that is finished.
+  drawActors(encoder, finished) {
+    const { actors } = this
     if (!actors.shown.length) return false
     actors.draw(encoder, this.view, finished ? this.timer.begin : undefined)
     const compute = encoder.beginComputePass()
@@ -413,13 +431,14 @@ export class Renderer {
 
   present(encoder, groups, { softness, alone }) {
     if (softness > 0) this.fill(encoder, this.targets.soft.createView(), this.softPipeline, groups.soft)
+    const shown = this.targets.shown.createView()
+    this.fill(encoder, shown, this.presentPipeline, groups.whole, alone ? this.timer.begin : undefined, this.drops)
     const view = this.context.getCurrentTexture().createView()
-    const timestampWrites = alone ? this.timer.whole : this.timer.end
-    this.fill(encoder, view, this.presentPipeline, groups.whole, timestampWrites)
+    this.fill(encoder, view, this.finalPipeline, this.finalGroup, this.timer.end)
   }
 
-  // Draws one triangle over a whole texture.
-  fill(encoder, view, pipeline, group, timestampWrites) {
+  // Draws one triangle over a whole texture, and drops on top.
+  fill(encoder, view, pipeline, group, timestampWrites, drops) {
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }],
       timestampWrites,
@@ -427,6 +446,7 @@ export class Renderer {
     pass.setPipeline(pipeline)
     pass.setBindGroup(0, group)
     pass.draw(3)
+    if (drops && !drops.isEmpty) drops.draw(pass)
     pass.end()
   }
 }

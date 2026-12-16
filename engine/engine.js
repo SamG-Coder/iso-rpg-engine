@@ -4,6 +4,7 @@ import { Actor } from './actors.js'
 import { IsoCamera } from './camera.js'
 import { requestGPU } from './gpu.js'
 import { ImpostorBaker, TEXELS_PER_METRE } from './impostor.js'
+import { Pace } from './pace.js'
 import { Renderer } from './renderer.js'
 import { CACHE_SLICES } from './sizes.js'
 import { skyFor } from './sky.js'
@@ -25,6 +26,7 @@ export class Engine {
   sun = { elevation: 0.75, azimuth: 2.4 }
   lantern = null // { position, radius, colour }
   cut = null // { position, radius, strength }: a circle in which plants in front of it open up
+  marker = null // { position: [x, z], radius, strength }: a ring on the ground, in metres
   softness = 0 // how far everything but the characters is blurred, as a share of the image height
   debugView = 0
   #lighting = ''
@@ -33,6 +35,7 @@ export class Engine {
   #sinceLight = 0
   #sinceCut = 0
   #sincePicture = 0
+  #frame = ''
 
   static async create(canvas) {
     return new Engine(await requestGPU(), canvas)
@@ -41,7 +44,8 @@ export class Engine {
   constructor(device, canvas) {
     this.device = device
     this.canvas = canvas
-    this.baker = new ImpostorBaker(device)
+    this.pace = new Pace()
+    this.baker = new ImpostorBaker(device, this.pace)
   }
 
   // `ground` lists the soils, `water` is { level, absorption, tint, reflectivity, ripple }.
@@ -53,10 +57,10 @@ export class Engine {
 
   // `model` holds mesh parts, the frame of its card and an optional voxel brick. Without a brick,
   // rays pass through. `closeDensity`, in texels per metre, adds a finer card for when the camera is
-  // near. `pause` is awaited between pieces of work. Returns the record that chunk.js needs for planting.
-  async addSpecies(name, { parts, frame, brick }, { followsGround = false, closeDensity, pause } = {}) {
+  // near. Returns the record that chunk.js needs for planting.
+  async addSpecies(name, { parts, frame, brick }, { followsGround = false, closeDensity } = {}) {
     const densities = closeDensity ? [TEXELS_PER_METRE, closeDensity] : [TEXELS_PER_METRE]
-    const [card, closeCard] = await this.baker.bake(parts, frame, densities, pause)
+    const [card, closeCard] = await this.baker.bake(parts, frame, densities)
     return this.world.addSpecies(name, { card, closeCard, brick, followsGround })
   }
 
@@ -93,7 +97,9 @@ export class Engine {
     const view = { ...camera.project(height), heading: camera.heading }
     this.#trackChanges(view, width)
     const finished = this.#samples > STILL_FRAMES
-    if (finished && !renderer.waterInView && !renderer.actors.actors.length) return false
+    const frame = JSON.stringify([view.shift, this.marker, this.softness])
+    if (finished && !renderer.waterInView && !renderer.actors.actors.length && frame === this.#frame) return false
+    this.#frame = frame
 
     renderer.render(view, {
       time,
@@ -103,6 +109,7 @@ export class Engine {
       cut: { ...this.#cutOnScreen(), moved: this.#sinceCut < CUT_FRAMES },
       debugView: this.debugView,
       softness: this.softness * height,
+      marker: this.marker,
       // A plain average would hold on to light from before a change. This weighs fresh samples
       // twice as much, so old light fades with the square of time.
       historyLimit: Math.min(STILL_FRAMES, Math.max(MOVING_FRAMES, this.#sinceLight / 2)),
@@ -133,7 +140,14 @@ export class Engine {
   #trackChanges(view, width) {
     const lighting = JSON.stringify([this.sun, this.lantern])
     const cut = JSON.stringify(this.cut?.strength ? this.cut : null)
-    const picture = JSON.stringify([view, width, this.debugView, lighting, cut, this.world.version])
+    const picture = JSON.stringify([
+      { ...view, shift: null, target: null },
+      width,
+      this.debugView,
+      lighting,
+      cut,
+      this.world.version,
+    ])
     this.#sinceCut = cut === this.#cutPlace ? this.#sinceCut + 1 : 0
     this.#cutPlace = cut
     this.#sinceLight = lighting === this.#lighting ? this.#sinceLight + 1 : 0
@@ -146,10 +160,11 @@ export class Engine {
   // from above the highest tree until it is below the ground, then closes in.
   pick(x, y) {
     const { canvas, camera, world } = this
-    const { right, up, toEye, focus, pixelsPerMetre } = camera.project(canvas.clientHeight)
+    const { right, up, toEye } = camera.basis
+    const pixelsPerMetre = canvas.clientHeight / camera.viewHeight
     const across = (x - canvas.clientWidth / 2) / pixelsPerMetre
     const rise = (canvas.clientHeight / 2 - y) / pixelsPerMetre
-    const start = focus.map((value, i) => value + right[i] * across + up[i] * rise)
+    const start = camera.target.map((value, i) => value + right[i] * across + up[i] * rise)
     const at = (height) => start.map((value, axis) => value + (toEye[axis] * (height - start[1])) / toEye[1])
     const isAbove = (height) => {
       const [px, , pz] = at(height)

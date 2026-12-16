@@ -2,11 +2,16 @@
 // of the map fit into memory together, so none is ever thrown away or grown twice.
 import { growGrass, growPlant, growTree } from '../../content/treegen.js'
 import { PLACES } from './places.js'
-import { SPECIES, TURF } from './species.js'
+import { SPECIES } from './species.js'
+import { TRODDEN, TURF, grassesOf } from './turf.js'
 
 // Plants of the garden at the start are seen from close by, so they get a finer card as well.
 const CLOSE_DENSITY = 340 // texels per metre
-export const SEEN_CLOSE = new Set([...PLACES.garden.features.map(({ species }) => species), 'meadow'])
+export const SEEN_CLOSE = new Set([
+  ...PLACES.garden.features.map(({ species }) => species),
+  ...grassesOf('meadow'),
+  TRODDEN,
+])
 
 const GROWERS = { tree: growTree, plant: growPlant, grass: growGrass }
 
@@ -20,9 +25,9 @@ export class Flora {
     Object.assign(this, { engine, announce })
   }
 
-  // Resolves once all of these can be planted. With `pause`, the work is spread over many frames.
-  need(names, pause) {
-    return Promise.all([...names].map((name) => this.#grown.get(name) ?? this.#grow(name, pause)))
+  // Resolves once all of these can be planted.
+  need(names) {
+    return Promise.all([...names].map((name) => this.#grown.get(name) ?? this.#grow(name)))
   }
 
   // Starts to grow models, the slowest part by far. This needs no world yet.
@@ -36,7 +41,7 @@ export class Flora {
     }
   }
 
-  #grow(name, pause) {
+  #grow(name) {
     const { kind } = SPECIES[name] ?? TURF[name]
     this.sow([name])
     const model = this.#models.get(name)
@@ -45,7 +50,7 @@ export class Flora {
     const grown = this.#queue.then(async () => {
       const followsGround = kind === 'grass'
       const closeDensity = SEEN_CLOSE.has(name) ? CLOSE_DENSITY : undefined
-      const record = await this.engine.addSpecies(name, await model, { followsGround, closeDensity, pause })
+      const record = await this.engine.addSpecies(name, await model, { followsGround, closeDensity })
       this.announce({ name, record })
     })
     this.#queue = grown.catch((error) => {

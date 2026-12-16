@@ -52,7 +52,15 @@ fn shadeWorld(pixel: vec2i, colour: vec3f) -> vec3f {
   let facing = dot(normal, view.sunDirection);
   let direct = textureLoad(carried, pixel, 0).x * luminance(view.sunColour) * max(facing, -0.5 * facing) / PI;
   let sunShare = clamp(direct / max(luminance(textureLoad(irradiance, pixel, 0).rgb), 1e-4), 0.0, MOST_SUN);
-  return colour * ((1.0 - sunShare) * skyPastActors(p) + sunShare * sunPastActors(p));
+  return colour * ((1.0 - sunShare) * skyPastActors(p) + sunShare * sunPastActors(p)) * dampness(p, pixel);
+}
+
+// Wet ground is darker. Grass hardly shows it.
+fn dampness(p: vec3f, pixel: vec2i) -> f32 {
+  if (view.wake.w == 0.0) { return 1.0; }
+  let low = smoothstep(0.3, 0.08, p.y - groundHeight(p.xz));
+  let leaf = textureLoad(albedoMean, pixel, 0).g > 1.25 * textureLoad(albedoMean, pixel, 0).r;
+  return 1.0 - wakeAt(p.xz).b * low * select(0.68, 0.35, leaf);
 }
 
 // How much of the world around a pixel stands in front of a height. Single leaves come out soft.
@@ -65,6 +73,35 @@ fn inFront(pixel: vec2i, height: f32) -> f32 {
   return count / 9.0;
 }
 
+const RING_WIDTH = 0.034; // metres, half of it
+const RING_COLOUR = vec3f(5.2, 4.3, 2.7); // as bright as the exposure makes it
+
+// The place to which the hero walks: a thin ring on the ground. It lies on the land or the water and
+// shines faintly through whatever stands in front of it.
+fn withMarker(pixel: vec2i, world: vec3f) -> vec3f {
+  let ring = view.marker;
+  if (ring.w <= 0.0) { return world; }
+  let middle = vec3f(ring.x, surfaceHeight(ring.xy), ring.y);
+  let place = vec2f(pixel) + 0.5;
+  if (distance(place, screenPosition(middle)) > (ring.z + 0.3) * 1.5 * view.pixelsPerMetre) { return world; }
+  var spot = middle;
+  for (var i = 0; i < 3; i++) {
+    let offset = (place - view.size * 0.5) * vec2f(1.0, -1.0) / view.pixelsPerMetre;
+    let start = view.focus + view.right * offset.x + view.up * offset.y;
+    spot = start + view.toEye * ((surfaceHeight(spot.xz) - start.y) / view.toEye.y);
+  }
+  let pixelWidth = 1.2 / view.pixelsPerMetre;
+  let away = distance(spot.xz, ring.xy);
+  let line = smoothstep(RING_WIDTH + pixelWidth, RING_WIDTH, abs(away - ring.z));
+  let shade = smoothstep(RING_WIDTH * 3.5 + pixelWidth, RING_WIDTH, abs(away - ring.z));
+  let rise = fromDepth(textureLoad(depthBuffer, pixel, 0)) - dot(spot - view.focus, view.toEye);
+  let shown = ring.w * mix(1.0, 0.3, smoothstep(0.35, 0.8, rise));
+  return mix(world * (1.0 - 0.5 * shade * shown), RING_COLOUR / view.exposure, line * shown * 0.9);
+}
+
+// Where feet or a boat would be: the ground, or the water above it.
+fn surfaceHeight(p: vec2f) -> f32 { return max(groundHeight(p), waterLevel(p)); }
+
 fn withActors(pixel: vec2i, world: vec3f) -> vec3f {
   var colour = world;
   for (var i = 0u; i < actors.count; i++) {
@@ -72,7 +109,13 @@ fn withActors(pixel: vec2i, world: vec3f) -> vec3f {
     if (any(place < vec2i(0)) || any(vec2f(place) >= vec2f(actors.tilePixels))) { continue; }
     let seen = textureLoad(actorColour, place, i32(i), 0);
     if (seen.a == 0.0) { continue; }
-    let free = 1.0 - inFront(pixel, textureLoad(actorHeight, place, i32(i), 0).x);
+    let height = textureLoad(actorHeight, place, i32(i), 0).x;
+    var free = 1.0 - inFront(pixel, height);
+    if (actors.tiles[i].water.x > 0.0) {
+      // What is under water was drawn with it.
+      let p = worldPosition(vec2f(pixel) + 0.5 + view.jitter, toDepth(height));
+      free *= smoothstep(-0.008, 0.008, p.y - surfaceOf(p.xz));
+    }
     colour = mix(colour, seen.rgb / seen.a, seen.a * free);
   }
   return colour;

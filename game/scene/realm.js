@@ -8,6 +8,7 @@ import { regionsAt } from './map.js'
 import { placesNear } from './places.js'
 import { REGIONS, REGION_NAMES } from './regions.js'
 import { FIELD_TURF, SPECIES } from './species.js'
+import { TRODDEN, grassesOf } from './turf.js'
 
 const WORKERS = Math.max(1, Math.min(3, navigator.hardwareConcurrency - 2))
 const SLACK = 20 // metres the hero may stray from the middle of the window
@@ -15,20 +16,19 @@ const RETRY = 1000 // milliseconds before a failed move is tried again
 const GROW_AHEAD = 110 // metres beyond the window at which species start to grow
 
 const WATER = {
-  // Brown woodland water: red and blue fade first. Tint is the colour of what floats in it.
-  absorption: [1, 0.7, 1.05],
-  tint: [0.012, 0.02, 0.01],
-  reflectivity: 4, // 1 is physical. From this high up that looks too dim
-  ripple: 0.05,
+  // Clear water over a light bed: red fades within a metre, green reaches deepest. Tint is the colour of
+  // what floats in it, which takes over where the bed can no longer be seen.
+  absorption: [1.25, 0.46, 0.5],
+  tint: [0.0022, 0.0105, 0.0125],
+  reflectivity: 2.2, // 1 is physical. From this high up that looks too dim
+  ripple: 0.105, // steepness of the waves in a fresh breeze
 }
 
 const SPECIES_OF = REGION_NAMES.map((name) => {
   const { plants, grass, fields = [] } = REGIONS[name]
-  const turf = [grass.open, grass.wood, ...fields.map((crop) => FIELD_TURF[crop])]
-  return [...plants.map(({ species }) => species), ...turf.filter(Boolean)]
+  const swards = [grass.open, grass.wood, ...fields.map((crop) => FIELD_TURF[crop])].filter(Boolean)
+  return [...plants.map(({ species }) => species), ...swards.flatMap(grassesOf), TRODDEN]
 })
-
-const nextFrame = () => new Promise(requestAnimationFrame)
 
 export class Realm {
   #regions = new Map() // the regions that touch a chunk, by chunk
@@ -66,13 +66,14 @@ export class Realm {
   // `onGlimpse`, what grows right there comes first, and the place can be shown long before the rest.
   async enter([x, z], onProgress, onGlimpse) {
     const origin = originFor(x, z)
+    this.engine.pace.isHurried = true
     const names = [...this.#speciesOf(windowAt(origin, 1))]
     const first = onGlimpse ? names.filter((name) => SEEN_CLOSE.has(name)) : []
     first.sort((a, b) => (SPECIES[a]?.kind === 'tree') - (SPECIES[b]?.kind === 'tree')) // they take longest
     const steps = names.length + WINDOW_CHUNKS ** 2
     let done = 0
     const advance = () => onProgress(++done / steps)
-    const grow = (list) => Promise.all(list.map((name) => this.flora.need([name], nextFrame).then(advance)))
+    const grow = (list) => Promise.all(list.map((name) => this.flora.need([name]).then(advance)))
     const [near, rest] = [first, names.filter((name) => !first.includes(name))].map(grow)
     if (onGlimpse) {
       await near
@@ -81,6 +82,7 @@ export class Realm {
     }
     await Promise.all([near, rest])
     await this.#bring(origin, windowAt(origin, 0), advance)
+    this.engine.pace.isHurried = false
   }
 
   // Call this every frame with the place of the hero.
@@ -103,13 +105,13 @@ export class Realm {
   // Grows what lies ahead, long before it comes into view.
   #lookAhead(x, z) {
     const ahead = this.#speciesOf(windowAt(originFor(x, z), Math.ceil(GROW_AHEAD / CHUNK)))
-    this.flora.need(ahead, nextFrame).catch(() => {}) // already reported
+    this.flora.need(ahead).catch(() => {}) // already reported
   }
 
   // The window moves only once all its new chunks are there, so nothing half-built is ever seen.
   async #moveTo(origin) {
     const missing = windowAt(origin, 0).filter(([i, j]) => !this.engine.world.holds(i, j))
-    await this.flora.need(this.#speciesOf(missing.flatMap(([i, j]) => windowAround(i, j))), nextFrame)
+    await this.flora.need(this.#speciesOf(missing.flatMap(([i, j]) => windowAround(i, j))))
     await this.#bring(origin, missing)
   }
 

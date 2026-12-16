@@ -1,4 +1,5 @@
-// Controller: left stick walks, right stick zooms, shoulders turn the camera, buttons open pages.
+// Controller: left stick walks, and pressed it changes between walking and running. Right stick zooms,
+// shoulders turn the camera, buttons open pages.
 
 const DEAD_ZONE = 0.16
 const BUTTONS = {
@@ -9,6 +10,7 @@ const BUTTONS = {
   5: ['turn', 1],
   8: ['page', 'map'],
   9: ['page', 'menu'],
+  10: ['pace'],
   0: ['confirm'],
   12: ['focus', -1],
   13: ['focus', 1],

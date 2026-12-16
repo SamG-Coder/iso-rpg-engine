@@ -31,12 +31,14 @@ Open http://localhost:5180.
 | Light | `light.wgsl` | Adds one bounce ray and one lantern ray per pixel, then gathers everything. |
 | Water | `water.wgsl` | Traces one mirror ray per water pixel and follows what lies on the bed. Skipped when no water is on screen. |
 | Filter | `filter.wgsl` | Smooths young pixels and fades out as samples arrive. |
+| Waves | `waves.wgsl`, `wake.wgsl` | Adds up the waves of the wind on two small tiles, and moves the water around the hero on. |
 | Present | `present.wgsl`, `ripples.wgsl` | Draws the moving water over the finished image, then grades it for the display. |
+| Final | `final.wgsl` | Moves the image by the part of a pixel that the camera is off the grid. |
 
 ## Why it suits an isometric view
 
 - **Smart impostors.** The camera has one pitch and eight headings, so every model is baked at exactly those views. Nothing is blended. Each model also has a voxel brick that rays can hit from any side.
-- **Panning is free.** The camera sits on whole pixels, so last frame's light moves with the image and stays exact.
+- **Panning is free.** The path tracer sees the camera on whole pixels, so last frame's light moves with the image and stays exact. The rest of a pixel is made up for at the very end, so the picture still glides.
 - **A flat grid instead of a BVH.** The world is wide and low. Rays walk 4 m cells, and each cell knows the exact bounds of every plant inside it.
 - **Empty space is free.** Every empty voxel stores how far a ray can jump in each of eight directions before it could hit something. Empty blocks of voxels are not stored at all. A directory says how far a ray may go from there.
 - **Short rays.** Bounce rays stop after 8 m and read the radiance cache.
@@ -49,7 +51,9 @@ Open http://localhost:5180.
 
 Nothing of the map is stored. Heights, water, soils, woods and fields are formulas of the position, and `node tools/map.mjs` draws them and checks that every place can be walked to. Thirteen regions have their own trees, plants, turf and lie of the land, and thirty-one places are known for something natural that is found nowhere else in such a form.
 
-A window of 8 x 8 chunks follows the hero. Terrain, plants, the ray grid and the radiance cache all wrap around it: a spot lives at its position modulo the window, so moving on replaces one strip and never allocates. The cache stays at 25 MB however large the map is, and every cell remembers which place it holds, so old light cannot show up in a new place. Chunks are planted in workers and come in only when the whole strip is ready.
+A window of 8 x 8 chunks follows the hero. Terrain, plants, the ray grid and the radiance cache all wrap around it: a spot lives at its position modulo the window, so moving on replaces one strip and never allocates. The cache stays at 25 MB however large the map is, and every cell remembers which place it holds, so old light cannot show up in a new place. Chunks are planted in workers and come in only when the whole strip is ready. New species are baked in small pieces between frames. `pace.js` watches whether frames come late and gives the graphics card more or less to do.
+
+Grass is never one grass. `turf.js` lists 29 of them with their own green, height and flower heads, and how damp each likes the ground. Fescue stands on dry banks, hair-grass and sedge in the hollows, and all grow in patches that run into each other, as plants do that spread from their roots.
 
 Every lake and stream has a height of its own, so the river runs downhill.
 
@@ -62,17 +66,21 @@ Seen without perspective, a flat leaf is an exact plane: its depth changes by th
 - There are no smaller copies for zooming out. Every pixel already averages 256 samples that are shifted by parts of a pixel, so it sees all the texels it covers.
 - The encoder (`encode.wgsl`) runs on the GPU while a species is baked. The decoder is a few lines in the card shader, and drawing takes as long as it did without compression.
 
-All species of the map take 361 MB together, instead of about 3.6 GB. So none is ever thrown away or grown twice.
+A set of 99 species measured 361 MB in all, instead of about 3.6 GB. So none is ever thrown away or grown twice.
 
 ## Water
+
+![The hero stands waist-deep in a lake that glitters in the afternoon sun](docs/lake.jpg)
 
 `setWorld` takes `water: { absorption, tint, reflectivity, ripple }`. Where the water is and how high it stands comes with the chunks. No mesh is needed: the spot where a view ray meets the water follows from the pixel and that height.
 
 - **Reflections** are traced through the world. Where the hit is also visible on screen, its finished light is used. Otherwise the voxels and the radiance cache answer.
-- **Ripples** never need new rays. A tilted ray that travels a known distance ends where a straight ray from another spot would, so each ripple only looks elsewhere in the mirror image. Sixteen waves travel at the speed real water gives their length.
+- **Ripples** never need new rays. A tilted ray that travels a known distance ends where a straight ray from another spot would, so each ripple only looks elsewhere in the mirror image.
+- **Waves** are added up once per frame on two tiles of 256 x 256, 56 to a tile, each at the speed real water gives its length. Smaller copies of the tiles keep the mean square of the slope, so far water glitters without flickering. Gusts wander over it as rougher patches.
 - **The bed** is bent by refraction, dimmed by `absorption` per metre, and lit by the light that ripples focus onto it.
 - **Glints** of the sun and lantern come from the share of slopes within a pixel that face the light.
-- `reflectivity: 1` is physical. The demo uses 4, because water seen from this high up reflects only about 3% of the light.
+- **Whoever wades** pushes waves ahead of them. A grid of 512 x 512 cells follows the hero and solves the wave equation, with foam where water is churned up. The part of the body under water is drawn through the moving surface, bent and dimmed like the bed.
+- `reflectivity: 1` is physical. The demo uses 2.6, because water seen from this high up reflects only about 3% of the light.
 
 ## Characters
 
@@ -83,6 +91,8 @@ Characters are live impostors. Every frame each one is drawn into a small tile a
 When a tree hides the character, a circle of it opens up. Leaves are left out by chance, more often toward the middle, and the accumulated frames turn that into smooth transparency.
 
 The edge of a shadow that a character throws on itself widens with the distance to what casts it, and takes more samples only where it is wide.
+
+People wade up to the waist and slow down with the depth. Clothes soak from below, turn dark and shiny, hang heavy, and float up where the water reaches them. Back on land they drip, the drops and wet feet leave marks on the ground, and everything dries within a minute or so. `wading.js` keeps the water of each person in eight bands, from the soles up.
 
 ### Creating a hero
 
@@ -109,6 +119,7 @@ The body is described by measured cross-sections in `form.py`. Clothes are that 
 | | Mouse and keyboard | Controller | Touch |
 | --- | --- | --- | --- |
 | Walk | Click or hold, WASD | Left stick | Tap, or drag for a stick |
+| Run or walk | R, or the button | Press the left stick | The button |
 | Zoom | Wheel | Right stick | Pinch |
 | Turn the camera | Q and E | Shoulders | |
 | Choose in a menu | Click, or arrows and Enter | D-pad or left stick, A | Tap |

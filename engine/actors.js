@@ -14,7 +14,7 @@ const ALL_PIXELS = MAX_ACTORS * TILE_PIXELS[0] ** 2
 const SUN_PIXELS = 1024
 const MAX_JOINTS = 32 // keep these in step with actors.wgsl
 const MIDDLE = 0.95 // metres above the feet
-const ACTOR_FLOATS = 16 // ActorTile in actors.wgsl
+const ACTOR_FLOATS = 28 // ActorTile in actors.wgsl
 const MATERIAL = { skin: 1, cloth: 2, leather: 3 } // two spare bits in the normal tile
 
 const VERTEX_LAYOUT = {
@@ -101,8 +101,8 @@ export class ActorLayer {
     }
   }
 
-  // Poses everyone and tells the GPU where their tiles lie.
-  update(camera, time) {
+  // Poses everyone and tells the GPU where their tiles lie. `wading` finds out about water.
+  update(camera, time, wading) {
     const wanted = 2 * Math.ceil((TILE_METRES * camera.pixelsPerMetre) / 2)
     const pixels = TILE_PIXELS.find((size) => size >= wanted) ?? TILE_PIXELS.at(-1)
     if (pixels !== this.mostPixels) this.#makeTiles(pixels)
@@ -122,6 +122,9 @@ export class ActorLayer {
       this.turn[3] = Math.cos(heading / 2)
       compose(place, 0, position, 0, this.turn, 0)
       const pose = skeleton.pose(motion, place, sizes)
+      wading.follow(actor, time)
+      info.set(actor.soak.bands, start + 16)
+      info[start + 24] = actor.soak.depth
       if (actor.parts.some((part) => part.drape)) {
         actor.cloth ??= new Cloth()
         actor.cloth.update(actor, time, pose)

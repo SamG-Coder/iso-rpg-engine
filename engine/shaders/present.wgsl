@@ -5,7 +5,6 @@
 @group(0) @binding(2) var albedoMean: texture_2d<f32>;
 @group(0) @binding(3) var irradiance: texture_2d<f32>;
 @group(0) @binding(4) var normalBuffer: texture_2d<f32>;
-@group(0) @binding(5) var sunlight: texture_2d<f32>;
 @group(0) @binding(6) var<uniform> world: World;
 @group(0) @binding(7) var carried: texture_2d<f32>; // sun visibility, then bounce light
 @group(0) @binding(8) var bedBuffer: texture_2d<f32>; // these three come from water.wgsl
@@ -14,6 +13,8 @@
 @group(0) @binding(16) var heights: texture_2d<f32>;
 @group(0) @binding(17) var linearRepeat: sampler;
 @group(0) @binding(18) var softWorld: texture_2d<f32>; // the world at half size, see softFs
+@group(0) @binding(19) var waves: texture_2d_array<f32>; // see waves.wgsl
+@group(0) @binding(20) var wakeMap: texture_2d<f32>; // see wake.wgsl
 
 override GUARD: f32 = 0.0; // pixels traced beyond each screen edge
 
@@ -53,9 +54,11 @@ fn finishedColour(pixel: vec2i) -> vec3f {
 
 // The finished world without the characters, but with their shadows.
 fn worldAt(pixel: vec2i) -> vec3f {
-  let colour = shadeWorld(pixel, finishedColour(pixel));
+  var colour = shadeWorld(pixel, finishedColour(pixel));
+  if (view.water == WATER_NONE) { return colour; }
   let bed = textureLoad(bedBuffer, pixel, 0);
-  if (view.water == WATER_NONE || bed.a <= 0.0) { return colour; }
+  if (bed.a < 1.0) { colour = withSwash(pixel, colour); }
+  if (bed.a <= 0.0) { return colour; }
   // Along the shore a pixel is part land, part water.
   let share = bed.rgb / max(textureLoad(lightBuffer, pixel, 0).rgb, vec3f(1e-5));
   return colour * max(1.0 - share, vec3f(0.0)) + drawWater(pixel) * bed.a;
@@ -86,17 +89,12 @@ fn fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
   if (view.softness < 1.0) { colour = worldAt(pixel); }
   // The first pixel of blur fades in, because half size alone is already a little soft.
   if (view.softness > 0.0) { colour = mix(colour, blurredWorld(pixel), min(view.softness, 1.0)); }
-  colour = withActors(pixel, colour);
+  colour = withActors(pixel, withMarker(pixel, colour));
   switch (u32(view.debugView)) {
     case 1u: { return vec4f(sqrt(textureLoad(albedoMean, pixel, 0).rgb), 1.0); }
     case 2u: { return vec4f(textureLoad(normalBuffer, pixel, 0).xyz * 0.5 + 0.5, 1.0); }
     case 3u: { return vec4f(agx(textureLoad(irradiance, pixel, 0).rgb * 0.3 * view.exposure), 1.0); }
-    case 4u: {
-      // Traced this frame is red, carried is green, turned away is blue.
-      let state = textureLoad(sunlight, pixel, 0).x;
-      let kind = vec3<bool>(state >= 0.0, state == -1.0, state == -2.0);
-      return vec4f(select(vec3f(0.08), vec3f(0.9, 0.7, 0.6), kind) * (0.3 + 0.7 * agx(colour * view.exposure).g), 1.0);
-    }
+    case 4u: { return vec4f(vec3f(textureLoad(carried, pixel, 0).x), 1.0); } // the share of the sun that gets through
     case 5u: {
       let mirror = textureLoad(mirrorBuffer, pixel, 0) * f32(view.water != WATER_NONE);
       let open = sky(reflect(-view.toEye, vec3f(0.0, 1.0, 0.0))) * (1.0 - mirror.a);

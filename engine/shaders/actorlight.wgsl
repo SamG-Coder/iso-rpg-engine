@@ -117,7 +117,9 @@ fn actorReflection(albedo: vec4f, material: u32, normal: vec3f, tangent: vec3f, 
   if (material == CLOTH) {
     let edge = 1.0 - clamp(dot(normal, view.toEye), 0.0, 1.0);
     let fibres = sqrt(albedo.rgb) * (0.48 * edge * edge);
-    return (albedo.rgb + fibres) * max(cosine, 0.0) / PI;
+    // Only wet cloth is this smooth.
+    let film = smoothstep(0.68, 0.45, albedo.a) * specular(normal, direction, albedo.a);
+    return (albedo.rgb + fibres) * max(cosine, 0.0) / PI + film;
   }
   return reflected(albedo.rgb, albedo.a, normal, direction);
 }

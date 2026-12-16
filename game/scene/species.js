@@ -1,4 +1,4 @@
-// Every tree, plant, rock and turf of the map, as TreeGen recipes.
+// Every tree, plant and rock of the map, as TreeGen recipes. Grasses are in turf.js.
 //
 // `spacing` is the clear width each one needs at full size, `scale` its random size range.
 // `trunk` is the radius in metres that nobody can walk through, at full size.
@@ -41,6 +41,10 @@ export const SPECIES = {
   hazel: plant('Common Hazel', 3, 2.2, [0.5, 0.9], { trunk: 0.3 }),
   bracken: plant('Bracken', 4, 0.8, [0.6, 1.1]),
   daisy: plant('Oxeye Daisy', 2, 0.5, [0.7, 1.1], light),
+  buttercup: plant('Meadow Buttercup', 4, 0.5, [0.7, 1], light),
+  quakinggrass: plant('Quaking Grass', 3, 0.5, [0.7, 1.05], light),
+  vernalgrass: plant('Sweet Vernal Grass', 5, 0.6, [0.6, 0.95], light),
+  tuftedhairgrass: plant('Tufted Hairgrass', 2, 1.1, [0.55, 0.85], light),
   boulder: rock('Granite Boulder', 7, {}, 1.6, [0.4, 1.3], { trunk: 0.75, sink: 0.2 }),
   reed: plant('Common Reed', 3, 0.5, [0.55, 0.85]),
   iris: plant('Yellow Flag Iris', 6, 0.5, [0.8, 1.1]),
@@ -160,38 +164,7 @@ export const SPECIES = {
   chalk: rock('White Marble', 5, { height: 1.1 }, 1.6, [0.4, 1.2], { trunk: 0.6, sink: 0.25 }),
 }
 
-const turf = (preset, seed, more) => ({ kind: 'grass', recipe: { preset, seed, ...more } })
-
-export const TURF = {
-  meadow: turf('meadow', 734),
-  woodland: turf('woodland', 91),
-  lawn: turf('lawn', 12),
-  alpine: turf('alpine', 33),
-  sedge: turf('sedge', 47),
-  tussock: turf('tussock', 58),
-  pasture: turf('pasture', 64),
-  prairie: turf('prairie', 71),
-  wheat: turf('prairie', 82, {
-    height: 0.82,
-    density: 190,
-    bend: 0.2,
-    patchiness: 0.08,
-    dryness: 0.9,
-    green: '#a98a3c',
-    tips: '#e3c06a',
-  }),
-  barley: turf('prairie', 83, {
-    height: 0.66,
-    density: 200,
-    bend: 0.5,
-    patchiness: 0.08,
-    dryness: 0.7,
-    green: '#9a9650',
-    tips: '#ded08c',
-  }),
-}
-
-// What covers the ground of a field, between the rows or all over. Bare earth where nothing is named.
+// The sward on the ground of a field, between the rows or all over. Bare earth where nothing is named.
 export const FIELD_TURF = {
   wheat: 'wheat',
   barley: 'barley',

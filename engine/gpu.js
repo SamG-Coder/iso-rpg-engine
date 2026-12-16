@@ -60,9 +60,9 @@ export class GrowingBuffer {
 export const uniformBuffer = (device, data) => createBuffer(device, data, GPUBufferUsage.UNIFORM)
 
 // Pipelines are compiled in the background and several at once, so pictures keep coming meanwhile.
-export function computePipeline(device, code, constants) {
+export function computePipeline(device, code, constants, entryPoint) {
   const module = device.createShaderModule({ code })
-  return device.createComputePipelineAsync({ layout: 'auto', compute: { module, constants } })
+  return device.createComputePipelineAsync({ layout: 'auto', compute: { module, constants, entryPoint } })
 }
 
 // Resources are listed in binding order. `null` skips a slot the shader does not use.

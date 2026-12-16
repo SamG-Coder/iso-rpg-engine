@@ -1,5 +1,6 @@
 // Moves a character along a path or in a direction, and blends standing, walking and running so
 // that the feet keep pace with the ground.
+import { drag } from '../scene/walking.js'
 
 const RUN_SPEED = 4.6 // metres per second
 const WALK_SPEED = 1.7
@@ -13,6 +14,7 @@ const approach = (from, to, rate, seconds) => from + (to - from) * (1 - Math.exp
 export class Walker {
   path = [] // ground positions still to visit
   steer = null // [x, z] from keys or a stick, up to length one. Takes the place of the path
+  running = true // or walking, as the player likes
   speed = 0
   #stride = 0 // phase of walk and run, 0 to 1
   #breath = 0
@@ -23,6 +25,10 @@ export class Walker {
 
   get moving() {
     return this.speed > 0.05
+  }
+
+  get #usual() {
+    return this.running ? RUN_SPEED : WALK_SPEED
   }
 
   stop() {
@@ -40,7 +46,8 @@ export class Walker {
     const { actor, land } = this
     const [x, , z] = actor.position
     const { way, pace } = this.#direction(x, z)
-    this.speed = approach(this.speed, pace, PICK_UP, seconds)
+    const fastest = RUN_SPEED / drag(land.depth(x, z))
+    this.speed = approach(this.speed, Math.min(pace, fastest), PICK_UP, seconds)
     if (way !== null) {
       const turn = Math.atan2(Math.sin(way - actor.heading), Math.cos(way - actor.heading))
       actor.heading += turn * (1 - Math.exp(-TURN * seconds))
@@ -58,7 +65,7 @@ export class Walker {
       const push = Math.min(1, Math.hypot(...this.steer))
       return push < 0.12
         ? { way: null, pace: 0 }
-        : { way: Math.atan2(...this.steer), pace: push < 0.6 ? WALK_SPEED : RUN_SPEED }
+        : { way: Math.atan2(...this.steer), pace: push < 0.6 ? WALK_SPEED : this.#usual }
     }
     while (
       this.path.length &&
@@ -72,7 +79,7 @@ export class Walker {
       left += Math.hypot(this.path[i][0] - this.path[i - 1][0], this.path[i][1] - this.path[i - 1][1])
     return {
       way: Math.atan2(tx - x, tz - z),
-      pace: Math.min(left > FAR || this.speed > WALK_SPEED ? RUN_SPEED : WALK_SPEED, 0.6 + left * 3.2),
+      pace: Math.min(left > FAR || this.speed > WALK_SPEED ? this.#usual : WALK_SPEED, 0.6 + left * 3.2),
     }
   }
 

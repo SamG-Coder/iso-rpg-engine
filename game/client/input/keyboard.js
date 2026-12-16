@@ -18,6 +18,7 @@ const ACTIONS = {
   c: ['page', 'character'],
   escape: ['page', 'menu'],
   l: ['lantern'],
+  r: ['pace'],
 }
 
 export function attachKeyboard({ report, send }) {

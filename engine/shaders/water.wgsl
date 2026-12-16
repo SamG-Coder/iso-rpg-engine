@@ -78,8 +78,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
     let rise = depth / view.toEye.y;
     let found = mirrored(pixel, surface.position + view.toEye * rise, surface.height + rise);
-    let zooming = view.previousPixelsPerMetre != view.pixelsPerMetre;
-    let count = min(water.z, select(MIRROR_SAMPLES - 1.0, view.historyLimit, zooming)) + 1.0;
+    let count = min(water.z, select(MIRROR_SAMPLES - 1.0, view.historyLimit, isZooming())) + 1.0;
     if (found.distance >= 0.0) {
       // The shape of the mirror image outlives a change of light. Its colours do not.
       let hits = round((count - 1.0) * mirror.a);
