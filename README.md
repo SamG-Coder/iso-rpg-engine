@@ -4,6 +4,8 @@ A small WebGPU engine for realistic isometric scenes, path traced in real time i
 
 ![A forest lake by day, at sunset and at dusk with a lantern](docs/scene.jpg)
 
+**[Play it in your browser](https://samg-coder.github.io/iso-rpg-engine/)**. It needs WebGPU.
+
 ## Run it
 
 It needs Node 20.19 or newer, a browser with WebGPU, and TreeGen checked out next to this folder under the name `TreeGen`:
@@ -51,18 +53,48 @@ Open http://localhost:5180.
 - **Glints** of the sun and lantern come from the share of slopes within a pixel that face the light.
 - `reflectivity: 1` is physical. The demo uses 4, because water seen from this high up reflects only about 3% of the light.
 
+## Characters
+
+![The skeleton inside the body, at rest and bending every joint](docs/rig.png)
+
+Characters are live impostors. Every frame each one is drawn into a small tile at double resolution, lit there with a dozen sun rays per pixel, and laid over the finished world. Their shadow only takes away the share of light that came from the sun. So the world never has to relight because someone walks by, and nothing trails behind them.
+
+When a tree hides the character, a circle of it opens up. Leaves are left out by chance, more often toward the middle, and the accumulated frames turn that into smooth transparency.
+
+`tools/blender` builds the template with [BlenderCLI](https://github.com/SamG-Coder/BlenderCLI):
+
+```sh
+blender.exe tools/blender/build.py game/assets/hero   # body, clothes, hair, beards and motions
+blender.exe tools/blender/rig.py docs/rig             # shows and tests the skeleton
+blender.exe tools/blender/sheet.py docs/walk          # the walk as a sheet of 60 frames
+```
+
+The body is described by measured cross-sections in `form.py`. Clothes are that same shape, grown by the thickness of the cloth. Body, garments, hairstyles and beards are separate files on one skeleton, and skin and hair take any colour.
+
+## Controls
+
+| | Mouse and keyboard | Controller | Touch |
+| --- | --- | --- | --- |
+| Walk | Click or hold, WASD | Left stick | Tap, or drag for a stick |
+| Zoom | Wheel | Right stick | Pinch |
+| Turn the camera | Q and E | Shoulders | |
+
 ## Layout
 
-- `src/engine` is the engine. Start at `engine.js`.
-- `src/content` grows TreeGen models in workers and returns plain arrays. It is the only code that knows TreeGen.
-- `src/demo` is the test scene. Edit `forest.js` to change species, planting or terrain.
+- `engine` draws and lights the world. Start at `engine.js`.
+- `content` grows TreeGen models in workers and returns plain arrays. It is the only code that knows TreeGen.
+- `game/client` starts the game and reads the input devices.
+- `game/scene` holds the land: planting, terrain, and finding a way through it.
+- `game/characters` assembles people and makes them walk.
+- `tools/blender` builds the characters.
 
 ## Limits
 
 - All water in a world lies at one level.
 - Water mirrors the scene to the camera, but throws no light back onto trees and banks.
 - Mirrored trees that are off screen or seen from below are drawn from voxels of about 9 cm.
-- Models cannot move or sway yet. The sun, lantern and camera can.
+- Plants cannot sway yet, and characters are not mirrored in water.
+- The world is 192 m wide. It does not stream yet.
 - Models turn in steps of 45 degrees.
 - Impostor cards use about 1 GB of GPU memory at 96 texels per metre. Pass `{ texelsPerMetre: 64 }` to `Engine.create` to use less than half.
 
