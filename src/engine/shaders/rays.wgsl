@@ -1,0 +1,167 @@
+// Ray queries against the world. Expects view.wgsl and world.wgsl.
+
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<uniform> world: World;
+@group(0) @binding(2) var linearClamp: sampler;
+@group(0) @binding(3) var linearRepeat: sampler;
+@group(0) @binding(4) var terrain: texture_2d<f32>;
+@group(0) @binding(5) var groundAlbedo: texture_2d_array<f32>;
+@group(0) @binding(6) var bricks: texture_3d<u32>; // colour and opacity, or jumps where empty
+@group(0) @binding(7) var<storage, read> cells: array<vec4f>; // first part, count, roof, ground top
+@group(0) @binding(8) var<storage, read> brickParts: array<BrickPart>;
+
+// The piece of one plant's voxel brick that lies inside one grid cell.
+struct BrickPart {
+  corner: vec3f, cosine: f32, // the turn is scaled, so it converts metres to voxels
+  sine: f32, voxelMetres: f32,
+  low: u32, high: u32, // occupied bounds in blocks of 8 voxels. `low` also holds the atlas offset
+}
+
+struct Hit {
+  distance: f32, // negative on a miss
+  albedo: vec3f,
+  normal: vec3f, // zero for foliage, which scatters in all directions
+}
+
+const MISS = Hit(-1.0, vec3f(0.0), vec3f(0.0));
+const FAR = 400.0;
+const SOLID = 217u; // opacity of 255 above which a voxel counts as a surface
+const SELF_SKIP = 2.0; // voxels ignored around the ray origin. Screen-space rays cover that gap.
+
+fn unpackBlocks(bits: u32) -> vec3i {
+  return vec3i((vec3u(bits) >> vec3u(0u, 8u, 16u)) & vec3u(255u)) * 8;
+}
+
+// Voxels a ray may jump over, from three bits stored in an empty voxel: 1, 2, 3, 4, 6, 8, 12 or 16.
+fn jumpLength(texel: vec4u, octant: u32) -> i32 {
+  let bits = texel.r | (texel.g << 8u) | (texel.b << 16u);
+  let code = (bits >> (octant * 3u)) & 7u;
+  return i32((0xFB753210u >> (code * 4u)) & 15u) + 1;
+}
+
+// Walks one brick between two distances. Empty voxels know how much open space lies ahead.
+fn traceBrick(part: BrickPart, origin: vec3f, direction: vec3f, near: f32, far: f32) -> Hit {
+  let c = part.cosine;
+  let s = part.sine;
+  let offset = origin - part.corner;
+  let start = vec3f(c * offset.x - s * offset.z, offset.y / part.voxelMetres, s * offset.x + c * offset.z);
+  let ray = vec3f(c * direction.x - s * direction.z, direction.y / part.voxelMetres, s * direction.x + c * direction.z);
+  let inverse = 1.0 / select(ray, vec3f(1e-6), abs(ray) < vec3f(1e-6));
+
+  let low = unpackBlocks(part.low);
+  let high = unpackBlocks(part.high);
+  let t0 = (vec3f(low) - start) * inverse;
+  let t1 = (vec3f(high) - start) * inverse;
+  let enter = min(t0, t1);
+  let leave = max(t0, t1);
+  var t = max(max(near, SELF_SKIP * part.voxelMetres), max(enter.x, max(enter.y, enter.z)));
+  let end = min(far, min(leave.x, min(leave.y, leave.z)));
+  if (t >= end) { return MISS; }
+
+  let forward = sign(ray);
+  let ahead = ray > vec3f(0.0);
+  let octant = dot(vec3u(ahead), vec3u(1u, 2u, 4u));
+  let atlas = vec3i(0, 0, i32(part.low >> 24u) * 8);
+  // One random number decides how much opacity the ray survives. Multiplying up the
+  // transmittance gives the same odds as rolling a die in every voxel.
+  let luck = random();
+  var transmittance = 1.0;
+  var voxel = clamp(vec3i(floor(start + ray * t)), low, high - 1);
+  var axis = vec3f(0.0); // the faces crossed last, pointing along the ray
+  for (var i = 0; i < 200 && t < end; i++) {
+    let texel = textureLoad(bricks, atlas + voxel, 0);
+    var jump = 1;
+    if (texel.a == 0u) {
+      jump = jumpLength(texel, octant);
+    } else {
+      transmittance *= 1.0 - f32(texel.a) / 255.0;
+      if (transmittance < luck) {
+        let colour = vec3f(texel.rgb) / 255.0;
+        let n = select(vec3f(0.0), -axis, texel.a > SOLID) * part.voxelMetres;
+        return Hit(t, colour * colour, vec3f(c * n.x + s * n.z, n.y / part.voxelMetres, c * n.z - s * n.x));
+      }
+    }
+    let edge = vec3f(voxel + select(vec3i(1 - jump), vec3i(jump), ahead));
+    let exits = (edge - start) * inverse;
+    t = max(t, min(exits.x, min(exits.y, exits.z)));
+    axis = select(vec3f(0.0), forward, exits <= vec3f(t));
+    voxel = clamp(vec3i(floor(start + ray * t + axis * 1e-3)), low, high - 1);
+  }
+  return MISS;
+}
+
+// Refines a crossing between a point above the ground and one below it.
+fn groundHit(origin: vec3f, direction: vec3f, above: f32, below: f32) -> Hit {
+  var range = vec2f(above, below);
+  for (var i = 0; i < 6; i++) {
+    let middle = (range.x + range.y) * 0.5;
+    let p = origin + direction * middle;
+    range = select(vec2f(range.x, middle), vec2f(middle, range.y), p.y > groundHeight(p.xz));
+  }
+  let p = (origin + direction * range.x).xz;
+  let blend = groundBlend(p);
+  var albedo = vec3f(0.0);
+  for (var layer = 0u; layer < GROUND_LAYERS; layer++) {
+    albedo += blend[layer] * textureSampleLevel(groundAlbedo, linearRepeat, p / GROUND_METRES, layer, 7.0).rgb;
+  }
+  // Water darkens the bed below it on the way in and out.
+  let depth = max(0.0, world.waterLevel - groundHeight(p));
+  return Hit(range.x, albedo / dot(blend, vec4f(1.0)) * exp(-2.4 * depth * world.waterAbsorption), groundNormal(p));
+}
+
+// Steps through the flat grid. Everything inside a cell is tested before moving on, so the
+// first cell with a hit ends the ray. With `anyHit` the first blocker found ends it.
+fn traceRay(origin: vec3f, along: vec3f, limit: f32, anyHit: bool) -> Hit {
+  let direction = select(along, vec3f(1e-5), abs(along) < vec3f(1e-5));
+  let side = i32(world.cellsPerSide);
+  let p = (origin.xz + world.halfSize) / world.cellSize;
+  var cell = vec2i(floor(p));
+  let forward = vec2i(sign(direction.xz));
+  let delta = abs(world.cellSize / direction.xz);
+  var next = (vec2f(cell) + vec2f(direction.xz > vec2f(0.0)) - p) * world.cellSize / direction.xz;
+  // Distance at which a climbing ray clears the tallest tree.
+  let clear = select(limit, min(limit, (world.top - origin.y) / direction.y), direction.y > 0.0);
+  var t = 0.0;
+  while (t < clear && all(cell >= vec2i(0)) && all(cell < vec2i(side))) {
+    let leave = min(min(next.x, next.y), clear);
+    let data = cells[cell.y * side + cell.x];
+    let low = origin.y + direction.y * select(t, leave, direction.y < 0.0);
+    if (low < data.z) {
+      var hit = MISS;
+      var nearest = leave;
+      if (low < data.w) {
+        // Four samples per cell are enough for rolling hills.
+        var before = t;
+        for (var i = 1; i <= 4; i++) {
+          let after = mix(t, leave, f32(i) * 0.25);
+          let q = origin + direction * after;
+          if (q.y < groundHeight(q.xz)) {
+            hit = groundHit(origin, direction, before, after);
+            nearest = hit.distance;
+            break;
+          }
+          before = after;
+        }
+        if (anyHit && hit.distance >= 0.0) { return hit; }
+      }
+      for (var i = 0u; i < u32(data.y); i++) {
+        let found = traceBrick(brickParts[u32(data.x) + i], origin, direction, t, nearest);
+        if (found.distance >= 0.0) {
+          if (anyHit) { return found; }
+          hit = found;
+          nearest = found.distance;
+        }
+      }
+      if (hit.distance >= 0.0) { return hit; }
+    }
+    t = leave;
+    let alongX = next.x < next.y;
+    cell += select(vec2i(0, forward.y), vec2i(forward.x, 0), alongX);
+    next += select(vec2f(0.0, delta.y), vec2f(delta.x, 0.0), alongX);
+  }
+  return MISS;
+}
+
+fn visibility(origin: vec3f, direction: vec3f, limit: f32) -> f32 {
+  return select(1.0, 0.0, traceRay(origin, direction, limit, true).distance >= 0.0);
+}
