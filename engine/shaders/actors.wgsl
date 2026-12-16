@@ -1,0 +1,32 @@
+// Where the tiles of the characters lie, for every pass that looks at them. Expects view.wgsl.
+
+const TILE_METRES = 3.0; // keep in step with actors.js
+const SUPERSAMPLE = 2;
+
+struct ActorTile { middle: vec3f, layer: f32, pad: vec4f }
+
+struct ActorList {
+  count: u32,
+  tilePixels: f32, // screen pixels across a tile
+  pad: vec2f,
+  tiles: array<ActorTile>,
+}
+
+// Tiles lie on whole pixels, so that nothing is resampled when they are laid over the image.
+fn tileCorner(tile: ActorTile) -> vec2f {
+  return round(screenPosition(tile.middle) - actors.tilePixels * 0.5);
+}
+
+fn heightToEye(p: vec3f) -> f32 { return dot(p - view.focus, view.toEye); }
+
+// Place in the tile that the sun sees: -1 to 1 across, and the distance toward the sun in metres.
+fn sunPlace(tile: ActorTile, p: vec3f) -> vec3f {
+  return transpose(basisAround(view.sunDirection)) * (p - tile.middle) * vec3f(vec2f(2.0 / TILE_METRES), 1.0);
+}
+
+const SUN_RANGE = 4.0; // metres covered by the depth of a sun tile
+
+// Whether the sun gets past what a texel of a sun tile holds. An empty texel stops nothing.
+fn sunPasses(depth: f32, height: f32) -> f32 {
+  return select(0.0, 1.0, depth >= 1.0 || (0.5 - depth) * SUN_RANGE < height + 0.025);
+}

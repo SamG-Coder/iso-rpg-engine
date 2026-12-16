@@ -1,98 +1,38 @@
-"""The human, without clothes: a body in separate zones, so garments can hide what they cover.
+"""The human template: a body in zones, a head, eyes, and hair and beards to choose from.
 
-Models linen underclothes as part of the skin. Returns objects named after their zone.
+Skin and hair are painted in neutral tones. The game multiplies them by the chosen colours.
 """
+import bisect
+import math
+
 import bmesh
 import bpy
 import bl_shape
+from bl_shape import make_mesh
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
-from figure import ELBOW, FINGERTIPS, KNUCKLES, SHOULDER, WRIST, mirrored
+import form
+import hair
+from figure import ELBOW, WRIST, measure_joints
 
-SKIN = (0.50, 0.29, 0.19)
-LINEN = (0.55, 0.50, 0.40)
-HAIR = (0.075, 0.042, 0.024)
-BEARD = (0.10, 0.056, 0.032)
+VOXEL = 0.0046
+HEAD_AT = Vector((0, -0.012, 1.672))
+BODY_ENDS, HEAD_STARTS = 1.524, 1.540  # the straight part of the neck, where the two are joined
+NECK_AXIS = 0.005
+FAULTS = ('boundary_edges', 'overfull_edges', 'wire_edges', 'inconsistent_edges', 'degenerate_triangles', 'unused_vertices', 'overlap_pairs')
+SAME_ANGLE = 2e-3  # radians, closer corners count as one
 
 # Zones from the top down. The first rule that fits a face wins.
 ZONES = [
-    ('head', lambda p: p.z > 1.5 and abs(p.x) < 0.12),
+    ('head', lambda p: p.z > 1.53 and p.x < 0.12),
+    ('neck', lambda p: p.z > 1.40 and p.x < 0.115),
     ('hands', lambda p: (p - WRIST).dot(WRIST - ELBOW) > -0.002 and p.x > 0.3),
     ('arms', lambda p: p.x > 0.2 and p.z > 1.0),
-    ('collar', lambda p: p.z > 1.37 and p.x < 0.11),
     ('torso', lambda p: p.z > 0.9),
     ('legs', lambda p: p.z > 0.13),
     ('feet', lambda p: True),
 ]
-
-
-def sweep(start, end, radius, tip=None, **extra):
-    return {'start': list(start), 'end': list(end), 'radius': radius, **({'tip': tip} if tip else {}), **extra}
-
-
-def ball(center, radii, **extra):
-    return {'center': list(center), 'radii': list(radii), **extra}
-
-
-def body_parts():
-    middle = [
-        ball((0, 0.012, 1.31), (0.168, 0.116, 0.2)),  # ribs
-        ball((0, 0.004, 1.11), (0.146, 0.104, 0.19)),  # belly
-        ball((0, 0.012, 0.96), (0.142, 0.102, 0.115)),  # pelvis
-        sweep((0, 0.02, 1.42), (0, -0.002, 1.6), 0.07, 0.06),  # neck
-    ]
-    sides = mirrored([
-        sweep((0.04, 0.03, 1.49), (0.17, 0.018, 1.445), 0.045, 0.055),  # trapezius
-        ball((0.08, -0.05, 1.35), (0.088, 0.042, 0.07)),  # chest muscle
-        ball((0.075, 0.075, 1.36), (0.085, 0.045, 0.11)),  # shoulder blade
-        ball((0.068, 0.068, 0.945), (0.07, 0.062, 0.085)),  # seat
-        sweep(SHOULDER, SHOULDER.lerp(ELBOW, 0.35), 0.063, 0.053),  # shoulder cap
-        sweep(SHOULDER.lerp(ELBOW, 0.3), ELBOW, 0.051, 0.04),
-        sweep(ELBOW, ELBOW.lerp(WRIST, 0.35), 0.041, 0.043),
-        sweep(ELBOW.lerp(WRIST, 0.3), WRIST, 0.043, 0.027),
-        sweep((0.085, 0.01, 0.92), (0.098, 0.0, 0.52), 0.08, 0.055),  # thigh
-        sweep((0.1, 0.0, 0.53), (0.1, 0.0, 0.46), 0.055, 0.051),  # knee
-        ball((0.103, 0.028, 0.36), (0.052, 0.055, 0.125)),  # calf
-        sweep((0.1, 0.004, 0.47), (0.105, 0.025, 0.1), 0.048, 0.036),
-        sweep((0.105, 0.045, 0.045), (0.113, -0.08, 0.04), 0.042, 0.038),  # foot
-        sweep((0.113, -0.06, 0.034), (0.118, -0.15, 0.024), 0.042, 0.026),
-    ])
-    return middle + sides
-
-
-def hand_parts():
-    along = (FINGERTIPS - WRIST).normalized()
-    across = Vector((0.1, -1, 0.12)).cross(along).cross(along).normalized()
-    if across.y > 0:
-        across = -across  # toward the thumb
-    parts = [sweep(WRIST - along * 0.03, WRIST + along * 0.02, 0.027, 0.028)]
-    for i in range(4):  # palm, then one finger each
-        side = across * (0.03 - i * 0.02)
-        knuckle = KNUCKLES + side - along * (0.004 * abs(i - 1))
-        parts.append(sweep(WRIST + side * 0.5, knuckle, 0.019, 0.0125))
-        length = (0.078, 0.086, 0.08, 0.062)[i]
-        curl = Vector((-0.28, 0, -0.1))
-        bend = knuckle + (along + curl * 0.3).normalized() * length * 0.5
-        parts.append(sweep(knuckle, bend, 0.0098, 0.009, smooth=0.006))
-        parts.append(sweep(bend, bend + (along + curl).normalized() * length * 0.5, 0.009, 0.0075, smooth=0.004))
-    root = WRIST + along * 0.028 + across * 0.024
-    tip = root + (along * 0.75 + across * 0.75).normalized() * 0.05
-    parts.append(sweep(root, tip, 0.0165, 0.0115))
-    parts.append(sweep(tip, tip + (along + across * 0.25).normalized() * 0.032, 0.011, 0.0085))
-    return parts
-
-
-def volume(name, parts, voxel, smooth):
-    """Blends parts into one mesh. Where surfaces nearly touch, finer voxels settle the matter."""
-    for attempt in range(8):
-        try:
-            finer = voxel * 0.96 ** attempt
-            bl_shape.command('shape', 'volume', {'name': name, 'parts': parts, 'voxel': finer, 'smooth': smooth})
-            return bpy.data.objects[name]
-        except ValueError as problem:
-            if 'junction' not in str(problem):
-                raise
-    raise ValueError(f'{name} has surfaces too close together')
 
 
 def paint(mesh_object, colour_at, roughness):
@@ -103,11 +43,17 @@ def paint(mesh_object, colour_at, roughness):
 
 
 def simplify(mesh_object, triangles):
+    """Reduces a mesh. The eyelids of the head study, marked as groups, keep all their detail."""
     count = sum(len(face.vertices) - 2 for face in mesh_object.data.polygons)
     if count <= triangles:
         return
     modifier = mesh_object.modifiers.new('simplify', 'DECIMATE')
     modifier.ratio = triangles / count
+    marked = [group.index for group in mesh_object.vertex_groups if group.name.startswith('Orbit')]
+    if marked:
+        fine = mesh_object.vertex_groups.new(name='fine')
+        fine.add([v.index for v in mesh_object.data.vertices if any(g.group in marked and g.weight > 0 for g in v.groups)], 1, 'REPLACE')
+        modifier.vertex_group, modifier.invert_vertex_group = 'fine', True
     bpy.context.view_layer.objects.active = mesh_object
     bpy.ops.object.modifier_apply(modifier=modifier.name)
 
@@ -122,117 +68,188 @@ def join(name, objects):
     return objects[0]
 
 
-def reflected(mesh_object):
-    """A copy on the other side of the body."""
-    copy = mesh_object.copy()
-    copy.data = mesh_object.data.copy()
-    bpy.context.scene.collection.objects.link(copy)
-    copy.data.transform(Matrix.Scale(-1, 4, (1, 0, 0)))
-    copy.data.flip_normals()
-    return copy
-
-
-def split_into_zones(body):
-    """Cuts the body into one object per zone. Their edges still meet exactly."""
-    mirror = lambda p: Vector((abs(p.x), p.y, p.z))
-    zone_of = lambda p: next(name for name, rule in ZONES if rule(mirror(p)))
-    zones = []
-    for name, _ in ZONES:
-        part = body.copy()
-        part.data = body.data.copy()
-        part.name = part.data.name = name
-        bpy.context.scene.collection.objects.link(part)
-        mesh = bmesh.new()
-        mesh.from_mesh(part.data)
-        bmesh.ops.delete(mesh, geom=[f for f in mesh.faces if zone_of(f.calc_center_median()) != name], context='FACES')
-        mesh.to_mesh(part.data)
-        mesh.free()
-        if len(part.data.polygons):
-            zones.append(part)
-        else:
-            bpy.data.objects.remove(part)
-    bpy.data.objects.remove(body)
-    return zones
-
-
-def underclothes(p, _):
-    """Sleeveless linen shirt and knee breeches."""
-    side = abs(p.x)
-    shirt = 0.88 < p.z < 1.47 - max(0.0, 0.05 - side) * 1.2 and side < 0.185
-    breeches = 0.42 < p.z <= 0.95 and side < 0.3
-    return LINEN if shirt or breeches else SKIN
-
-
-def cut_below(mesh_object, height):
+def keep_faces(mesh_object, wanted):
     mesh = bmesh.new()
     mesh.from_mesh(mesh_object.data)
-    low = [f for f in mesh.faces if (mesh_object.matrix_world @ f.calc_center_median()).z < height]
-    bmesh.ops.delete(mesh, geom=low, context='FACES')
+    place = mesh_object.matrix_world
+    bmesh.ops.delete(mesh, geom=[f for f in mesh.faces if not wanted(place @ f.calc_center_median())], context='FACES')
     mesh.to_mesh(mesh_object.data)
     mesh.free()
 
 
+def copy_of(mesh_object, name):
+    copy = mesh_object.copy()
+    copy.data = mesh_object.data.copy()
+    copy.name = copy.data.name = name
+    bpy.context.scene.collection.objects.link(copy)
+    return copy
+
+
+def split_into_zones(body):
+    """Cuts the body into one object per zone. Each keeps the shading of the whole, so no seam shows."""
+    zone_of = lambda p: next(name for name, rule in ZONES if rule(Vector((abs(p.x), p.y, p.z))))
+    place = lambda p: tuple(round(c, 5) for c in p)
+    normals = {place(v.co): v.normal.copy() for v in body.data.vertices}
+    zones = []
+    for name, _ in ZONES:
+        zone = copy_of(body, name)
+        keep_faces(zone, lambda p: zone_of(p) == name)
+        zone.data.normals_split_custom_set_from_vertices([normals[place(v.co)] for v in zone.data.vertices])
+        zones.append(zone)
+    bpy.data.objects.remove(body)
+    return zones
+
+
+def complexion(p, _):
+    """Neutral skin, redder at lips, cheeks, hands and soles."""
+    lips = max(0.0, 1 - ((p.x / 0.027) ** 2 + ((p.z - 1.604) / 0.0085) ** 2)) * 1.3 if p.y < -0.085 else 0
+    cheek = max(0.0, 1 - ((abs(p.x) - 0.042) ** 2 + (p.z - 1.635) ** 2) / 0.0007) * 0.5 if p.y < -0.03 else 0
+    hand = 0.5 * min(1, max(0, (abs(p.x) - 0.5) / 0.08))
+    flush = min(1.0, lips + cheek + hand + 0.45 * (p.z < 0.05))
+    return 1, 1 - 0.3 * flush, 1 - 0.28 * flush
+
+
+def build_body():
+    body = form.solid('body', form.figure_field(), (0, -0.24, -0.01), (0.74, 0.2, 1.585), VOXEL)
+    body.data.shade_smooth()
+    return body
+
+
+def cut_at(mesh_object, height, keep_above):
+    """Cuts a mesh at a level plane and returns the new edge as a loop of points."""
+    mesh = bmesh.new()
+    mesh.from_mesh(mesh_object.data)
+    bmesh.ops.bisect_plane(mesh, geom=mesh.verts[:] + mesh.edges[:] + mesh.faces[:], plane_co=(0, 0, height), plane_no=(0, 0, 1),
+                           dist=1e-6, clear_outer=not keep_above, clear_inner=keep_above)
+    rim = [v for v in mesh.verts if v.is_boundary and abs(v.co.z - height) < 1e-5]
+    bmesh.ops.remove_doubles(mesh, verts=rim, dist=5e-4)  # corners this close cannot be told apart later
+    bmesh.ops.triangulate(mesh, faces=mesh.faces[:])
+    loop = [v.co.copy() for v in mesh.verts if v.is_boundary and abs(v.co.z - height) < 1e-5]
+    mesh.to_mesh(mesh_object.data)
+    mesh.free()
+    return sorted(loop, key=around)
+
+
+around = lambda p: math.atan2(p.x, -(p.y - NECK_AXIS))
+
+
+def refine_edge(mesh_object, height, angles):
+    """Splits the cut edge so that it has a corner at every given angle. Returns them in order."""
+    mesh = bmesh.new()
+    mesh.from_mesh(mesh_object.data)
+    rim = lambda: [e for e in mesh.edges if e.is_boundary and all(abs(v.co.z - height) < 1e-5 for v in e.verts)]
+    taken = sorted(around(v.co) for v in {v for e in rim() for v in e.verts})
+    for angle in angles:
+        k = bisect.bisect_left(taken, angle)
+        if min(abs(angle - near) for near in taken[max(0, k - 1):k + 1] + [taken[0]]) < SAME_ANGLE:
+            continue
+        way = Vector((math.sin(angle), -math.cos(angle)))
+        for edge in rim():
+            a, b = (v.co.xy - Vector((0, NECK_AXIS)) for v in edge.verts)
+            side_a, side_b = a.cross(way), b.cross(way)
+            if side_a * side_b < 0 and (a + b).dot(way) > 0:
+                bmesh.utils.edge_split(edge, edge.verts[0], side_a / (side_a - side_b))
+                break
+        bisect.insort(taken, angle)
+    bmesh.ops.triangulate(mesh, faces=[f for f in mesh.faces if len(f.verts) > 3])
+    corners = sorted(({v for e in rim() for v in e.verts}), key=lambda v: around(v.co))
+    points = [list(v.co) for v in corners]
+    mesh.to_mesh(mesh_object.data)
+    mesh.free()
+    return points
+
+
+def check(mesh_object, closed=True):
+    """Lets BlenderCLI's audit look for holes, loose parts and surfaces that cut through themselves."""
+    found = bl_shape.command('shape', 'audit', {'name': mesh_object.name, 'intersections': True})
+    faults = {key: found.get(key) for key in FAULTS if found.get(key)}
+    if not closed:
+        faults.pop('boundary_edges', None)
+    if found['components'] > 1 and closed:
+        faults['components'] = found['components']
+    where = [tuple(round(c, 3) for c in p) for p in (found.get('overlap_points') or [])[:4]]
+    print(f'{mesh_object.name}: {faults or "clean"}', *where, len(mesh_object.data.polygons), 'faces')
+    return faults
+
+
+def stitch(body, head):
+    """One skin from body and head: cut where both necks are straight, joined, smoothed across."""
+    below, above = cut_at(body, BODY_ENDS, False), cut_at(head, HEAD_STARTS, True)
+    angles = []
+    for angle in sorted(around(p) for p in below + above):
+        if not angles or angle - angles[-1] > SAME_ANGLE:
+            angles.append(angle)
+    # With the same corners on both edges, every face of the collar is a clean quad.
+    lower, upper = refine_edge(body, BODY_ENDS, angles), refine_edge(head, HEAD_STARTS, angles)
+    if len(lower) != len(upper):
+        raise ValueError(f'neck edges differ: {len(lower)} and {len(upper)} corners')
+    rows = [[(1 - s) * a + s * b for a, b in zip(p, q)] for s in (0, 0.25, 0.5, 0.75, 1) for p, q in zip(lower, upper)]
+    n = len(lower)
+    make_mesh('collar', rows, [(k * n + i, k * n + (i + 1) % n, (k + 1) * n + (i + 1) % n, (k + 1) * n + i) for k in range(4) for i in range(n)])
+    skin = join('skin', [body, bpy.data.objects['collar'], head])
+    mesh = bmesh.new()
+    mesh.from_mesh(skin.data)
+    seam = [v for v in mesh.verts if v.is_boundary and min(abs(v.co.z - BODY_ENDS), abs(v.co.z - HEAD_STARTS)) < 1e-4]
+    bmesh.ops.remove_doubles(mesh, verts=seam, dist=3e-5)
+    near = [v for v in mesh.verts if BODY_ENDS - 0.012 < v.co.z < HEAD_STARTS + 0.008]
+    for _ in range(40):
+        bmesh.ops.smooth_vert(mesh, verts=near, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    bmesh.ops.recalc_face_normals(mesh, faces=mesh.faces)
+    mesh.to_mesh(skin.data)
+    mesh.free()
+    skin.data.shade_smooth()
+    return skin
+
+
 def build_head():
-    """BlenderCLI's head study, set on the neck, with hair and beard shaped around it."""
-    bl_shape.command('human', 'head', {'seed': 21, 'shape': {'jaw_width': 0.35, 'brow': 0.3, 'nose_projection': 0.1,
-                                                             'lip_volume': -0.1, 'cheek_volume': -0.1, 'asymmetry': 0.1}})
+    """BlenderCLI's head study on our neck. Returns the head and the eyes."""
+    traits = {'jaw_width': 0.35, 'brow': 0.3, 'nose_projection': 0.05, 'lip_volume': 0.1, 'cheek_volume': -0.1, 'asymmetry': 0.0,
+              'skull_width': 0.0, 'chin_depth': 0.1, 'bridge_width': 0.0, 'mouth_width': 0.0, 'eye_spacing': 0.0, 'eye_opening': 0.0, 'ear_flare': 0.0}
+    bl_shape.command('human', 'head', {'seed': 21, 'shape': traits})
     head = bpy.data.objects['Head']
     eyes = [item for item in bpy.data.objects if item.name.startswith('Head.Eye')]
-    for item in [head, *eyes]:
-        item.matrix_world.translation += Vector((0, -0.012, 1.672))
+    places = {item: Matrix.Translation(HEAD_AT) @ item.matrix_world for item in [head, *eyes]}
+    for item, place in places.items():  # the eyes hang on the head, so all places are read first
+        item.parent = None
+        item.matrix_world = Matrix.Identity(4)
+        item.data.transform(place)
     bpy.context.view_layer.update()
-    cut_below(head, 1.55)
-    simplify(head, 9000)
 
-    def skin(p, normal):
-        lips = max(0.0, 1 - ((p.x / 0.027) ** 2 + ((p.z - 1.604) / 0.0085) ** 2)) if p.y < -0.085 else 0
-        cheek = max(0.0, 1 - ((abs(p.x) - 0.042) ** 2 + (p.z - 1.635) ** 2) / 0.0007) * 0.5
-        flushed = (SKIN[0] * 1.02, SKIN[1] * 0.72, SKIN[2] * 0.72)
-        share = min(1.0, lips * 1.2 + cheek)
-        colour = [a + (b - a) * share for a, b in zip(SKIN, flushed)]
-        stubble = 0.35 * max(0.0, min(1.0, (1.612 - p.z) / 0.02)) * (p.y < 0.0) * (p.z > 1.55)
-        return [a + (b - a) * stubble for a, b in zip(colour, BEARD)]
-
-    paint(head, skin, 0.5)
     for eye in eyes:
-        simplify(eye, 400)
-        centre = sum((eye.matrix_world @ v.co for v in eye.data.vertices), Vector()) / len(eye.data.vertices)
+        simplify(eye, 500)
+        points = [eye.matrix_world @ v.co for v in eye.data.vertices]
+        centre = sum(points, Vector()) / len(points)
         paint(eye, lambda p, n: (0.01, 0.008, 0.006) if (p - centre).xz.length < 0.0034 else
-              (0.10, 0.16, 0.17) if (p - centre).xz.length < 0.0068 else (0.62, 0.58, 0.52), 0.12)
+              (0.10, 0.16, 0.17) if (p - centre).xz.length < 0.0066 else (0.62, 0.58, 0.52), 0.12)
+    head.name = head.data.name = 'head'
+    head.data.shade_smooth()
+    eyes = join('eyes', eyes)
+    eyes.data.shade_smooth()
+    return head, eyes
 
-    hair = volume('hair', [
-        ball((0, 0.01, 1.716), (0.086, 0.108, 0.086)),
-        ball((0, 0.056, 1.64), (0.078, 0.058, 0.098)),
-        *mirrored([sweep((0.07, 0.004, 1.71), (0.074, 0.03, 1.6), 0.022, 0.016)]),
-        ball((0, -0.1, 1.668), (0.066, 0.062, 0.084), op='subtract', smooth=0.014),
-    ], 0.006, 0.02)
-    combed = hair.modifiers.new('combed', 'DISPLACE')
-    combed.texture = bpy.data.textures.new('combed', 'CLOUDS')
-    combed.texture.noise_scale, combed.strength = 0.012, 0.008
-    bpy.context.view_layer.objects.active = hair
-    bpy.ops.object.modifier_apply(modifier='combed')
-    simplify(hair, 2500)
-    paint(hair, lambda p, n: [c * (0.75 + 0.5 * ((p.x * 190 + p.z * 60) % 1)) for c in HAIR], 0.55)
-    return join('face', [head, *eyes, hair])
+
+def simplest_clean(mesh_object, budgets):
+    """Simplifies to the smallest number of triangles that leaves no fault behind."""
+    for triangles in budgets:
+        attempt = copy_of(mesh_object, 'skin')
+        simplify(attempt, triangles)
+        if not check(attempt):
+            bpy.data.objects.remove(mesh_object)
+            attempt.data.shade_smooth()
+            attempt.vertex_groups.clear()  # room for the bones
+            return attempt
+        bpy.data.objects.remove(attempt)
+    raise ValueError('no simplified skin is free of faults')
 
 
 def build_human():
-    body = volume('body', body_parts(), 0.0115, 0.045)
-    cut = bmesh.new()
-    cut.from_mesh(body.data)
-    beyond = lambda p: (Vector((abs(p.x), p.y, p.z)) - WRIST).dot(WRIST - ELBOW) > -0.002 and abs(p.x) > 0.3
-    bmesh.ops.delete(cut, geom=[f for f in cut.faces if beyond(f.calc_center_median())], context='FACES')
-    cut.to_mesh(body.data)
-    cut.free()
-    simplify(body, 9000)
-    hand = volume('hand', hand_parts(), 0.0031, 0.009)
-    simplify(hand, 1800)
-    body = join('body', [body, hand, reflected(hand)])
-    bpy.ops.object.shade_smooth()
-    paint(body, underclothes, 0.6)
-    zones = split_into_zones(body)
-    face = build_head()
-    head = next(zone for zone in zones if zone.name == 'head')
-    zones[zones.index(head)] = join('head', [head, face])
-    bpy.ops.object.shade_smooth()
-    return zones
+    """Returns the parts every character has, then the hair and beards as {name: object}."""
+    body = build_body()
+    head, eyes = build_head()
+    styles = {**hair.hairstyles(head), **hair.beards(head)}
+    skin = stitch(body, head)  # at full detail, where both surfaces are still smooth
+    skin = simplest_clean(skin, (38000, 44000, 52000))
+    paint(skin, complexion, 0.52)
+    joints = measure_joints(BVHTree.FromObject(skin, bpy.context.evaluated_depsgraph_get()))
+    print('joints (mm off centre, mm deep, inside):', joints)
+    return [*split_into_zones(skin), eyes], styles

@@ -1,0 +1,75 @@
+import { Engine } from '../../engine/engine.js'
+import { loadCharacter } from '../characters/character.js'
+import { Walker } from '../characters/walker.js'
+import { loadForest } from '../scene/forest.js'
+import { Input } from './input/input.js'
+
+const ZOOM = { min: 11, max: 40, start: 20 } // metres of view height
+const FOLLOW = 5 // how fast the camera follows, per second
+const CUT = { radius: 2.7, rate: 7 } // the see-through circle in metres, and how fast it opens
+const HOUR = 10
+
+const DAY = { start: 5, end: 20.5, steepest: 1.02 } // hours, and noon height in radians
+const $ = (id) => document.getElementById(id)
+const ease = (from, to, rate, seconds) => from + (to - from) * (1 - Math.exp(-rate * seconds))
+
+function sunAt(hour) {
+  const progress = (hour - DAY.start) / (DAY.end - DAY.start)
+  return { elevation: Math.max(0.02, Math.sin(progress * Math.PI) * DAY.steepest), azimuth: 0.4 + progress * Math.PI * 1.1 }
+}
+
+async function start() {
+  const canvas = $('view')
+  const engine = await Engine.create(canvas)
+  const [{ start: [x, z], land }, person] = await Promise.all([
+    loadForest(engine, (share, label) => {
+      $('bar').value = share
+      $('loading-label').textContent = `Growing the forest: ${label}`
+    }),
+    loadCharacter(),
+  ])
+  const hero = engine.addActor(person.skeleton, person.parts)
+  hero.position = [x, land.height(x, z), z]
+  const walker = new Walker(hero, person.motions, land)
+  const { camera } = engine
+  engine.sun = sunAt(HOUR)
+  camera.target = [x, z]
+  camera.viewHeight = ZOOM.start
+  let zoom = ZOOM.start
+
+  const input = new Input(canvas)
+  input.addEventListener('walk', ({ detail: { x, y } }) => {
+    const [wx, , wz] = engine.pick(x, y)
+    walker.path = land.findPath([hero.position[0], hero.position[2]], [wx, wz])
+  })
+  input.addEventListener('zoom', ({ detail }) => (zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, zoom * detail))))
+  input.addEventListener('turn', ({ detail }) => camera.turn(detail))
+  $('loading').hidden = true
+  function advance(seconds) {
+    input.update(seconds)
+    walker.steer = input.steer && camera.toGround(input.steer)
+    walker.update(seconds)
+
+    const [hx, , hz] = hero.position
+    camera.target = [ease(camera.target[0], hx, FOLLOW, seconds), ease(camera.target[1], hz, FOLLOW, seconds)]
+    camera.viewHeight = Math.abs(zoom - camera.viewHeight) < 0.02 ? zoom : ease(camera.viewHeight, zoom, 12, seconds)
+    const open = engine.isHidden(hero.position) ? 1 : 0
+    const strength = ease(engine.cut?.strength ?? 0, open, CUT.rate, seconds)
+    engine.cut = { position: [...hero.position], radius: CUT.radius, strength: Math.abs(strength - open) < 0.01 ? open : strength }
+    engine.render()
+  }
+  Object.assign(window, { engine, hero, walker, land, advance }) // for the console
+
+  let last = performance.now()
+  requestAnimationFrame(function frame(now) {
+    advance(Math.min(0.1, (now - last) / 1000))
+    last = now
+    requestAnimationFrame(frame)
+  })
+}
+
+start().catch((error) => {
+  console.error(error)
+  $('loading-label').textContent = error.message
+  $('bar').hidden = true
+})

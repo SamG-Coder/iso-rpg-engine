@@ -1,0 +1,71 @@
+{
+  "body": {
+    "head": "skin",
+    "neck": "skin",
+    "hands": "skin",
+    "arms": "skin",
+    "torso": "skin",
+    "legs": "skin",
+    "feet": "skin",
+    "eyes": null
+  },
+  "garments": {
+    "linen": {
+      "hides": []
+    },
+    "hose": {
+      "hides": [
+        "legs",
+        "linen"
+      ]
+    },
+    "tunic": {
+      "hides": [
+        "torso",
+        "arms"
+      ]
+    },
+    "boots": {
+      "hides": [
+        "feet"
+      ]
+    },
+    "belt": {
+      "hides": []
+    },
+    "gloves": {
+      "hides": [
+        "hands"
+      ]
+    },
+    "cloak": {
+      "hides": []
+    }
+  },
+  "hair": [
+    "hair-long",
+    "hair-tied",
+    "hair-cropped",
+    "hair-curly"
+  ],
+  "beards": [
+    "beard-full",
+    "beard-short",
+    "beard-goatee",
+    "beard-moustache"
+  ],
+  "motions": {
+    "idle": {
+      "seconds": 4.0,
+      "speed": 0
+    },
+    "walk": {
+      "seconds": 1.0,
+      "speed": 1.435
+    },
+    "run": {
+      "seconds": 0.7,
+      "speed": 2.835
+    }
+  }
+}

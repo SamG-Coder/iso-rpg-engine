@@ -3,5 +3,6 @@ export default {
   server: { port: 5180, fs: { allow: ['.', '../TreeGen'] } },
   resolve: { dedupe: ['three'] },
   worker: { format: 'es' },
-  build: { target: 'esnext' },
+  build: { target: 'esnext', assetsInlineLimit: 0 },
+  assetsInclude: ['**/*.glb'],
 }

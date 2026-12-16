@@ -1,0 +1,142 @@
+// Characters as live impostors. Every frame each one is drawn into a small tile of its own, lit
+// there, and laid over the finished world. The world never has to relight because someone moves.
+import { VERTEX_BYTES, compose } from './model.js'
+import { bindGroup, createBuffer } from './gpu.js'
+
+export const MAX_ACTORS = 8
+export const TILE_METRES = 3 // shown by a tile in each direction
+const SUPERSAMPLE = 2
+const TILE_PIXELS = 448 // screen pixels a tile can cover
+const SUN_PIXELS = 1024
+const MAX_JOINTS = 32 // keep these in step with actors.wgsl
+const MIDDLE = 0.95 // metres above the feet
+const ACTOR_FLOATS = 8
+
+const VERTEX_LAYOUT = {
+  arrayStride: VERTEX_BYTES,
+  attributes: [
+    { shaderLocation: 0, offset: 0, format: 'float32x3' },
+    { shaderLocation: 1, offset: 12, format: 'snorm8x4' },
+    { shaderLocation: 2, offset: 16, format: 'unorm16x4' },
+    { shaderLocation: 3, offset: 24, format: 'float32x2' },
+    { shaderLocation: 4, offset: 32, format: 'uint8x4' },
+    { shaderLocation: 5, offset: 36, format: 'unorm8x4' },
+  ],
+}
+
+// Something with a skeleton that stands in the world. Set its place and motion, then render.
+export class Actor {
+  position = [0, 0, 0]
+  heading = 0 // radians, 0 faces south (positive z)
+  motion = [{ clip: 'idle', phase: 0, weight: 1 }]
+  parts = [] // from ActorLayer.createPart
+  constructor(skeleton) {
+    this.skeleton = skeleton
+  }
+}
+
+export class ActorLayer {
+  actors = []
+
+  constructor(device, pipelines) {
+    this.device = device
+    this.joints = createBuffer(device, new Float32Array(MAX_ACTORS * MAX_JOINTS * 16), GPUBufferUsage.STORAGE)
+    this.info = createBuffer(device, new Float32Array(4 + MAX_ACTORS * ACTOR_FLOATS), GPUBufferUsage.STORAGE)
+    const { TEXTURE_BINDING, RENDER_ATTACHMENT, STORAGE_BINDING } = GPUTextureUsage
+    const layers = (size, format, usage) =>
+      device.createTexture({ size: [size, size, MAX_ACTORS], format, usage: usage | TEXTURE_BINDING })
+    const fine = TILE_PIXELS * SUPERSAMPLE
+    this.albedo = layers(fine, 'rgba8unorm', RENDER_ATTACHMENT) // square-root encoded, roughness in alpha
+    this.normal = layers(fine, 'rgb10a2unorm', RENDER_ATTACHMENT)
+    this.depth = layers(fine, 'depth32float', RENDER_ATTACHMENT)
+    this.sunDepth = layers(SUN_PIXELS, 'depth32float', RENDER_ATTACHMENT)
+    this.colour = layers(TILE_PIXELS, 'rgba16float', STORAGE_BINDING) // covered share in alpha
+    this.height = layers(TILE_PIXELS, 'r32float', STORAGE_BINDING)
+    this.pipelines = pipelines
+    this.shown = []
+  }
+
+  // Uploads a mesh. `tint` multiplies its colours, `hair` draws single hairs on its cards.
+  createPart({ vertices, indices }, { tint = [1, 1, 1], hair = false } = {}) {
+    const { device } = this
+    const look = createBuffer(device, new Float32Array([...tint, hair ? 1 : 0]), GPUBufferUsage.UNIFORM)
+    return {
+      look,
+      count: indices.length,
+      vertices: createBuffer(device, new Uint8Array(vertices), GPUBufferUsage.VERTEX),
+      indices: createBuffer(device, indices, GPUBufferUsage.INDEX),
+      setTint: (colour) => device.queue.writeBuffer(look, 0, new Float32Array(colour)),
+      destroy() {
+        for (const buffer of [look, this.vertices, this.indices]) buffer.destroy()
+      },
+    }
+  }
+
+  // Poses everyone and tells the GPU where their tiles lie.
+  update(camera) {
+    this.shown = this.actors.slice(0, MAX_ACTORS)
+    const info = new Float32Array(4 + MAX_ACTORS * ACTOR_FLOATS)
+    new Uint32Array(info.buffer)[0] = this.shown.length
+    this.tilePixels = Math.min(TILE_PIXELS, 2 * Math.ceil((TILE_METRES * camera.pixelsPerMetre) / 2))
+    info[1] = this.tilePixels
+    this.shown.forEach(({ position: [x, y, z], heading, skeleton, motion }, i) => {
+      info.set([x, y + MIDDLE, z, i], 4 + i * ACTOR_FLOATS)
+      const place = compose([x, y, z], [0, Math.sin(heading / 2), 0, Math.cos(heading / 2)])
+      this.device.queue.writeBuffer(this.joints, i * MAX_JOINTS * 64, skeleton.pose(motion, place))
+    })
+    this.device.queue.writeBuffer(this.info, 0, info)
+  }
+
+  // Draws each actor twice: as the camera sees it, and as the sun does for its shadow.
+  draw(encoder, view, timestampWrites) {
+    const { device, pipelines } = this
+    this.shown.forEach((actor, layer) => {
+      const face = (texture) => texture.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1 })
+      const depth = (texture) => ({ view: face(texture), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' })
+      const colour = (texture) => ({ view: face(texture), loadOp: 'clear', storeOp: 'store' })
+      const passes = [
+        [pipelines.view, { colorAttachments: [colour(this.albedo), colour(this.normal)], depthStencilAttachment: depth(this.depth) }],
+        [pipelines.sun, { colorAttachments: [], depthStencilAttachment: depth(this.sunDepth) }],
+      ]
+      for (const [pipeline, target] of passes) {
+        const pass = encoder.beginRenderPass({ ...target, timestampWrites: layer === 0 && pipeline === pipelines.view ? timestampWrites : undefined })
+        pass.setPipeline(pipeline)
+        pass.setBindGroup(0, bindGroup(device, pipeline, [view, this.info, this.joints]))
+        if (pipeline === pipelines.view) {
+          const side = this.tilePixels * SUPERSAMPLE
+          pass.setViewport(0, 0, side, side, 0, 1)
+        }
+        for (const part of actor.parts) {
+          part.groups ??= new Map()
+          if (!part.groups.has(pipeline)) part.groups.set(pipeline, bindGroup(device, pipeline, [part.look], 1))
+          pass.setBindGroup(1, part.groups.get(pipeline))
+          pass.setVertexBuffer(0, part.vertices)
+          pass.setIndexBuffer(part.indices, 'uint32')
+          pass.drawIndexed(part.count, 1, 0, 0, layer)
+        }
+        pass.end()
+      }
+    })
+  }
+
+  get lightTextures() {
+    return [this.info, this.albedo, this.normal, this.depth, this.sunDepth, this.colour, this.height]
+  }
+}
+
+export function createActorPipelines(device, code, light) {
+  const module = device.createShaderModule({ code })
+  const draw = (entryPoint, targets) =>
+    device.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module, entryPoint, buffers: [VERTEX_LAYOUT] },
+      fragment: { module, entryPoint: targets ? 'drawActor' : 'castShadow', targets: targets ?? [] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    })
+  return {
+    view: draw('seenByCamera', [{ format: 'rgba8unorm' }, { format: 'rgb10a2unorm' }]),
+    sun: draw('seenBySun'),
+    light,
+  }
+}

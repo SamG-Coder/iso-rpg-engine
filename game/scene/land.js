@@ -1,0 +1,153 @@
+// What a walker needs to know about the land: how high it is, what stands in the way, and how to
+// get around it.
+
+const CELL = 8 // metres, for looking up obstacles
+const STEP = 0.75 // metres between the points a path is searched on
+const BODY = 0.28 // metres, radius of a person
+const WADE = 0.35 // metres of water a person walks into
+const STEEPEST = 0.95 // rise per metre that can still be climbed
+const SEARCH_LIMIT = 12000 // points looked at before a path is given up
+
+const key = (i, j) => i * 73856093 + j
+
+export class Land {
+  #cells = new Map()
+
+  // `obstacles` lists { x, z, radius }.
+  constructor({ height, waterLevel = -Infinity, reach, obstacles }) {
+    Object.assign(this, { height, waterLevel, reach })
+    for (const item of obstacles) {
+      const cell = key(Math.floor(item.x / CELL), Math.floor(item.z / CELL))
+      if (!this.#cells.has(cell)) this.#cells.set(cell, [])
+      this.#cells.get(cell).push(item)
+    }
+  }
+
+  *#near(x, z) {
+    const [ci, cj] = [Math.floor(x / CELL), Math.floor(z / CELL)]
+    for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) yield* this.#cells.get(key(i, j)) ?? []
+  }
+
+  // Ground that can be stood on, trees aside.
+  isFirm(x, z) {
+    return Math.abs(x) < this.reach && Math.abs(z) < this.reach && this.waterLevel - this.height(x, z) < WADE
+  }
+
+  isFree(x, z, margin = BODY) {
+    if (!this.isFirm(x, z)) return false
+    for (const item of this.#near(x, z)) if (Math.hypot(item.x - x, item.z - z) < item.radius + margin) return false
+    return true
+  }
+
+  // Moves from one point toward another, gliding along whatever is in the way.
+  slide([x, z], [toX, toZ]) {
+    let [nx, nz] = [toX, toZ]
+    for (const item of this.#near(nx, nz)) {
+      const gap = Math.hypot(nx - item.x, nz - item.z)
+      const least = item.radius + BODY
+      if (gap < least && gap > 1e-4) [nx, nz] = [item.x + ((nx - item.x) / gap) * least, item.z + ((nz - item.z) / gap) * least]
+    }
+    const open = (px, pz) => this.isFirm(px, pz) && this.height(px, pz) - this.height(x, z) < STEEPEST * Math.hypot(px - x, pz - z) + 0.02
+    if (open(nx, nz)) return [nx, nz]
+    if (open(nx, z)) return [nx, z]
+    if (open(x, nz)) return [x, nz]
+    return [x, z]
+  }
+
+  // The nearest free point to a wish, such as the trunk of a tree somebody clicked on.
+  nearestFree(x, z) {
+    for (let ring = 0; ring < 14; ring++)
+      for (let k = 0; k < Math.max(1, ring * 6); k++) {
+        const angle = (k / Math.max(1, ring * 6)) * 2 * Math.PI
+        const point = [x + Math.sin(angle) * ring * 0.4, z + Math.cos(angle) * ring * 0.4]
+        if (this.isFree(...point)) return point
+      }
+    return null
+  }
+
+  #clearLine([ax, az], [bx, bz]) {
+    const length = Math.hypot(bx - ax, bz - az)
+    for (let t = 0.3; t < length; t += 0.3) if (!this.isFree(ax + ((bx - ax) * t) / length, az + ((bz - az) * t) / length)) return false
+    return true
+  }
+
+  // Corners to walk through from one point to another, or an empty list. This is A* on a fine
+  // grid, after which every corner that a straight line can skip is dropped.
+  findPath(from, wish) {
+    const goal = this.nearestFree(...wish)
+    if (!goal) return []
+    if (this.#clearLine(from, goal)) return [goal]
+    const toGoal = (i, j) => Math.hypot(from[0] + i * STEP - goal[0], from[1] + j * STEP - goal[1])
+    const open = new Heap()
+    const best = new Map([[key(0, 0), { i: 0, j: 0, cost: 0, parent: null }]])
+    open.push(toGoal(0, 0), best.get(key(0, 0)))
+    let closest = best.get(key(0, 0))
+    for (let looked = 0; open.size && looked < SEARCH_LIMIT; looked++) {
+      const node = open.pop()
+      if (node.done) continue
+      node.done = true
+      if (toGoal(node.i, node.j) < toGoal(closest.i, closest.j)) closest = node
+      if (toGoal(node.i, node.j) < STEP) break
+      for (let di = -1; di <= 1; di++)
+        for (let dj = -1; dj <= 1; dj++) {
+          if (!di && !dj) continue
+          const [i, j] = [node.i + di, node.j + dj]
+          const cost = node.cost + Math.hypot(di, dj) * STEP
+          const known = best.get(key(i, j))
+          if (known && known.cost <= cost) continue
+          if (!this.isFree(from[0] + i * STEP, from[1] + j * STEP)) continue
+          const next = { i, j, cost, parent: node }
+          best.set(key(i, j), next)
+          open.push(cost + toGoal(i, j), next)
+        }
+    }
+    const corners = []
+    for (let node = closest; node; node = node.parent) corners.unshift([from[0] + node.i * STEP, from[1] + node.j * STEP])
+    if (this.#clearLine(corners.at(-1), goal)) corners.push(goal)
+    const path = []
+    for (let at = 0; at < corners.length - 1; ) {
+      let next = corners.length - 1
+      while (next > at + 1 && !this.#clearLine(corners[at], corners[next])) next--
+      path.push(corners[next])
+      at = next
+    }
+    return path
+  }
+}
+
+// A heap that gives back the entry with the lowest rank.
+class Heap {
+  #items = []
+
+  get size() {
+    return this.#items.length
+  }
+
+  push(rank, value) {
+    const items = this.#items
+    items.push({ rank, value })
+    for (let i = items.length - 1; i > 0; ) {
+      const parent = (i - 1) >> 1
+      if (items[parent].rank <= items[i].rank) break
+      ;[items[parent], items[i]] = [items[i], items[parent]]
+      i = parent
+    }
+  }
+
+  pop() {
+    const items = this.#items
+    const { value } = items[0]
+    const last = items.pop()
+    if (items.length) {
+      items[0] = last
+      for (let i = 0; ; ) {
+        let least = i
+        for (const child of [2 * i + 1, 2 * i + 2]) if (child < items.length && items[child].rank < items[least].rank) least = child
+        if (least === i) break
+        ;[items[least], items[i]] = [items[i], items[least]]
+        i = least
+      }
+    }
+    return value
+  }
+}

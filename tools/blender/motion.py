@@ -8,9 +8,10 @@ import math
 import bpy
 from mathutils import Quaternion, Vector
 
-FPS = 30
+FPS = 60
 AXES = {'bend': Vector((-1, 0, 0)), 'roll': Vector((0, 1, 0)), 'turn': Vector((0, 0, 1))}
 ARMS_DOWN = 31  # degrees from the A-pose
+PALMS_IN = 62  # the forearm turns the palm toward the thigh
 
 wave = lambda phase: math.cos(phase * math.tau)
 
@@ -27,7 +28,7 @@ def standing(phase):
             'head': {'bend': 2 + 1.2 * breath, 'turn': 5 * math.sin(phase * math.tau)}, 'hips': {'turn': 4}}
     for side, sign in (('L', 1), ('R', -1)):
         pose[f'upperarm.{side}'] = {'roll': sign * (ARMS_DOWN - 2 - breath), 'bend': -2}
-        pose[f'forearm.{side}'] = {'bend': 13 + breath}
+        pose[f'forearm.{side}'] = {'twist': sign * PALMS_IN, 'bend': 13 + breath}
         pose[f'thigh.{side}'] = {'bend': 3 * sign, 'roll': -2.5 * sign}
         pose[f'shin.{side}'] = {'bend': -4}
         pose[f'foot.{side}'] = {'bend': 3 - 3 * sign}
@@ -44,7 +45,7 @@ def gait(phase, hip, knee, ankle, arm, elbow, lean, twist):
         pose[f'foot.{side}'] = {'bend': ankle(p)}
         pose[f'toe.{side}'] = {'bend': 24 * bump(p, 0.56, 0.08)}
         pose[f'upperarm.{side}'] = {'roll': sign * ARMS_DOWN, 'bend': -arm * wave(p) - 3}
-        pose[f'forearm.{side}'] = {'bend': elbow - 0.35 * arm * wave(p)}
+        pose[f'forearm.{side}'] = {'twist': sign * PALMS_IN, 'bend': elbow - 0.35 * arm * wave(p)}
     return pose
 
 
@@ -60,8 +61,8 @@ def running(phase):
                 arm=34, elbow=82, lean=11, twist=8)
 
 
-# name: (pose function, seconds per cycle, how far both feet leave the ground)
-CLIPS = {'idle': (standing, 4.0, 0), 'walk': (walking, 1.06, 0), 'run': (running, 0.7, 0.05)}
+# name: (pose function, seconds per cycle, how far both feet leave the ground, when the left foot stands)
+CLIPS = {'idle': (standing, 4.0, 0, None), 'walk': (walking, 1.0, 0, (0.1, 0.42)), 'run': (running, 0.7, 0.05, (0.08, 0.28))}
 
 
 def apply(armature, pose):
@@ -70,7 +71,8 @@ def apply(armature, pose):
         rest = bone.bone.matrix_local.to_quaternion()
         turned = Quaternion()
         for axis, degrees in pose.get(bone.name, {}).items():
-            turned = Quaternion(AXES[axis], math.radians(degrees)) @ turned
+            about = rest @ Vector((0, 1, 0)) if axis == 'twist' else AXES[axis]  # a twist turns a bone about itself
+            turned = Quaternion(about, math.radians(degrees)) @ turned
         bone.rotation_quaternion = rest.inverted() @ turned @ rest
     armature.pose.bones['hips'].location = (0, 0, 0)
     bpy.context.view_layer.update()
@@ -88,16 +90,17 @@ def soles(armature):
 
 
 def animate(armature):
-    """Keys every clip as its own action. Returns the ground speed of each in metres per second."""
-    speeds = {}
+    """Keys every clip as its own action. Returns the ground speed of each in metres per second, and
+    how many metres the standing foot slides when the figure moves at that speed."""
+    speeds, slides = {}, {}
     armature.animation_data_create()
     bpy.context.scene.render.fps = FPS
-    for name, (pose_at, seconds, flight) in CLIPS.items():
+    for name, (pose_at, seconds, flight, stance) in CLIPS.items():
         action = bpy.data.actions.new(name)
         action.use_fake_user = True
         armature.animation_data.action = action
         frames = round(seconds * FPS)
-        ankles = []
+        standing_foot = []
         for frame in range(frames + 1):
             phase = frame / frames
             apply(armature, pose_at(phase % 1))
@@ -109,9 +112,10 @@ def animate(armature):
             for bone in armature.pose.bones:
                 bone.keyframe_insert('rotation_quaternion', frame=frame)
             hips.keyframe_insert('location', frame=frame)
-            down = min(feet.values(), key=lambda side: min(side[0].z, side[1].z))
-            side = 'L' if down is feet['L'] else 'R'
-            ankles.append((side, armature.pose.bones[f'foot.{side}'].head.y))
-        steps = [(b[1] - a[1]) * FPS for a, b in zip(ankles, ankles[1:]) if a[0] == b[0]]
-        speeds[name] = round(sum(steps) / len(steps), 3) if name != 'idle' else 0
-    return speeds
+            if stance and stance[0] <= phase <= stance[1]:
+                standing_foot.append(armature.pose.bones['foot.L'].head.y)
+        travelled = len(standing_foot) - 1
+        speeds[name] = round((standing_foot[-1] - standing_foot[0]) / travelled * FPS, 3) if stance else 0
+        path = [y - i * speeds[name] / FPS for i, y in enumerate(standing_foot)]
+        slides[name] = round(max(path) - min(path), 3) if stance else 0
+    return speeds, slides
