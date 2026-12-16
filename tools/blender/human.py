@@ -23,14 +23,15 @@ NECK_AXIS = 0.005
 FAULTS = ('boundary_edges', 'overfull_edges', 'wire_edges', 'inconsistent_edges', 'degenerate_triangles', 'unused_vertices', 'overlap_pairs')
 SAME_ANGLE = 2e-3  # radians, closer corners count as one
 
-# Zones from the top down. The first rule that fits a face wins.
+# Put the joins inside both cuffs so a tunic can be worn without gloves,
+# and trousers without boots. The first rule that fits a face wins.
 ZONES = [
     ('head', lambda p: p.z > 1.53 and p.x < 0.12),
     ('neck', lambda p: p.z > 1.40 and p.x < 0.115),
-    ('hands', lambda p: (p - WRIST).dot(WRIST - ELBOW) > -0.002 and p.x > 0.3),
+    ('hands', lambda p: (p - ELBOW).dot(WRIST - ELBOW) > 0.72 * (WRIST - ELBOW).length_squared and p.x > 0.3),
     ('arms', lambda p: p.x > 0.2 and p.z > 1.0),
     ('torso', lambda p: p.z > 0.9),
-    ('legs', lambda p: p.z > 0.13),
+    ('legs', lambda p: p.z > 0.29),
     ('feet', lambda p: True),
 ]
 
@@ -242,8 +243,8 @@ def simplest_clean(mesh_object, budgets):
     raise ValueError('no simplified skin is free of faults')
 
 
-def build_human():
-    """Returns the parts every character has, then the hair and beards as {name: object}."""
+def build_template():
+    """Build the continuous skin once so both fits share the same topology."""
     body = build_body()
     head, eyes = build_head()
     styles = {**hair.hairstyles(head), **hair.beards(head)}
@@ -252,4 +253,10 @@ def build_human():
     paint(skin, complexion, 0.52)
     joints = measure_joints(BVHTree.FromObject(skin, bpy.context.evaluated_depsgraph_get()))
     print('joints (mm off centre, mm deep, inside):', joints)
+    return skin, eyes, styles
+
+
+def build_human():
+    skin, eyes, styles = build_template()
+    form.fit(skin, female=False)
     return [*split_into_zones(skin), eyes], styles

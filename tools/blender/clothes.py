@@ -139,11 +139,12 @@ def boots():
     return join('boots', [boot, cuff, strap])
 
 
-def belt():
+def belt(female=False):
     """Belt with a buckle, a pouch and a sheathed knife."""
     # It lies around the tunic, so it is grown from the same waist.
     waist = form.column([(0.98, 0, 0.004, 0.196, 0.142, 0.143), (1.04, 0, 0.004, 0.190, 0.138, 0.133), (1.09, 0, 0.004, 0.186, 0.135, 0.122)])
-    strap = form.solid('belt', waist, LOW, HIGH, 0.007)
+    name = 'belt-female' if female else 'belt'
+    strap = form.solid(name, waist, LOW, HIGH, 0.007)
     open_up(strap, lambda p: not 1.018 < p.z < 1.056)
     finish(strap, 900, lambda p, n: worn(LEATHER, p, 60, 0.5), 0.45, 0.007)
     front = -0.141
@@ -166,7 +167,14 @@ def belt():
     for part in parts:
         simplify(part, 1500)
         part.data.shade_smooth()
-    return join('belt', parts)
+    # Keep the pouch attached after shaping the waist. Slide the hanging pieces
+    # around the waist to clear the narrower arm swing.
+    pouch.location.z += 0.018
+    if female:
+        pouch.location += Vector((0.022, -0.024, 0))
+        sheath.location += Vector((-0.029, -0.074, 0))
+    bpy.context.view_layer.update()
+    return join(name, parts)
 
 
 def gloves():
@@ -218,10 +226,13 @@ def mantle(row, col):
     t = row / 16
     spread = math.sin(t * math.pi / 2)
     fold = math.cos(12 * angle + 2 * t) * math.sin(0.78 * math.pi * t)
-    x = side * (0.087 + 0.233 * spread + 0.006 * fold)
+    x = side * (0.087 + 0.255 * spread + 0.006 * fold)
     y = 0.014 - front * (0.095 + 0.079 * spread + 0.006 * fold + 0.044 * side ** 4 * t)
     z = 1.538 - t ** 1.8 * (0.17 + 0.065 * side ** 2) - 0.064 * front ** 6 * t
     z -= 0.055 * max(front, 0) ** 4 * (1 - t) + 0.009 * fold
+    # Clear the broadest shoulders and ease the hem forward below the clasp.
+    z += 0.021 * side ** 2 * spread
+    y -= 0.028 * max(front, 0) ** 3 * max(0, (t - 0.55) / 0.45)
     colour = CLOAK
     if row in (0, 1, 14, 16):
         colour = FACING

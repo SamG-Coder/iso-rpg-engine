@@ -1,5 +1,5 @@
 import { Engine } from '../../engine/engine.js'
-import { loadCharacter } from '../characters/character.js'
+import { DEFAULT_LOOK, loadCharacter } from '../characters/character.js'
 import { Walker } from '../characters/walker.js'
 import { loadForest } from '../scene/forest.js'
 import { Input } from './input/input.js'
@@ -30,7 +30,21 @@ async function start() {
   ])
   const hero = engine.addActor(person.skeleton, person.parts)
   hero.position = [x, land.height(x, z), z]
-  const walker = new Walker(hero, person.motions, land)
+  const walker = new Walker(hero, person.motions, land, person.walkClip)
+  let look = DEFAULT_LOOK
+  let pending = Promise.resolve()
+  // Apply partial changes in order, even when several new pieces need to load.
+  function setLook(changes) {
+    const update = pending.then(async () => {
+      const next = { ...look, ...changes }
+      const { parts, walkClip } = await loadCharacter(next)
+      engine.setActorParts(hero, parts)
+      walker.walkClip = walkClip
+      look = next
+    })
+    pending = update.catch(() => {})
+    return update
+  }
   const { camera } = engine
   engine.sun = sunAt(HOUR)
   camera.target = [...hero.position]
@@ -57,7 +71,7 @@ async function start() {
     engine.cut = { position: [...hero.position], radius: CUT.radius, strength: Math.abs(strength - open) < 0.01 ? open : strength }
     engine.render()
   }
-  Object.assign(window, { engine, hero, walker, land, advance }) // for the console
+  Object.assign(window, { engine, hero, walker, land, advance, setLook }) // for the console
 
   let last = performance.now()
   requestAnimationFrame(function frame(now) {

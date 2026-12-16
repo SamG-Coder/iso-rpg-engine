@@ -1,4 +1,25 @@
 {
+  "bodies": {
+    "male": {
+      "model": "human",
+      "walk": "walk",
+      "fitted": {}
+    },
+    "female": {
+      "model": "human-female",
+      "walk": "walk-female",
+      "fitted": {
+        "beard-full": "beard-full-female",
+        "beard-short": "beard-short-female",
+        "beard-goatee": "beard-goatee-female",
+        "beard-moustache": "beard-moustache-female",
+        "linen": "linen-female",
+        "hose": "hose-female",
+        "tunic": "tunic-female",
+        "belt": "belt-female"
+      }
+    }
+  },
   "body": {
     "head": "skin",
     "neck": "skin",

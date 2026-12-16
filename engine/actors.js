@@ -59,16 +59,21 @@ export class ActorLayer {
   // Uploads a mesh. `tint` multiplies its colours, `hair` draws single hairs on its cards.
   createPart({ vertices, indices }, { tint = [1, 1, 1], hair = false } = {}) {
     const { device } = this
-    const look = createBuffer(device, new Float32Array([...tint, hair ? 1 : 0]), GPUBufferUsage.UNIFORM)
-    return {
-      look,
+    const part = {
       count: indices.length,
-      vertices: createBuffer(device, new Uint8Array(vertices), GPUBufferUsage.VERTEX),
-      indices: createBuffer(device, indices, GPUBufferUsage.INDEX),
-      setTint: (colour) => device.queue.writeBuffer(look, 0, new Float32Array(colour)),
+      setTint: (colour) => device.queue.writeBuffer(part.look, 0, new Float32Array(colour)),
       destroy() {
-        for (const buffer of [look, this.vertices, this.indices]) buffer.destroy()
+        for (const buffer of [this.look, this.vertices, this.indices]) buffer?.destroy()
       },
+    }
+    try {
+      part.look = createBuffer(device, new Float32Array([...tint, hair ? 1 : 0]), GPUBufferUsage.UNIFORM)
+      part.vertices = createBuffer(device, new Uint8Array(vertices), GPUBufferUsage.VERTEX)
+      part.indices = createBuffer(device, indices, GPUBufferUsage.INDEX)
+      return part
+    } catch (error) {
+      part.destroy()
+      throw error
     }
   }
 

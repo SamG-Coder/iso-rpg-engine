@@ -49,6 +49,52 @@ def look_up(rows, at):
     return [np.interp(at, rows[:, 0], rows[:, k]) for k in range(1, rows.shape[1])]
 
 
+# Height, width and depth multipliers on the original figure. The boots, wrists,
+# eyes and scalp keep their original dimensions on the shared armature.
+MALE = smooth_rows([
+    (0.44, 1, 1), (0.56, 1, 1), (0.72, 1.015, 1.04), (0.90, 0.99, 1.01),
+    (1.04, 0.98, 1), (1.12, 0.99, 1), (1.24, 1.045, 1.025), (1.36, 1.07, 1.055),
+    (1.43, 1.045, 1.04), (1.50, 1.04, 1.025), (1.56, 1, 1), (1.60, 1, 1),
+])
+FEMALE = smooth_rows([
+    (0.44, 1, 1), (0.56, 1, 1), (0.72, 1.055, 1.045), (0.86, 1.075, 1.055),
+    (0.96, 1.01, 1.01), (1.075, 0.86, 0.89), (1.14, 0.86, 0.90),
+    (1.22, 0.90, 0.93), (1.34, 0.92, 0.96), (1.43, 0.925, 0.94),
+    (1.52, 0.88, 0.92), (1.59, 0.90, 0.978), (1.625, 0.957, 0.994),
+    (1.65, 1, 1), (1.67, 1, 1),
+])
+
+
+def fit(item, female):
+    """Shape the skin and its fitted layers in the same rest space, before skinning."""
+    mesh = item.data
+    points = np.empty((len(mesh.vertices), 3), np.float32)
+    mesh.vertices.foreach_get('co', points.ravel())
+    x, y, z = points.T
+    side = np.abs(x)
+    width, depth = look_up(FEMALE if female else MALE, z)
+    # Fade the trunk profile out across the shoulder, before the sleeve.
+    trunk = np.interp(side, [0.21, 0.32], [1, 0])
+    x *= 1 + trunk * (width - 1)
+    y *= 1 + trunk * (depth - 1)
+    front = np.clip(-y / 0.085, 0, 1)
+    height, radius, reach = (1.311, 0.073, 0.043) if female else (1.352, 0.056, 0.013)
+    chest = np.exp(-((side - 0.075) / 0.076) ** 2 - ((z - height) / radius) ** 2)
+    y -= front * reach * chest
+
+    # Change arm thickness about the bone rather than moving the elbow or wrist.
+    direction = np.asarray((WRIST - SHOULDER).normalized())
+    relative = np.column_stack((side, y, z)) - SHOULDER
+    along = relative @ direction
+    radial = relative - along[:, None] * direction
+    sleeve = np.interp(side, [0.18, 0.26], [0, 1]) * np.interp(z, [0.98, 1.04], [0, 1])
+    taper = np.interp(along, [0, 0.12, 0.24, 0.31, 0.39, 0.50], [0, 1, 1, 0.62, 0.92, 0])
+    radial[:, 0] *= np.sign(x)
+    points += radial * (sleeve * taper * (-0.13 if female else 0.115))[:, None]
+    mesh.vertices.foreach_set('co', points.ravel())
+    mesh.update()
+
+
 def oval(u, v, roundness=2.2):
     """Distance to an oval of radius one whose axes are already scaled in u = (offset, radius)."""
     (a, ra), (b, rb) = u, v

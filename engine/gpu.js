@@ -17,7 +17,12 @@ export function createBuffer(device, data, usage) {
     size: Math.max(32, data.byteLength),
     usage: usage | GPUBufferUsage.COPY_DST,
   })
-  device.queue.writeBuffer(buffer, 0, data)
+  try {
+    device.queue.writeBuffer(buffer, 0, data)
+  } catch (error) {
+    buffer.destroy()
+    throw error
+  }
   return buffer
 }
 

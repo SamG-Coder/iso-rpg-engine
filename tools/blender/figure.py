@@ -78,9 +78,28 @@ def weights_at(point, allowed=None):
         if bone.endswith('.L') and point.x < -0.035 or bone.endswith('.R') and point.x > 0.035:
             continue
         found[bone] = (distance_to(point, Vector(head), Vector(tail)) / reach + 0.08) ** -6
+    return strongest(found)
+
+
+def strongest(found):
     best = sorted(found.items(), key=lambda item: -item[1])[:4]
     total = sum(share for _, share in best)
     return [(bone, share / total) for bone, share in best if share / total > 0.01]
+
+
+def neck_weights(point):
+    """Share the torso weights at the collar and the head weights at the jaw."""
+    blend = min(1, max(0, (point.z - 1.45) / 0.065))
+    # The neck zone also extends sideways over the clavicles.
+    blend *= min(1, max(0, (0.085 - abs(point.x)) / 0.02))
+    if blend == 0:
+        return weights_at(point)
+    if blend == 1:
+        return weights_at(point, {'head', 'neck'})
+    shoulders = dict(weights_at(point))
+    head = dict(weights_at(point, {'head', 'neck'}))
+    return strongest({bone: (1 - blend) * shoulders.get(bone, 0) + blend * head.get(bone, 0)
+                      for bone in shoulders | head})
 
 
 def finger_weights(point):
@@ -99,6 +118,8 @@ def finger_weights(point):
 def bind(mesh_object, armature, allowed=None):
     """Bind by proximity to the allowed bones, or use a garment's own weight function."""
     groups = {bone: mesh_object.vertex_groups.new(name=bone) for bone in BONES}
+    if mesh_object.name == 'neck':
+        allowed = neck_weights
     for vertex in mesh_object.data.vertices:
         point = mesh_object.matrix_world @ vertex.co
         weights = finger_weights(point) if mesh_object.name in ('hands', 'gloves') else None
