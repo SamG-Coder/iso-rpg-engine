@@ -35,7 +35,7 @@ export class Walker {
     const [x, , z] = actor.position
     const { way, pace } = this.#direction(x, z)
     this.speed = approach(this.speed, pace, PICK_UP, seconds)
-    if (way) {
+    if (way !== null) {
       const turn = Math.atan2(Math.sin(way - actor.heading), Math.cos(way - actor.heading))
       actor.heading += turn * (1 - Math.exp(-TURN * seconds))
       const step = this.speed * seconds

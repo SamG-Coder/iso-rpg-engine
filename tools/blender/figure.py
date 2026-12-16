@@ -1,7 +1,7 @@
 """The figure every character shares: its joints, and how any mesh around it follows them.
 
-Metres, Z up, facing -Y, standing in an A-pose. Body and clothes get their weights from the same
-function, so a garment always moves with the skin below it without knowing that skin.
+Metres, Z up, facing -Y, standing in an A-pose. Fitted clothes share the body's proximity
+weights. Garments can supply their own weights for loose fabric and rigid soles.
 """
 import math
 
@@ -77,11 +77,14 @@ def weights_at(point, allowed=None):
 
 
 def bind(mesh_object, armature, allowed=None):
-    """Attaches a mesh to the figure. `allowed` limits which kinds of bones may move it."""
+    """Bind by proximity to the allowed bones, or use a garment's own weight function."""
     groups = {bone: mesh_object.vertex_groups.new(name=bone) for bone in BONES}
     for vertex in mesh_object.data.vertices:
-        for bone, share in weights_at(mesh_object.matrix_world @ vertex.co, allowed):
-            groups[bone].add([vertex.index], share, 'REPLACE')
+        point = mesh_object.matrix_world @ vertex.co
+        weights = allowed(point) if callable(allowed) else weights_at(point, allowed)
+        for bone, share in weights:
+            if share > 0:
+                groups[bone].add([vertex.index], share, 'REPLACE')
     mesh_object.parent = armature
     mesh_object.modifiers.new('figure', 'ARMATURE').object = armature
 

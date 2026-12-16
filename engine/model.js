@@ -91,6 +91,18 @@ export class Skeleton {
         times: read(samplers[sampler].input),
         values: read(samplers[sampler].output),
       }))
+    // q and -q represent the same orientation. Keep adjacent keys in the same hemisphere
+    // so linear sampling takes the short arc and never passes through a zero quaternion.
+    for (const { path, values } of tracks) {
+      if (path !== 'rotation') continue
+      for (let i = 4; i < values.length; i += 4) {
+        const previous = values.subarray(i - 4, i)
+        const current = values.subarray(i, i + 4)
+        if (dot(previous, current) < 0) {
+          for (let k = 0; k < 4; k++) current[k] = -current[k]
+        }
+      }
+    }
     return { seconds: Math.max(...tracks.map(({ times }) => times.at(-1))), tracks }
   }
 

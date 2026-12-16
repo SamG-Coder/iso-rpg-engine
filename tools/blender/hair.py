@@ -1,6 +1,6 @@
 """Hair and beards as separate parts. Guides are combed here, Blender's hair tools do the styling."""
-import glob
 import math
+import os
 import random
 
 import bmesh
@@ -8,7 +8,7 @@ import bpy
 from mathutils import Vector, noise
 
 SKULL, RADII = Vector((0, 0.004, 1.69)), Vector((0.0775, 0.099, 0.099))
-TOOLS = glob.glob(bpy.utils.resource_path('LOCAL') + '/datafiles/assets/nodes/procedural_hair_node_assets.blend')[0]
+TOOLS = os.path.join(bpy.utils.system_resource('DATAFILES', path='assets/nodes'), 'procedural_hair_node_assets.blend')
 HAIRS = 24  # on one card
 TONE = 0.75  # keeps the brightest tips within the colours a file can hold
 

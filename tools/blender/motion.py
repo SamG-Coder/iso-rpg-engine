@@ -1,12 +1,14 @@
-"""Idle, walk and run for the shared figure, written as joint angles over one cycle.
+"""Idle, walk and run for the shared figure, each keyed over one cycle.
 
-Angles follow measured human gait. The hips are then lowered until the standing foot touches the
-ground, and the speed of that foot tells the game how fast each cycle travels.
+The walk solves the knees from foot contacts and a moving pelvis. Idle and run use joint angles
+and lower the hips until the standing foot touches the ground.
 """
 import math
 
 import bpy
 from mathutils import Quaternion, Vector
+
+from figure import BONES
 
 FPS = 60
 AXES = {'bend': Vector((-1, 0, 0)), 'roll': Vector((0, 1, 0)), 'turn': Vector((0, 0, 1))}
@@ -49,10 +51,72 @@ def gait(phase, hip, knee, ankle, arm, elbow, lean, twist):
     return pose
 
 
+STRIDE = 1.36  # metres between successive left heel strikes
+TOE_OFF = 0.55
+
+
+def ease(t):
+    t = max(0, min(1, t))
+    return t * t * (3 - 2 * t)
+
+
+def step(p, sign):
+    """Roll about the heel on landing and the ball on departure. Only advance during swing."""
+    swing = max(0, (p - TOE_OFF) / (1 - TOE_OFF))
+    progress = ease(swing)
+    heel = 14 * (1 - ease(p / 0.11) + ease((p - 0.84) / 0.16))
+    push = 52 * (ease((p - 0.365) / 0.285) - ease((p - 0.65) / 0.19))
+    pitch = Quaternion(AXES['bend'], math.radians(heel - push))
+    # Both pivots use rest coordinates. Keep the toe pad horizontal as the heel rises.
+    pivot = Vector((0, 0.070, -0.006)) if heel else Vector((0, -0.115, 0.022))
+    ankle = Vector((sign * 0.075, 0.019, 0.085))
+    target = pivot + pitch @ (ankle - pivot)
+    target.y += STRIDE * (p - 0.23 - progress)
+    clearance = 0.060 + 0.046 * bump(p, 0.62, 0.075) + 0.056 * bump(p, 0.96, 0.07)
+    target.z += 0.006 + math.sin(math.pi * swing) ** 2 * clearance
+    toe = push * (1 - ease((p - TOE_OFF) / 0.24))
+    return target, pitch, toe
+
+
+def place_leg(pose, side, pelvis, offset, target, pitch, toe):
+    """Two links of fixed length, with the knee pointing forward in the plane of the stride."""
+    thigh, shin = f'thigh.{side}', f'shin.{side}'
+    hip, knee, ankle = (Vector(BONES[name][1]) for name in (thigh, shin, f'foot.{side}'))
+    upper, lower = knee - hip, ankle - knee
+    root = Vector(BONES['hips'][1])
+    start = root + offset + pelvis @ (hip - root)
+    axis = target - start
+    distance = axis.length
+    axis.normalize()
+    forward = Vector((0, -1, 0))
+    towards = (forward - axis * forward.dot(axis)).normalized()
+    along = (upper.length_squared - lower.length_squared + distance ** 2) / (2 * distance)
+    joint = start + axis * along + towards * math.sqrt(max(0, upper.length_squared - along ** 2))
+    thigh_turn = upper.rotation_difference(joint - start)
+    shin_turn = lower.rotation_difference(target - joint)
+    pose[thigh] = pelvis.inverted() @ thigh_turn
+    pose[shin] = thigh_turn.inverted() @ shin_turn
+    pose[f'foot.{side}'] = shin_turn.inverted() @ pitch
+    pose[f'toe.{side}'] = {'bend': toe}
+
+
 def walking(phase):
-    return gait(phase, hip=lambda p: 5 + 23 * wave(p - 0.02), knee=lambda p: 5 + 14 * bump(p, 0.14, 0.09) + 56 * bump(p, 0.72, 0.13),
-                ankle=lambda p: 7 * bump(p, 0.42, 0.14) - 17 * bump(p, 0.62, 0.08) + 4 * bump(p, 0.95, 0.1),
-                arm=21, elbow=20, lean=3, twist=5)
+    weight = wave(phase - 0.25)
+    twist = wave(phase - 0.025)
+    offset = Vector((0.032 * weight, 0, -0.026 - 0.012 * wave(2 * (phase - 0.015))))
+    pelvis = Quaternion(AXES['turn'], math.radians(-6 * twist)) @ Quaternion(AXES['roll'], math.radians(-2 * weight))
+    pose = {'hips': pelvis, 'offset': offset,
+            'spine': {'bend': -2, 'turn': 5 * twist, 'roll': 1.2 * weight},
+            'chest': {'bend': -2, 'turn': 6 * twist, 'roll': 1.5 * weight},
+            'head': {'bend': 3 + 0.7 * wave(2 * phase), 'turn': -4 * twist, 'roll': -0.7 * weight}}
+    for side, sign in (('L', 1), ('R', -1)):
+        p = phase if sign == 1 else (phase + 0.5) % 1
+        place_leg(pose, side, pelvis, offset, *step(p, sign))
+        swing = wave(p - 0.035)
+        pose[f'upperarm.{side}'] = {'roll': sign * (ARMS_DOWN - 1.5 * swing), 'bend': -17 * swing - 8}
+        pose[f'forearm.{side}'] = {'twist': sign * PALMS_IN, 'bend': 17 - 7 * wave(p - 0.085)}
+        pose[f'hand.{side}'] = {'bend': -4 + 3 * wave(p - 0.12)}
+    return pose
 
 
 def running(phase):
@@ -62,19 +126,22 @@ def running(phase):
 
 
 # name: (pose function, seconds per cycle, how far both feet leave the ground, when the left foot stands)
-CLIPS = {'idle': (standing, 4.0, 0, None), 'walk': (walking, 1.0, 0, (0.1, 0.42)), 'run': (running, 0.7, 0.05, (0.08, 0.28))}
+CLIPS = {'idle': (standing, 4.0, 0, None), 'walk': (walking, 1.0, 0, (0.11, 0.365)), 'run': (running, 0.7, 0.05, (0.08, 0.28))}
 
 
 def apply(armature, pose):
     for bone in armature.pose.bones:
         bone.rotation_mode = 'QUATERNION'
         rest = bone.bone.matrix_local.to_quaternion()
-        turned = Quaternion()
-        for axis, degrees in pose.get(bone.name, {}).items():
-            about = rest @ Vector((0, 1, 0)) if axis == 'twist' else AXES[axis]  # a twist turns a bone about itself
-            turned = Quaternion(about, math.radians(degrees)) @ turned
+        turned = pose.get(bone.name, {})
+        if isinstance(turned, dict):
+            angles, turned = turned, Quaternion()
+            for axis, degrees in angles.items():
+                about = rest @ Vector((0, 1, 0)) if axis == 'twist' else AXES[axis]
+                turned = Quaternion(about, math.radians(degrees)) @ turned
         bone.rotation_quaternion = rest.inverted() @ turned @ rest
-    armature.pose.bones['hips'].location = (0, 0, 0)
+    hips = armature.pose.bones['hips']
+    hips.location = hips.bone.matrix_local.to_quaternion().inverted() @ pose.get('offset', Vector())
     bpy.context.view_layer.update()
 
 
@@ -108,7 +175,8 @@ def animate(armature):
             lowest = min(point.z for side in feet.values() for point in side[:2])
             lift = flight * max(0.0, -math.cos(phase * 2 * math.tau + 0.9)) if flight else 0
             hips = armature.pose.bones['hips']
-            hips.location = hips.bone.matrix_local.to_quaternion().inverted() @ Vector((0, 0, lift - lowest))
+            if name != 'walk':
+                hips.location = hips.bone.matrix_local.to_quaternion().inverted() @ Vector((0, 0, lift - lowest))
             for bone in armature.pose.bones:
                 bone.keyframe_insert('rotation_quaternion', frame=frame)
             hips.keyframe_insert('location', frame=frame)
