@@ -71,8 +71,9 @@ export function cellAt(x, z, salt = 0, unevenness = 0.7) {
   for (const other of middles) {
     if (other === own) continue
     const apart = Math.hypot(other.mx - own.mx, other.mz - own.mz)
-    const distance = (other.distance ** 2 - own.distance ** 2) / (2 * apart)
-    sum += Math.exp(-distance / CREASE)
+    const further = (other.distance ** 2 - own.distance ** 2) / 2 // changes hands smoothly at a border
+    const distance = further / apart
+    sum += Math.exp(-further / CREASE)
     if (distance < border) [border, beyond] = [distance, other]
   }
   return {

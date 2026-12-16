@@ -27,7 +27,7 @@ Open http://localhost:5180.
 | Rasterise | `gbuffer.wgsl` | Draws terrain and impostor cards with true depth. This replaces primary rays. |
 | Bridge | `bridge.wgsl` | Finds shadow edges and surfaces turned from the sun, then lists the pixels that need a sun ray. |
 | Sun | `sun.wgsl` | Traces exactly the listed pixels. |
-| Cache | `cache.wgsl` | Refreshes an eighth of the world's radiance cache. It reads itself, so light keeps bouncing. |
+| Cache | `cache.wgsl` | Refreshes an eighth of the radiance cache around the camera. It reads itself, so light keeps bouncing. |
 | Light | `light.wgsl` | Adds one bounce ray and one lantern ray per pixel, then gathers everything. |
 | Water | `water.wgsl` | Traces one mirror ray per water pixel and follows what lies on the bed. Skipped when no water is on screen. |
 | Filter | `filter.wgsl` | Smooths young pixels and fades out as samples arrive. |
@@ -38,14 +38,35 @@ Open http://localhost:5180.
 - **Smart impostors.** The camera has one pitch and eight headings, so every model is baked at exactly those views. Nothing is blended. Each model also has a voxel brick that rays can hit from any side.
 - **Panning is free.** The camera sits on whole pixels, so last frame's light moves with the image and stays exact.
 - **A flat grid instead of a BVH.** The world is wide and low. Rays walk 4 m cells, and each cell knows the exact bounds of every plant inside it.
-- **Empty space is free.** Only about 3% of a tree's voxels hold anything. Every empty voxel stores how far a ray can jump in each of eight directions before it could hit something. Rays need about a third of the steps and hit exactly the same things.
+- **Empty space is free.** Every empty voxel stores how far a ray can jump in each of eight directions before it could hit something. Empty blocks of voxels are not stored at all. A directory says how far a ray may go from there.
 - **Short rays.** Bounce rays stop after 8 m and read the radiance cache.
 - **One mirror image.** Parallel view rays meet calm water at one angle, so all mirror rays run parallel too. What a spot on the water mirrors never changes while the camera pans, and the mirror image sharpens like all other light.
 - **Idle when finished.** A still image stops rendering after 256 samples. Only water on screen keeps moving.
 
+## A world of 4 km
+
+![The map: thirteen regions, a river from the mountains to the sea, and the roads](docs/map.png)
+
+Nothing of the map is stored. Heights, water, soils, woods and fields are formulas of the position, and `node tools/map.mjs` draws them and checks that every place can be walked to. Thirteen regions have their own trees, plants, turf and lie of the land, and thirty places are known for something natural that is found nowhere else in such a form.
+
+A window of 8 x 8 chunks follows the hero. Terrain, plants, the ray grid and the radiance cache all wrap around it: a spot lives at its position modulo the window, so moving on replaces one strip and never allocates. The cache stays at 25 MB however large the map is, and every cell remembers which place it holds, so old light cannot show up in a new place. Chunks are planted in workers and come in only when the whole strip is ready.
+
+Every lake and stream has a height of its own, so the river runs downhill.
+
+## Compression made for this camera
+
+Seen without perspective, a flat leaf is an exact plane: its depth changes by the same amount from pixel to pixel. `tile.wgsl` builds on that.
+
+- A card is cut into tiles of 8 x 8 texels. A tile lists the few flat surfaces it shows, each with a depth, a slope, a bent normal and two colours in 16 bytes. A texel takes one byte: which surface, how far between its colours, and how much of the texel is covered.
+- Empty tiles take no space, and more than half of a card is empty.
+- There are no smaller copies for zooming out. Every pixel already averages 256 samples that are shifted by parts of a pixel, so it sees all the texels it covers.
+- The encoder (`encode.wgsl`) runs on the GPU while a species is baked. The decoder is a few lines in the card shader, and drawing takes as long as it did without compression.
+
+All 99 species of the map take 361 MB together, instead of about 3.6 GB. So none is ever thrown away or grown twice.
+
 ## Water
 
-`setWorld` takes `water: { level, absorption, tint, reflectivity, ripple }` and fills everything below `level`. No mesh is needed: the spot where a view ray meets the water follows from the pixel alone.
+`setWorld` takes `water: { absorption, tint, reflectivity, ripple }`. Where the water is and how high it stands comes with the chunks. No mesh is needed: the spot where a view ray meets the water follows from the pixel and that height.
 
 - **Reflections** are traced through the world. Where the hit is also visible on screen, its finished light is used. Otherwise the voxels and the radiance cache answer.
 - **Ripples** never need new rays. A tilted ray that travels a known distance ends where a straight ray from another spot would, so each ripple only looks elsewhere in the mirror image. Sixteen waves travel at the speed real water gives their length.
@@ -84,19 +105,18 @@ The body is described by measured cross-sections in `form.py`. Clothes are that 
 - `engine` draws and lights the world. Start at `engine.js`.
 - `content` grows TreeGen models in workers and returns plain arrays. It is the only code that knows TreeGen.
 - `game/client` starts the game and reads the input devices.
-- `game/scene` holds the land: planting, terrain, and finding a way through it.
+- `game/scene` holds the land. `map.js`, `water.js`, `landforms.js`, `openness.js`, `regions.js`, `places.js` and `roads.js` design it, `planter.js` plants it, `realm.js` keeps it loaded around the hero, and `land.js` finds a way through it.
 - `game/characters` assembles people and makes them walk.
-- `tools/blender` builds the characters.
+- `tools/blender` builds the characters, and `tools/map.mjs` draws and checks the map.
 
 ## Limits
 
-- All water in a world lies at one level.
+- Neighbouring waters of different heights need some land between them.
 - Water mirrors the scene to the camera, but throws no light back onto trees and banks.
 - Mirrored trees that are off screen or seen from below are drawn from voxels of about 9 cm.
 - Plants cannot sway yet, and characters are not mirrored in water.
-- The world is 192 m wide. It does not stream yet.
+- Phones and weaker graphics cards are untested. The first load takes about 10 seconds on a fast PC.
 - Models turn in steps of 45 degrees.
-- Impostor cards use about 1 GB of GPU memory at 96 texels per metre. Pass `{ texelsPerMetre: 64 }` to `Engine.create` to use less than half.
 
 ## Licence
 

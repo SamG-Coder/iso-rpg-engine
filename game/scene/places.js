@@ -47,7 +47,7 @@ export const PLACES = {
     at: [-1382, 636],
     features: [
       { species: 'mossrock', count: 9, from: 12, to: 28, scale: [0.7, 1.5] },
-      { species: 'bluebell', count: 900, from: 4, to: 30, scale: [0.9, 1.35] },
+      { species: 'bluebell', count: 2600, from: 3, to: 24, scale: [1.2, 1.9] },
     ],
   },
   burn: {
@@ -94,7 +94,7 @@ export const PLACES = {
     title: 'Candle Causeway',
     at: [330, 1010],
     features: [
-      { species: 'bulrush', count: 260, from: 5, to: 26, scale: [0.8, 1.15] },
+      { species: 'bulrush', count: 300, from: 5, to: 24, scale: [1.2, 1.8] },
       { species: 'marigold', count: 260, from: 4, to: 24, scale: [0.9, 1.4] },
     ],
   },
@@ -110,7 +110,7 @@ export const PLACES = {
     title: 'Driftwood Cove',
     at: [1180, 1440],
     features: [
-      { species: 'driftwood', count: 34, from: 6, to: 28, scale: [1.2, 3.2] },
+      { species: 'driftwood', count: 44, from: 5, to: 19, scale: [1.8, 4.2] },
       { species: 'basalt', count: 5, from: 14, to: 26, scale: [1, 1.8] },
     ],
   },

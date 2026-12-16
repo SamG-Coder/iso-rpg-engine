@@ -5,6 +5,7 @@ import { clamp, mix, noise } from './noise.js'
 
 export const SEA_LEVEL = 0
 export const DRY = -1000 // the water level where there is none
+export const SHORE = 24 // metres from the water at which its level still matters
 const REACH = 420 // metres around a stream that its valley may shape
 
 // Uneven ovals: middle, surface height, size, how long they are and which way they point.
@@ -22,9 +23,10 @@ export const LAKES = [
 // streams it lists x, z, the height of the water and its width.
 const GREYWATER = [
   [-262, -1500, 33, 5],
-  [-190, -1260, 29, 5],
-  [60, -1060, 22, 6],
-  [130, -820, 15, 7],
+  [-236, -1420, 32.9, 5],
+  [-190, -1260, 27, 5],
+  [60, -1060, 18.5, 6],
+  [130, -820, 14, 7],
   [-20, -560, 10.5, 8],
   [-90, -330, 8, 9],
   [60, -120, 6.4, 10],
@@ -64,13 +66,14 @@ export const STREAMS = [
   // From Hagwater over the heath to Moorpool, then past the fields into the fen.
   [
     [1560, -1010, 27, 3],
+    [1538, -950, 26.95, 3],
     [1500, -800, 26.4, 3],
     [1580, -560, 25.6, 3],
     [1540, -320, 24.6, 3],
     [1500, -120, 24, 3],
-    [1350, 60, 20, 3],
-    [1180, 300, 12, 4],
-    [1010, 560, 7, 4],
+    [1350, 60, 18, 3],
+    [1180, 300, 8.8, 4],
+    [1010, 560, 6, 4],
     [880, 720, 4, 4],
     [700, 800, 2.4, 5],
     [520, 780, 1.85, 5],
@@ -79,6 +82,7 @@ export const STREAMS = [
   // Out of the Dewpond into the fen.
   [
     [-420, 930, 7, 2.5],
+    [-398, 962, 6.9, 2.5],
     [-330, 1060, 3.6, 2.5],
     [-200, 1170, 1.4, 3],
     [-60, 1190, 1.2, 3],
@@ -118,7 +122,7 @@ const CLIFF = 2.4 // rise per metre
 
 // How low it may lie: a bank holds the water in, then falls away.
 const bank = (edge) =>
-  edge < 0 ? 0.25 + edge * 1.5 : 0.25 + Math.min(edge * 0.06, 0.45) - Math.max(0, edge - 14) * 0.2
+  edge < 0 ? 0.25 + edge * 1.5 : 0.25 + Math.min(edge * 0.06, 0.45) - Math.max(0, edge - SHORE) * 0.2
 
 // What the water makes of a spot. `edge` is the distance to the nearest shore in metres, negative
 // in the water, and `level` the height of that water. Land has to stay between `floor` and `roof`.

@@ -29,6 +29,10 @@ const rock = (species, seed, shape, spacing, scale, more) => ({
 })
 const light = { light: true }
 
+// TreeGen shows these two in their autumn gold, but the flowers around them bloom in summer.
+const SUMMER_LARCH = { leaf: '#5f7d35', tips: '#a3b95c' }
+const SUMMER_ASPEN = { leaf: '#5b7a32', tips: '#9db45a' }
+
 export const SPECIES = {
   // Stillmere
   oak: tree('English Oak', { seed: 334, height: 13 }, 10, [0.85, 1.15], 0.55),
@@ -82,7 +86,7 @@ export const SPECIES = {
 
   // The Greyback Highlands
   pine: tree('Scots Pine', { seed: 5, height: 14 }, 7, [0.75, 1.1], 0.35),
-  larch: tree('European Larch', { seed: 8, height: 15, autumn: 0 }, 6, [0.7, 1.05], 0.3),
+  larch: tree('European Larch', { seed: 8, height: 15, ...SUMMER_LARCH }, 6, [0.7, 1.05], 0.3),
   dwarfpine: tree('Mountain Pine', { seed: 4, height: 3.4 }, 3.4, [0.6, 1.1], 0.3),
   granite: rock('Banded Gneiss', 3, {}, 2.2, [0.6, 2], { trunk: 0.8, sink: 0.25 }),
   scree: rock('Alpine Scree', 6, {}, 2.2, [0.7, 1.3], { sink: 0.05 }),
@@ -148,7 +152,7 @@ export const SPECIES = {
   quartz: rock('Rose Quartzite', 3, { height: 0.9 }, 1.6, [0.5, 1.3], { trunk: 0.6, sink: 0.2 }),
 
   // Larkspur Downs
-  aspen: tree('Quaking Aspen', { seed: 7, height: 12 }, 4.4, [0.7, 1.1], 0.2),
+  aspen: tree('Quaking Aspen', { seed: 7, height: 12, ...SUMMER_ASPEN }, 4.4, [0.7, 1.1], 0.2),
   feathergrass: plant('Giant Feather Grass', 5, 1.4, [0.6, 1]),
   lupin: plant('Large-leaved Lupine', 3, 0.6, [0.7, 1.1], light),
   yarrow: plant('Common Yarrow', 4, 0.5, [0.8, 1.1], light),

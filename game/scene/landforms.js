@@ -80,7 +80,7 @@ export const LANDFORMS = {
   cracks: (x, z) => {
     const bend = 2.2 * noise(x / 7, z / 7, 212)
     const { border, luck } = cellAt((x + bend) / 17, (z - bend) / 17, 210, 0.9)
-    return 1.9 * smooth(0, 0.17, border) + 1.4 * luck + 0.12 * noise(x / 1.7, z / 1.7, 213) - 2
+    return (1.9 + 1.4 * luck) * smooth(0, 0.17, border) + 0.12 * noise(x / 1.7, z / 1.7, 213) - 2
   },
 
   // Long whalebacks, side by side, all pointing down the valley.

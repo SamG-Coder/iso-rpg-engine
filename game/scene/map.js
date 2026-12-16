@@ -7,7 +7,7 @@ import { openShare } from './openness.js'
 import { PLACES } from './places.js'
 import { REGIONS, REGION_NAMES } from './regions.js'
 import { ROAD_WIDTH, roadDistance } from './roads.js'
-import { DRY, fenLevel, waterAt } from './water.js'
+import { DRY, SHORE, fenLevel, waterAt } from './water.js'
 
 export const HALF = 2048 // metres from the centre of the map to its edge
 export const START = PLACES.shore.at
@@ -88,7 +88,6 @@ function landAt(x, z) {
   }
   return { height, road, regions, water }
 }
-const SHORE = 24 // metres from the water at which its level still matters
 
 export const heightAt = (x, z) => landAt(x, z).height
 export const levelAt = (x, z) => landAt(x, z).water.level

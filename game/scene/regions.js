@@ -87,7 +87,7 @@ export const REGIONS = {
     open: 0.3,
     woods: 'hilltops',
     soil: [{ meadow: 0.7, litter: 0.3 }, { litter: 1 }],
-    grass: { open: 'meadow', wood: null },
+    grass: { open: 'lawn', wood: null },
     plants: [
       { species: 'beech', where: 'wood', each: 15 },
       { species: 'holly', where: 'edge', each: 26 },
@@ -266,7 +266,7 @@ export const REGIONS = {
     form: 'whalebacks',
     open: 0.36,
     woods: 'glades',
-    soil: [{ meadow: 0.5, litter: 0.5 }, { litter: 1 }],
+    soil: [{ dry: 0.6, litter: 0.4 }, { litter: 1 }],
     grass: { open: 'prairie', wood: 'woodland' },
     plants: [
       { species: 'maple', where: 'wood', each: 15 },
@@ -284,7 +284,7 @@ export const REGIONS = {
     open: 0.68,
     woods: 'copses',
     soil: [
-      { meadow: 0.6, dry: 0.4 },
+      { dry: 0.8, litter: 0.2 },
       { meadow: 0.6, litter: 0.4 },
     ],
     grass: { open: 'prairie', wood: 'prairie' },
