@@ -1,0 +1,36 @@
+{
+  "garments": {
+    "tunic": {
+      "hides": [
+        "torso",
+        "arms"
+      ]
+    },
+    "hose": {
+      "hides": [
+        "legs"
+      ]
+    },
+    "boots": {
+      "hides": [
+        "feet"
+      ]
+    },
+    "belt": {
+      "hides": []
+    },
+    "gloves": {
+      "hides": [
+        "hands"
+      ]
+    },
+    "cloak": {
+      "hides": []
+    }
+  },
+  "speeds": {
+    "idle": 0,
+    "walk": 1.049,
+    "run": 2.761
+  }
+}
