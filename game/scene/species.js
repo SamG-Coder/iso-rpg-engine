@@ -3,7 +3,8 @@
 // `spacing` is the clear width each one needs at full size, `scale` its random size range.
 // `trunk` is the radius in metres that nobody can walk through, at full size.
 // `sink` sets it into the ground, `floats` lays it on the water.
-// `light` plants are too thin or too many for rays to bother with. They still get light themselves.
+// `light` plants are too low for anyone to miss their shadow, so rays pass through them. They still
+// get light themselves.
 
 const tree = (species, recipe, spacing, scale, trunk) => ({
   kind: 'tree',
@@ -51,7 +52,7 @@ export const SPECIES = {
   hawthorn: tree('Common Hawthorn', { seed: 6, height: 4.4 }, 3, [0.55, 0.95], 0.3),
   appletree: tree('Apple Tree', { seed: 3, height: 4.6 }, 5, [0.85, 1.1], 0.25),
   sunflower: plant('Common Sunflower', 2, 0.6, [0.85, 1.1]),
-  rapeseed: plant('Rapeseed', 5, 0.5, [0.75, 1], light),
+  rapeseed: plant('Rapeseed', 5, 0.5, [0.75, 1]),
   cabbage: plant('Cabbage', 4, 0.5, [0.8, 1.15], light),
   poppy: plant('Common Poppy', 7, 0.5, [0.7, 1.1], light),
   riverstone: rock('River Basalt', 3, { height: 0.34 }, 0.7, [0.5, 1.4], { sink: 0.06 }),
@@ -79,7 +80,7 @@ export const SPECIES = {
   silverfir: tree('European Silver Fir', { seed: 7, height: 18 }, 7, [0.65, 1], 0.4),
   bilberry: plant('Bilberry', 3, 0.7, [0.7, 1.2], light),
   ladyfern: plant('Lady Fern', 9, 0.7, [0.7, 1.2]),
-  fireweed: plant('Fireweed', 5, 0.5, [0.7, 1.1], light),
+  fireweed: plant('Fireweed', 5, 0.5, [0.7, 1.1]),
   deadfall: plant('Fallen Oak Log', 4, 2.4, [0.9, 1.5], { trunk: 0.4, sink: 0.04 }),
   burntspruce: tree('Norway Spruce', { seed: 31, height: 11, habit: 'charred' }, 5, [0.6, 1.1], 0.3),
   porcini: plant('Porcini', 2, 0.4, [0.9, 1.6], light),
@@ -101,7 +102,7 @@ export const SPECIES = {
   heather: plant('Common Heather', 4, 0.6, [0.8, 1.4], light),
   bellheather: plant('Bell Heather', 2, 0.6, [0.8, 1.3], light),
   gorse: plant('Western Gorse', 5, 1.2, [0.9, 1.7]),
-  moorgrass: plant('Purple Moor Grass', 3, 0.9, [0.6, 1], light),
+  moorgrass: plant('Purple Moor Grass', 3, 0.9, [0.6, 1]),
   erratic: rock('Glacial Erratic', 6, {}, 1.8, [0.7, 1.9], { trunk: 0.85, sink: 0.25 }),
   standingstone: rock('Glacial Erratic', 14, { height: 2.4, width: 0.52, depth: 0.34 }, 1.4, [0.8, 1.4], {
     trunk: 0.5,
@@ -119,7 +120,7 @@ export const SPECIES = {
 
   // Saltwind Coast
   seapine: tree('Maritime Pine', { seed: 9, height: 13, habit: 'windswept' }, 9, [0.7, 1.1], 0.4),
-  marram: plant('Marram Grass', 4, 0.8, [0.7, 1.1], light),
+  marram: plant('Marram Grass', 4, 0.8, [0.7, 1.1]),
   seaholly: plant('Sea Holly', 3, 0.6, [0.8, 1.3], light),
   driftwood: plant('Bleached Driftwood', 6, 1.8, [0.8, 1.6], { sink: 0.04 }),
   basalt: rock('Columnar Basalt', 5, {}, 1.2, [0.6, 1.5], { trunk: 0.6, sink: 0.3 }),
@@ -154,8 +155,8 @@ export const SPECIES = {
   // Larkspur Downs
   aspen: tree('Quaking Aspen', { seed: 7, height: 12, ...SUMMER_ASPEN }, 4.4, [0.7, 1.1], 0.2),
   feathergrass: plant('Giant Feather Grass', 5, 1.4, [0.6, 1]),
-  lupin: plant('Large-leaved Lupine', 3, 0.6, [0.7, 1.1], light),
-  yarrow: plant('Common Yarrow', 4, 0.5, [0.8, 1.1], light),
+  lupin: plant('Large-leaved Lupine', 3, 0.6, [0.7, 1.1]),
+  yarrow: plant('Common Yarrow', 4, 0.5, [0.8, 1.1]),
   chalk: rock('White Marble', 5, { height: 1.1 }, 1.6, [0.4, 1.2], { trunk: 0.6, sink: 0.25 }),
 }
 

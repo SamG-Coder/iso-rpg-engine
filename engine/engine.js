@@ -5,12 +5,12 @@ import { IsoCamera } from './camera.js'
 import { requestGPU } from './gpu.js'
 import { ImpostorBaker } from './impostor.js'
 import { Renderer } from './renderer.js'
+import { CACHE_SLICES } from './sizes.js'
 import { skyFor } from './sky.js'
 import { World } from './world.js'
 
 const STILL_FRAMES = 256 // samples after which a pixel rests. Keep in step with view.wgsl
 const MOVING_FRAMES = 12 // history kept while the light changes
-const CACHE_SLICES = 8
 
 const CUT_FRAMES = 14 // frames a see-through circle counts as moving after it stopped
 const CHEST = 0.9 // metres above the feet
@@ -107,7 +107,7 @@ export class Engine {
 
   // Whether a tree or another tall plant stands between the camera and someone at this place.
   isHidden([x, y, z]) {
-    return this.renderer.isCovered(this.camera, [x, y + CHEST, z])
+    return this.world.isCovered([x, y + CHEST, z], this.camera.basis)
   }
 
   // Samples in the oldest pixels on screen. They cannot be finished before the light has settled.
@@ -118,7 +118,7 @@ export class Engine {
   #trackChanges(view, width) {
     const lighting = JSON.stringify([this.sun, this.lantern])
     const cut = JSON.stringify(this.cut?.strength ? this.cut : null)
-    const picture = JSON.stringify([view, width, this.debugView, lighting, cut])
+    const picture = JSON.stringify([view, width, this.debugView, lighting, cut, this.world.version])
     this.#sinceCut = cut === this.#cutPlace ? this.#sinceCut + 1 : 0
     this.#cutPlace = cut
     this.#sinceLight = lighting === this.#lighting ? this.#sinceLight + 1 : 0
@@ -152,7 +152,7 @@ export class Engine {
     return {
       gpuMilliseconds: renderer.timer.milliseconds,
       samples: Math.min(Math.floor(this.#samples), STILL_FRAMES),
-      cards: renderer.visibleCount,
+      cards: renderer.culling.total,
       waterInView: renderer.waterInView,
       species: this.world.species.length,
       cardBytes: this.world.species.reduce((total, { card }) => total + card.bytes, 0),

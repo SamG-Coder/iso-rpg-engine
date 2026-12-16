@@ -37,7 +37,8 @@ async function start() {
     }),
   ])
   const hero = engine.addActor(person.skeleton, person.parts)
-  hero.position = [x, land.height(x, z), z]
+  const [sx, sz] = land.nearestFree(x, z) ?? [x, z]
+  hero.position = [sx, land.height(sx, sz), sz]
   const walker = new Walker(hero, person.motions, land)
   const { camera } = engine
   engine.sun = sunAt(HOUR)

@@ -11,6 +11,7 @@ import { FIELD_TURF } from './species.js'
 
 const WORKERS = Math.max(1, Math.min(3, navigator.hardwareConcurrency - 2))
 const SLACK = 20 // metres the hero may stray from the middle of the window
+const RETRY = 1000 // milliseconds before a failed move is tried again
 const GROW_AHEAD = 110 // metres beyond the window at which species start to grow
 
 const WATER = {
@@ -33,7 +34,8 @@ export class Realm {
   #regions = new Map() // the regions that touch a chunk, by chunk
   #workers = []
   #turn = 0
-  #awaited = new Map() // chunk key to the function that takes it
+  #awaited = new Map() // chunk key to the functions that take it, or the news that it failed
+  #pausedUntil = 0
   #moving = null
   #lastChunk = ''
 
@@ -43,7 +45,7 @@ export class Realm {
     for (let i = 0; i < WORKERS; i++) {
       const worker = new Worker(new URL('./chunk.worker.js', import.meta.url), { type: 'module' })
       worker.onmessage = ({ data }) => this.#receive(data)
-      worker.onerror = ({ message }) => console.error(`Chunk: ${message}`)
+      worker.onerror = ({ message }) => this.#abandon(message ?? 'a worker did not start')
       this.#workers.push(worker)
     }
     this.flora = new Flora(engine, (species) => this.#workers.forEach((worker) => worker.postMessage({ species })))
@@ -71,12 +73,15 @@ export class Realm {
     const chunk = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`
     if (chunk !== this.#lastChunk) this.#lookAhead(x, z)
     this.#lastChunk = chunk
-    if (this.#moving) return
+    if (this.#moving || performance.now() < this.#pausedUntil) return
     const { origin } = this.engine.world
     const strayed = [x, z].some((metres, axis) => Math.abs(metres - (origin[axis] + WINDOW_CHUNKS / 2) * CHUNK) > SLACK)
     if (!strayed) return
     this.#moving = this.#moveTo(originFor(x, z))
-      .catch((error) => console.error(error))
+      .catch((error) => {
+        console.error(`The world could not move on: ${error.message}`)
+        this.#pausedUntil = performance.now() + RETRY // then follow() tries again
+      })
       .finally(() => (this.#moving = null))
   }
 
@@ -106,16 +111,24 @@ export class Realm {
   // Neighbours go to the same worker, because they share much of their planting.
   #build(i, j) {
     const worker = this.#workers[Math.floor(this.#turn++ / 4) % WORKERS]
-    return new Promise((resolve) => {
-      this.#awaited.set(`${i},${j}`, resolve)
+    return new Promise((resolve, reject) => {
+      this.#awaited.set(`${i},${j}`, { resolve, reject })
       worker.postMessage({ i, j })
     })
   }
 
-  #receive(chunk) {
-    const key = `${chunk.i},${chunk.j}`
-    this.#awaited.get(key)(chunk)
+  #receive({ i, j, error, ...chunk }) {
+    const key = `${i},${j}`
+    const waiting = this.#awaited.get(key)
     this.#awaited.delete(key)
+    if (error) waiting?.reject(Error(`chunk ${key}: ${error}`))
+    else waiting?.resolve({ i, j, ...chunk })
+  }
+
+  // Nobody may wait forever for a worker that is gone.
+  #abandon(reason) {
+    for (const { reject } of this.#awaited.values()) reject(Error(reason))
+    this.#awaited.clear()
   }
 
   #speciesOf(chunks) {

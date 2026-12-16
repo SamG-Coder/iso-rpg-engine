@@ -3,7 +3,6 @@
 
 @group(0) @binding(9) var<storage, read_write> cache: array<CacheCell>;
 
-const SLICES = 8u; // frames needed to refresh everything
 const RAYS = 4u;
 const BELOW_GROUND = 2; // layers under the middle of a column, for slopes
 const SETTLED = 256.0; // refreshes after which a cell rests, until the light changes
@@ -17,7 +16,7 @@ fn unwrap(slot: vec2i, start: vec2i, size: i32) -> vec2i { return start + ((slot
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let frame = u32(view.frame);
   // Interleave the slices, so neighbouring cells refresh at different times.
-  let slot = vec3i(vec3u(id.x, id.y * SLICES + (id.x + id.z * 3u + frame) % SLICES, id.z));
+  let slot = vec3i(vec3u(id.x, id.y * CACHE_SLICES + (id.x + id.z * 3u + frame) % CACHE_SLICES, id.z));
   let column = unwrap(slot.xz, vec2i(view.cacheCorner), CACHE_SIDE);
   let middle = (vec2f(column) + 0.5) * CACHE_CELL;
   let most = select(SETTLED, LEARNING, windowEdge(middle) < EDGE);

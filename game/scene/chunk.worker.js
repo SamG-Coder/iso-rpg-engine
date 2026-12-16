@@ -27,9 +27,14 @@ function build(i, j) {
 
 onmessage = ({ data: { species, i, j } }) => {
   if (species) return known.set(species.name, species.record)
-  const chunk = build(i, j)
-  postMessage(
-    chunk,
-    [chunk.heights, chunk.soil, chunk.instances, chunk.parts, chunk.cells, chunk.obstacles].map(({ buffer }) => buffer),
-  )
+  try {
+    const chunk = build(i, j)
+    const { heights, soil, instances, parts, cells, obstacles } = chunk
+    postMessage(
+      chunk,
+      [heights, soil, instances, parts, cells, obstacles].map(({ buffer }) => buffer),
+    )
+  } catch (error) {
+    postMessage({ i, j, error: error.message })
+  }
 }

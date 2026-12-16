@@ -5,7 +5,8 @@ import { CHUNK } from '../../engine/chunk.js'
 import { FIELD_TURN } from './map.js'
 import { clamp, hash, noise, randomiser, smooth } from './noise.js'
 import { Patch } from './patch.js'
-import { placesNear } from './places.js'
+import { roadDistance } from './roads.js'
+import { hidesPlace, placesNear } from './places.js'
 import { REGIONS, REGION_NAMES } from './regions.js'
 import { FIELD_TURF, SPECIES } from './species.js'
 
@@ -13,6 +14,7 @@ const REMEMBERED = 160 // chunks
 const ROADSIDE = 2.4 // metres from the middle of a road that plants leave free
 const TURF_STEP = 1.45 // metres between tufts, which are three metres wide
 const DRY = 0.25 // metres above the water
+const SHRUB = 1.6 // metres, for plants whose recipe does not say how tall they are
 
 const between = (value, low, high) => (value > low && value < high ? 1 : 0)
 const dry = (spot) => (spot.above > DRY && !spot.field ? 1 : 0)
@@ -129,12 +131,15 @@ export class Planter {
     )
     // Trees choose their places first.
     rules.sort((a, b) => (SPECIES[a.species].kind === 'tree' ? 0 : 1) - (SPECIES[b.species].kind === 'tree' ? 0 : 1))
+    const places = placesNear(patch.corner, CHUNK)
     for (const { species, where, each, patch: width, rows, region } of rules) {
+      const { light, recipe } = SPECIES[species]
       const salt = region * 31 + species.length * 7 + species.charCodeAt(0)
       const consider = (x, z) => {
         const spot = patch.spotAt(x, z)
         const margin = ROADSIDE + (SPECIES[species].trunk ?? 0)
         if (where !== 'roadside' && spot.road < margin) return
+        if (!light && places.some(({ at }) => hidesPlace(at, x, z, recipe.height ?? SHRUB))) return
         let chance = suits(where, spot) * reachOf(spot, region)
         if (chance > 0 && width) chance *= smooth(-0.05, 0.4, noise(x / width, z / width, salt))
         if (chance > 0 && random() < chance) place(species, x, z)
@@ -153,16 +158,17 @@ export class Planter {
   #setFeatures(patch, place) {
     const [x0, z0] = patch.corner
     for (const { at, features } of placesNear(patch.corner, CHUNK)) {
-      features.forEach(({ species, count, from, to, scale, ring }, index) => {
+      features.forEach(({ species, count, scale, ring, ...where }, index) => {
+        const margin = ROADSIDE + (SPECIES[species].trunk ?? 0)
         const luck = randomiser(Math.floor(hash(at[0], at[1], 200 + index) * 2 ** 31))
         for (let k = 0; k < count; k++) {
-          const turn = 2 * Math.PI * (ring ? (k + 0.3 * luck()) / count : luck())
-          const far = Math.sqrt(from ** 2 + (to ** 2 - from ** 2) * luck())
+          const [x, z] = where.behind
+            ? behind(at, where.behind, margin)
+            : around(at, where, ring ? k / count : luck(), luck)
           const own = randomiser(Math.floor(luck() * 2 ** 31))
-          const [x, z] = [at[0] + Math.sin(turn) * far, at[1] + Math.cos(turn) * far]
           if (x < x0 || z < z0 || x >= x0 + CHUNK || z >= z0 + CHUNK) continue
           const { road, above } = patch.spotAt(x, z)
-          if (above > -0.1 && road > ROADSIDE + (SPECIES[species].trunk ?? 0)) place(species, x, z, scale, own, ring)
+          if (above > -0.1 && road > margin) place(species, x, z, scale, own, ring)
         }
       })
     }
@@ -215,6 +221,22 @@ export class Planter {
     if (clamp((luck * 1.7) % 1) > cover * (shaded ? 0.55 : 1)) return null
     return shaded ? grass.wood : grass.open
   }
+}
+
+// A spot between two distances from a place, in a direction given as a share of a full turn.
+function around([x, z], { from, to }, direction, luck) {
+  const turn = 2 * Math.PI * direction
+  const far = Math.sqrt(from ** 2 + (to ** 2 - from ** 2) * luck())
+  return [x + Math.sin(turn) * far, z + Math.cos(turn) * far]
+}
+
+// The nearest to straight up the screen that no road runs through.
+function behind([x, z], far, margin) {
+  for (const aside of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05]) {
+    const spot = [x - Math.sin(Math.PI / 4 + aside) * far, z - Math.cos(Math.PI / 4 + aside) * far]
+    if (roadDistance(...spot) > margin) return spot
+  }
+  return [x, z]
 }
 
 // Points on straight rows through a chunk. The rows run on into the next one.

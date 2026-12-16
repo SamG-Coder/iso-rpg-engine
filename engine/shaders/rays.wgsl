@@ -41,10 +41,8 @@ const SELF_SKIP = 2.0; // voxels ignored around the ray origin. Screen-space ray
 // A brick is a box of blocks, and a block is 8 x 8 x 8 voxels. Only blocks that hold something are
 // stored. The directory tells where, or how far a ray may go from an empty one. A stored
 // voxel is a colour and an opacity, or tells how many voxels a ray may jump if it is empty.
-// Keep in step with voxelize.js and bricks.js
-const BLOCK = 8;
+// Keep in step with voxelize.js. BLOCK and DIRECTORY_STEP come from sizes.js.
 const FILLED = 0x80000000u;
-const DIRECTORY_STEP = 8u;
 
 // Where a stored block lies in the texture, which is 32 blocks wide and high.
 fn blockPlace(entry: u32) -> vec3i {

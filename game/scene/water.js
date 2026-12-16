@@ -124,8 +124,9 @@ const CLIFF = 2.4 // rise per metre
 const bank = (edge) =>
   edge < 0 ? 0.25 + edge * 1.5 : 0.25 + Math.min(edge * 0.06, 0.45) - Math.max(0, edge - SHORE) * 0.2
 
-// What the water makes of a spot. `edge` is the distance to the nearest shore in metres, negative
-// in the water, and `level` the height of that water. Land has to stay between `floor` and `roof`.
+// What lakes, streams and the sea make of a spot. `edge` is the distance to the nearest shore in
+// metres, negative in the water, and `level` the height of that water. Pools in the fen are not
+// counted, they lie wherever the ground dips below `fenLevel`. Land has to stay between `floor` and `roof`.
 export function waterAt(x, z) {
   const wobble = 3.2 * noise(x / 17, z / 17, 70) + 1.3 * noise(x / 6, z / 6, 71)
   const found = { edge: Infinity, stream: Infinity, level: DRY, roof: Infinity, floor: -Infinity, sea: Infinity }

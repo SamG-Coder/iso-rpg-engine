@@ -16,9 +16,7 @@ struct CacheCell {
   blue: vec3f, pad: f32,
 }
 
-const CACHE_CELL = 1.5; // metres. These three keep in step with renderer.js
-const CACHE_SIDE = 128; // a power of two
-const CACHE_LAYERS = 24;
+// CACHE_CELL, CACHE_SIDE, CACHE_LAYERS and CACHE_SLICES come from sizes.js.
 const FOLIAGE_GAIN = 1.5; // reflected plus transmitted light, relative to albedo
 
 fn cacheIndex(cell: vec3i) -> i32 {

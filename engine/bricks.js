@@ -7,7 +7,7 @@ import { BLOCK, PLANK } from './voxelize.js'
 const FILLED = 2 ** 31
 const SIDE = PLANK * BLOCK // voxels. The texture is one plank wide and as many planks high
 const PLANK_WORDS = SIDE * BLOCK ** 2
-const DIRECTORY_STEP = 8 // entries. Directories start at multiples of it, see rays.wgsl
+export const DIRECTORY_STEP = 8 // entries. Directories start at multiples of it
 
 export class BrickStore {
   #planks = 0

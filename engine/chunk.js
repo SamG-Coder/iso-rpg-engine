@@ -3,7 +3,7 @@
 import { HEADINGS } from './camera.js'
 import { BLOCK } from './voxelize.js'
 
-// Keep in step with world.wgsl
+// The shaders get these through sizes.js.
 export const CHUNK = 32 // metres
 export const WINDOW_CHUNKS = 8 // per side of what is in memory
 export const CELL = 4 // metres

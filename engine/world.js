@@ -1,5 +1,6 @@
-// The part of the world that is in memory: a window of chunks around the camera. Everything on the
-// GPU has a fixed size and wraps around, so moving on replaces chunks and never allocates.
+// The part of the world that is in memory: a window of chunks around the camera. Its tables on the
+// GPU have a fixed size and wrap around, so moving on only replaces chunks. Only a species that is
+// met for the first time takes more memory.
 import { BrickStore } from './bricks.js'
 import { CELLS, CHUNK, INSTANCE_FLOATS, MAX_INSTANCES, MAX_PARTS, PART_WORDS, TEXELS, WINDOW_CHUNKS } from './chunk.js'
 import { uploadImage } from './impostor.js'
@@ -8,7 +9,7 @@ const WINDOW = CHUNK * WINDOW_CHUNKS // metres
 const SLOTS = WINDOW_CHUNKS ** 2
 const SIDE_TEXELS = TEXELS * WINDOW_CHUNKS
 const SIDE_CELLS = CELLS * WINDOW_CHUNKS
-const MAX_SPECIES = 256
+export const MAX_SPECIES = 256
 const SPECIES_FLOATS = 8
 const INFO_FLOATS = 16
 const TALL = 2.2 // metres of card that can hide a person
@@ -16,6 +17,7 @@ const DRY = { absorption: [0, 0, 0], tint: [0, 0, 0], reflectivity: 0, ripple: 0
 
 const wrap = (value) => ((value % WINDOW_CHUNKS) + WINDOW_CHUNKS) % WINDOW_CHUNKS
 const slotOf = (i, j) => wrap(j) * WINDOW_CHUNKS + wrap(i)
+const along = (axis, x, y, z) => x * axis[0] + y * axis[1] + z * axis[2]
 
 export class World {
   species = [] // by the index that instances carry
@@ -185,12 +187,21 @@ export class World {
     return (at(i, j) * (1 - s) + at(i + 1, j) * s) * (1 - t) + (at(i, j + 1) * (1 - s) + at(i + 1, j + 1) * s) * t
   }
 
-  // Tall plants within about a chunk of a spot.
-  *tallNear(x, z) {
-    const [ci, cj] = [Math.floor(x / CHUNK), Math.floor(z / CHUNK)]
+  // Whether the card of a tall plant near a spot lies over it, seen along `toEye`.
+  isCovered([px, py, pz], { right, up, toEye }) {
+    const [ci, cj] = [Math.floor(px / CHUNK), Math.floor(pz / CHUNK)]
     for (let j = cj - 1; j <= cj + 1; j++)
-      for (let i = ci - 1; i <= ci + 1; i++) if (this.holds(i, j)) yield* this.chunks[slotOf(i, j)].tall
+      for (let i = ci - 1; i <= ci + 1; i++) {
+        if (!this.holds(i, j)) continue
+        for (const { x, y, z, scale, rect } of this.chunks[slotOf(i, j)].tall) {
+          if (along(toEye, px - x, py - y, pz - z) > 0) continue
+          const across = along(right, px - x, py - y, pz - z) / scale
+          const rise = along(up, px - x, py - y, pz - z) / scale
+          const inset = 0.12 * (rect[2] - rect[0]) // the corners of a card are mostly empty
+          const beside = across < rect[0] + inset || across > rect[2] - inset
+          if (!beside && rise > rect[1] && rise < rect[3] - inset) return true
+        }
+      }
+    return false
   }
 }
-
-export { CHUNK, WINDOW }

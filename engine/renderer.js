@@ -1,10 +1,12 @@
 // The frame: rasterise -> bridge -> sun rays -> refresh cache -> light -> water -> filter -> present.
 import { ActorLayer, createActorPipelines } from './actors.js'
 import { dot } from './camera.js'
-import { CHUNK, INSTANCE_FLOATS, MAX_INSTANCES, WINDOW_CHUNKS } from './chunk.js'
+import { MAX_INSTANCES, TEXELS, WINDOW_CHUNKS } from './chunk.js'
+import { Culling } from './culling.js'
 import { GPUTimer, bindGroup, computePipeline } from './gpu.js'
+import { CACHE_CELL, CACHE_LAYERS, CACHE_SIDE, CACHE_SLICES, SIZES } from './sizes.js'
 import viewCode from './shaders/view.wgsl?raw'
-import worldCode from './shaders/world.wgsl?raw'
+import worldStructs from './shaders/world.wgsl?raw'
 import terrainCode from './shaders/terrain.wgsl?raw'
 import soilCode from './shaders/soil.wgsl?raw'
 import tileCode from './shaders/tile.wgsl?raw'
@@ -26,15 +28,12 @@ import actorDrawCode from './shaders/actordraw.wgsl?raw'
 import actorLightCode from './shaders/actorlight.wgsl?raw'
 import presenceCode from './shaders/presence.wgsl?raw'
 
+const worldCode = SIZES + worldStructs
+
 const GUARD = 48 // pixels lit beyond each edge, so panning reveals finished light
 const FILTER_SPACINGS = [1, 2, 4, 8] // an even count leaves the result in the first texture
-const CHUNK_VERTICES = 64 * 64 * 6
-const CACHE_CELL = 1.5 // metres. These three keep in step with radiance.wgsl
-const CACHE_SIDE = 128
-const CACHE_LAYERS = 24
-const CACHE_SLICES = 8
+const CHUNK_VERTICES = TEXELS ** 2 * 6
 const CACHE_CELL_BYTES = 64
-const OVERHANG = 12 // metres a plant may reach beyond its chunk
 const WATER = { none: 0, new: 1, followed: 2 } // keep in step with view.wgsl
 const EMPTY_QUEUE = new Uint32Array([0, 1, 1, 0]) // dispatch size, then the number of pixels
 
@@ -44,19 +43,10 @@ const halton = (index, base) => {
   return result
 }
 
-// Whether any part of a chunk may be on screen.
-function inView({ i, j, lowest, top }, { right, up, focus }, halfSize, margin) {
-  const middle = [(i + 0.5) * CHUNK - focus[0], (lowest + top) / 2 - focus[1], (j + 0.5) * CHUNK - focus[2]]
-  const half = [CHUNK / 2 + margin, (top - lowest) / 2, CHUNK / 2 + margin]
-  return [right, up].every((axis, side) => {
-    const reach = axis.reduce((sum, value, k) => sum + Math.abs(value) * half[k], 0)
-    return Math.abs(dot(middle, axis)) < halfSize[side] + reach
-  })
-}
-
 export class Renderer {
   frame = 0
   previous = null
+  culling = new Culling()
 
   constructor(device, canvas, world) {
     this.device = device
@@ -233,46 +223,12 @@ export class Renderer {
     )
   }
 
-  // Lists the chunks and cards on screen and looks for water.
+  // Looks up what is on screen: chunks, cards and water.
   cull(camera) {
-    const { world, size } = this
-    const halfSize = size.map((length) => length / 2 / camera.pixelsPerMetre)
-    this.chunksInView = world.chunks.filter((chunk) => chunk && inView(chunk, camera, halfSize, 0))
-    this.waterInView = this.chunksInView.some(({ wet }) => wet)
-
-    const found = new Map() // ids of the cards in view, by species
-    for (const chunk of world.chunks) {
-      if (!chunk || !inView(chunk, camera, halfSize, OVERHANG)) continue
-      const { instances, slot } = chunk
-      for (const { species, first, count } of chunk.draws) {
-        if (!found.has(species)) found.set(species, [])
-        const ids = found.get(species)
-        const [left, bottom, right, top] = world.species[species].card.rect
-        for (let id = first, at = first * INSTANCE_FLOATS; id < first + count; id++, at += INSTANCE_FLOATS) {
-          const [x, y, z] = [
-            instances[at] - camera.focus[0],
-            instances[at + 1] - camera.focus[1],
-            instances[at + 2] - camera.focus[2],
-          ]
-          const scale = instances[at + 3]
-          const across = x * camera.right[0] + y * camera.right[1] + z * camera.right[2]
-          const rise = x * camera.up[0] + y * camera.up[1] + z * camera.up[2]
-          // One metre to spare, for cards that bend along the slope.
-          if (across + right * scale < -halfSize[0] - 1 || across + left * scale > halfSize[0] + 1) continue
-          if (rise + top * scale < -halfSize[1] - 1 || rise + bottom * scale > halfSize[1] + 1) continue
-          ids.push(slot * MAX_INSTANCES + id)
-        }
-      }
-    }
-    this.draws = []
-    let first = 0
-    for (const [species, ids] of found) {
-      if (!ids.length) continue
-      this.device.queue.writeBuffer(this.visible, first * 4, new Uint32Array(ids))
-      this.draws.push({ group: this.cardsOf(species), first, count: ids.length })
-      first += ids.length
-    }
-    this.visibleCount = first
+    const { culling, size } = this
+    culling.update(this.world, camera, size[0] / 2 / camera.pixelsPerMetre, size[1] / 2 / camera.pixelsPerMetre)
+    this.device.queue.writeBuffer(this.visible, 0, culling.ids, 0, culling.total)
+    this.waterInView = culling.chunks.some(({ wet }) => wet)
   }
 
   // The bindings of a species' card, made when it is first seen.
@@ -326,18 +282,6 @@ export class Renderer {
     const timed = this.timer.resolve(encoder)
     device.queue.submit([encoder.finish()])
     if (timed) this.timer.read()
-  }
-
-  // Whether the card of a tall plant lies over a point of the world.
-  isCovered({ basis: { right, up, toEye } }, point) {
-    for (const { x, y, z, scale, rect } of this.world.tallNear(point[0], point[2])) {
-      const offset = [point[0] - x, point[1] - y, point[2] - z]
-      if (dot(offset, toEye) > 0) continue
-      const [across, rise] = [dot(offset, right) / scale, dot(offset, up) / scale]
-      const inset = 0.12 * (rect[2] - rect[0]) // the corners of a card are mostly empty
-      if (across > rect[0] + inset && across < rect[2] - inset && rise > rect[1] && rise < rect[3] - inset) return true
-    }
-    return false
   }
 
   // Where a point of the world lies in the image, in pixels.
@@ -409,14 +353,16 @@ export class Renderer {
     })
     pass.setPipeline(this.cardPipeline)
     pass.setBindGroup(0, this.cardGroup)
-    for (const { group, first, count } of this.draws) {
-      pass.setBindGroup(1, group)
-      pass.draw(4, count, 0, first)
+    const { chunks, first, count } = this.culling
+    for (let species = 0; species < this.world.species.length; species++) {
+      if (!count[species]) continue
+      pass.setBindGroup(1, this.cardsOf(species))
+      pass.draw(4, count[species], 0, first[species])
     }
     pass.setPipeline(this.terrainPipeline)
     pass.setBindGroup(0, this.terrainGroup)
     const [left, back] = this.world.origin
-    for (const { i, j } of this.chunksInView) pass.draw(CHUNK_VERTICES, 1, 0, (j - back) * WINDOW_CHUNKS + i - left)
+    for (const { i, j } of chunks) pass.draw(CHUNK_VERTICES, 1, 0, (j - back) * WINDOW_CHUNKS + i - left)
     pass.end()
   }
 

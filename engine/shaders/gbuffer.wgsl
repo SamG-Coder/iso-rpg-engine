@@ -19,8 +19,8 @@ struct Pixel {
 }
 
 // --- Terrain: one instance per chunk in view ------------------------------
-
-const TERRAIN_QUADS = 64u; // along one side of a chunk
+//
+// Corners lie on the texels of the heights, so what is drawn is what rays meet.
 
 struct Ground {
   @builtin(position) clip: vec4f,
@@ -31,9 +31,9 @@ struct Ground {
 fn terrainVertex(@builtin(vertex_index) index: u32, @builtin(instance_index) chunk: u32) -> Ground {
   let quad = index / 6u;
   var corners = array(vec2u(0, 0), vec2u(0, 1), vec2u(1, 0), vec2u(1, 0), vec2u(0, 1), vec2u(1, 1));
-  let cell = vec2u(quad % TERRAIN_QUADS, quad / TERRAIN_QUADS) + corners[index % 6u];
+  let texel = vec2u(quad % CHUNK_TEXELS, quad / CHUNK_TEXELS) + corners[index % 6u];
   let corner = world.corner + vec2f(vec2u(chunk % WINDOW_CHUNKS, chunk / WINDOW_CHUNKS)) * CHUNK;
-  let p = corner + vec2f(cell) / f32(TERRAIN_QUADS) * CHUNK;
+  let p = corner + (vec2f(texel) + 0.5) / f32(CHUNK_TEXELS) * CHUNK;
   return Ground(clipPosition(vec3f(p.x, groundHeight(p), p.y)), p);
 }
 

@@ -4,7 +4,7 @@ import { LAYERS } from './ground.js'
 import { LANDFORMS } from './landforms.js'
 import { clamp, hash, hills, mix, noise, smooth, softMax, softMin } from './noise.js'
 import { openShare } from './openness.js'
-import { PLACES } from './places.js'
+import { PLACES, clearingAt } from './places.js'
 import { REGIONS, REGION_NAMES } from './regions.js'
 import { ROAD_WIDTH, roadDistance } from './roads.js'
 import { DRY, SHORE, fenLevel, waterAt } from './water.js'
@@ -71,10 +71,10 @@ function landAt(x, z) {
   let land = 0
   for (const [index, weight] of shares(distances, BORDER))
     land += weight * (LIST[index].height + (index === FEN ? fenLevel(z) : 0))
-  // Roads pick the gentle ground.
+  // Roads pick the gentle ground. In the fen there is none, so they run between the pools.
   const calm = smooth(4, 22, road)
   const regions = shares(distances, BLEND)
-  for (const [index, weight] of regions) land += weight * calm * LANDFORMS[LIST[index].form](x, z)
+  for (const [index, weight] of regions) land += weight * (index === FEN ? 1 : calm) * LANDFORMS[LIST[index].form](x, z)
 
   const water = waterAt(x, z)
   const fen = shareOf(regions, FEN)
@@ -124,22 +124,16 @@ export function cropAt(x, z, regions, open) {
 export function opennessAt(x, z, regions = regionsAt(x, z), edge = waterAt(x, z).edge) {
   let open = 0
   for (const [index, weight] of regions) open += weight * openShare(LIST[index], x, z)
-  for (const {
-    at: [px, pz],
-  } of Object.values(PLACES)) {
-    const distance = Math.hypot(x - px, z - pz)
-    if (distance < 40) open = Math.max(open, smooth(31, 17, distance + 5 * noise(x / 9, z / 9, 41)))
-  }
-  return Math.max(open, smooth(7, 2, edge))
+  return Math.max(open, clearingAt(x, z), smooth(7, 2, edge))
 }
 
 // Everything planting and painting need to know. `slope` is the rise per metre, `above` the height
-// over the nearest water, `edge` the distance to it and `sea` that to the beach.
+// over the nearest water, `edge` the distance to a lake, stream or sea, and `sea` that to the beach.
 export function spotAt(x, z, slope = 0) {
   const { height, road, regions, water } = landAt(x, z)
   const { level, edge, sea } = water
   const open = opennessAt(x, z, regions, edge)
-  const field = edge > 9 && road > 5 ? cropAt(x, z, regions, open) : null
+  const field = edge > 9 && road > 5 && clearingAt(x, z) < 0.5 ? cropAt(x, z, regions, open) : null
   return { x, z, height, level, above: height - level, slope, regions, edge, sea, road, open, field }
 }
 
@@ -172,7 +166,7 @@ export function soilAt(spot, weights = new Float64Array(LAYERS.length)) {
   }
   const rough = noise(x / 2.1, z / 2.1, 91)
   if (field && field.border > 1.5) cover(FIELD_SOIL[field.crop] ?? 'dirt', smooth(1.5, 2.6, field.border))
-  cover('gravel', smooth(0.6, 0.95, slope + 0.1 * rough))
+  cover('gravel', smooth(0.5, 0.8, slope + 0.1 * rough))
   // Beds and banks: sand along the sea, mud in the fen, gravel everywhere else.
   const wet = smooth(0.3, 0.06, above + 0.08 * rough)
   cover('gravel', wet)

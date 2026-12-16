@@ -2,6 +2,7 @@
 // on a grid shared by all chunks, so neighbours agree along their border.
 import { CHUNK, TEXELS } from '../../engine/chunk.js'
 import { LAYERS } from './ground.js'
+import { clearingAt } from './places.js'
 import { cropAt, heightAt, soilAt, spotAt } from './map.js'
 
 const NODES = CHUNK + 4 // heights, one per metre, from one metre before the chunk to two behind it
@@ -83,7 +84,8 @@ export class Patch {
     spot.z = z
     spot.height = this.heightAt(x, z)
     spot.above = spot.height - spot.level
-    spot.field = spot.edge > 9 && spot.road > 5 ? cropAt(x, z, spot.regions, spot.open) : null
+    const farmed = spot.edge > 9 && spot.road > 5 && clearingAt(x, z) < 0.5
+    spot.field = farmed ? cropAt(x, z, spot.regions, spot.open) : null
     return spot
   }
 

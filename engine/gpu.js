@@ -52,7 +52,6 @@ export class GrowingBuffer {
   }
 }
 
-export const storageBuffer = (device, data) => createBuffer(device, data, GPUBufferUsage.STORAGE)
 export const uniformBuffer = (device, data) => createBuffer(device, data, GPUBufferUsage.UNIFORM)
 
 export function computePipeline(device, code, constants) {

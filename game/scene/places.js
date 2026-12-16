@@ -5,12 +5,15 @@
 // from the middle, in metres. `scale` is the size range. With `ring` they stand at even spaces and
 // nothing may take their place.
 
-const giant = (species, scale) => ({ species, count: 1, from: 0, to: 1, scale: [scale, scale], ring: true })
+import { noise, smooth } from './noise.js'
+
+// One of great size, set up the screen from the middle so that it does not hide the hero.
+const giant = (species, scale, behind = 8) => ({ species, count: 1, behind, scale: [scale, scale], ring: true })
 
 export const PLACES = {
   shore: {
     title: 'Stillmere Shore',
-    at: [-548, 150],
+    at: [-556, 118],
     features: [
       { species: 'boulder', count: 7, from: 9, to: 20, scale: [0.9, 1.7] },
       { species: 'daisy', count: 130, from: 4, to: 24, scale: [0.8, 1.2] },
@@ -20,14 +23,14 @@ export const PLACES = {
     title: 'Goldacre Green',
     at: [470, 150],
     features: [
-      { ...giant('walnut', 1), from: 9, to: 10 },
+      giant('walnut', 1, 11),
       { species: 'poppy', count: 220, from: 6, to: 25, scale: [0.8, 1.2] },
       { species: 'cornflower', count: 160, from: 6, to: 25, scale: [0.8, 1.2] },
     ],
   },
   ford: {
     title: 'Millford',
-    at: [172, 92],
+    at: [158, 78],
     features: [
       { species: 'riverstone', count: 46, from: 5, to: 30, scale: [0.5, 1.5] },
       { species: 'hawthorn', count: 5, from: 14, to: 24, scale: [0.8, 1.1] },
@@ -37,14 +40,14 @@ export const PLACES = {
     title: 'The Hollow Chestnut',
     at: [-1480, -230],
     features: [
-      { ...giant('chestnut', 1.4), from: 11, to: 12 },
+      giant('chestnut', 1.4, 12),
       { species: 'mossylog', count: 5, from: 8, to: 20, scale: [1.2, 1.9] },
       { species: 'ostrichfern', count: 60, from: 8, to: 24, scale: [0.8, 1.2] },
     ],
   },
   dell: {
     title: 'Bluebell Dell',
-    at: [-1382, 636],
+    at: [-1394, 660],
     features: [
       { species: 'mossrock', count: 9, from: 12, to: 28, scale: [0.7, 1.5] },
       { species: 'bluebell', count: 2600, from: 3, to: 24, scale: [1.2, 1.9] },
@@ -60,7 +63,7 @@ export const PLACES = {
   },
   tarn: {
     title: 'Cloudmirror',
-    at: [-204, -1408],
+    at: [-213, -1459],
     features: [
       { species: 'cottongrass', count: 420, from: 5, to: 27, scale: [1, 1.6] },
       { species: 'granite', count: 6, from: 9, to: 24, scale: [1.2, 2.4] },
@@ -84,7 +87,7 @@ export const PLACES = {
   },
   hag: {
     title: 'Hagwater',
-    at: [1500, -1046],
+    at: [1580, -987],
     features: [
       { species: 'deadoak', count: 7, from: 12, to: 25, scale: [0.7, 1.1] },
       { species: 'obsidian', count: 34, from: 6, to: 28, scale: [0.5, 1.5] },
@@ -92,7 +95,7 @@ export const PLACES = {
   },
   causeway: {
     title: 'Candle Causeway',
-    at: [330, 1010],
+    at: [402, 1000],
     features: [
       { species: 'bulrush', count: 300, from: 5, to: 24, scale: [1.2, 1.8] },
       { species: 'marigold', count: 260, from: 4, to: 24, scale: [0.9, 1.4] },
@@ -100,7 +103,7 @@ export const PLACES = {
   },
   beach: {
     title: 'Saltwind Strand',
-    at: [-560, 1500],
+    at: [-632, 1672],
     features: [
       { species: 'shells', count: 60, from: 4, to: 26, scale: [0.9, 1.6] },
       { species: 'seaholly', count: 90, from: 6, to: 26, scale: [0.9, 1.4] },
@@ -108,7 +111,7 @@ export const PLACES = {
   },
   cove: {
     title: 'Driftwood Cove',
-    at: [1180, 1440],
+    at: [1176, 1488],
     features: [
       { species: 'driftwood', count: 44, from: 5, to: 19, scale: [1.8, 4.2] },
       { species: 'basalt', count: 5, from: 14, to: 26, scale: [1, 1.8] },
@@ -116,7 +119,7 @@ export const PLACES = {
   },
   steps: {
     title: 'Sunward Steps',
-    at: [1290, 960],
+    at: [1264, 937],
     features: [
       { species: 'limestone', count: 16, from: 8, to: 26, scale: [0.9, 2.2] },
       { species: 'lavender', count: 320, from: 5, to: 25, scale: [0.9, 1.3] },
@@ -189,7 +192,7 @@ export const PLACES = {
   },
   pipes: {
     title: 'The Organ Pipes',
-    at: [810, 1590],
+    at: [806, 1686],
     features: [{ species: 'basalt', count: 40, from: 1, to: 11, scale: [1, 2.8] }],
   },
   beeches: {
@@ -216,6 +219,28 @@ export const PLACES = {
 }
 
 export const FEATURE_REACH = 32 // metres from the middle that features may cover
+const TOWARD_CAMERA = Math.SQRT1_2 // along x and along z, in the view the game starts with
+
+// How much a spot belongs to the clearing of a place, from 0 to 1. Clearings reach further toward the
+// camera, from where trees would cover the place.
+export function clearingAt(x, z) {
+  let most = 0
+  for (const name in PLACES) {
+    const [px, pz] = PLACES[name].at
+    const distance = Math.hypot(x - px, z - pz)
+    if (distance > 52) continue
+    const toward = Math.max(0, (x - px + z - pz) * TOWARD_CAMERA)
+    most = Math.max(most, smooth(31, 17, distance - toward * 0.35 + 5 * noise(x / 9, z / 9, 41)))
+  }
+  return most
+}
+
+// Whether something this tall would cover the middle of a place, or stand right on it.
+export function hidesPlace([px, pz], x, z, height) {
+  const toward = (x - px + z - pz) * TOWARD_CAMERA
+  const aside = Math.abs(x - px - (z - pz)) * TOWARD_CAMERA
+  return (toward > 0 && toward < height * 1.4 && aside < height * 0.35 + 2) || Math.hypot(x - px, z - pz) < 3
+}
 
 // The places whose features may reach into a square.
 export const placesNear = ([x, z], size) =>

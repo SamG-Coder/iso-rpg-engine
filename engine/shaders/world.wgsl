@@ -10,12 +10,7 @@ struct World {
   waterTint: vec3f, reflectivity: f32,
 }
 
-// Keep in step with chunk.js
-const CHUNK = 32.0; // metres
-const WINDOW = 256.0; // metres
-const WINDOW_CHUNKS = 8u;
-const CELL = 4.0; // metres
-const WINDOW_CELLS = 64; // a power of two, so that wrapping is a single mask
+// CHUNK, WINDOW, WINDOW_CHUNKS, CELL and WINDOW_CELLS come from chunk.js, see sizes.js.
 
 fn cellIndex(cell: vec2i) -> i32 {
   let wrapped = cell & vec2i(WINDOW_CELLS - 1);

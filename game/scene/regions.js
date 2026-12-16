@@ -1,5 +1,5 @@
-// The thirteen regions of the map. Each has trees, plants, open ground and a lie of the land that
-// no other region has.
+// The thirteen regions of the map. Each has trees and a lie of the land that no other region has.
+// Water plants and some kinds of turf grow in more than one.
 //
 // `sites` are the middles, in metres from the centre of the map. East is +x, south is +z. Ground
 // belongs to the nearest one.

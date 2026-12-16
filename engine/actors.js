@@ -41,7 +41,10 @@ export class ActorLayer {
   constructor(device, pipelines) {
     this.device = device
     this.joints = createBuffer(device, new Float32Array(MAX_ACTORS * MAX_JOINTS * 16), GPUBufferUsage.STORAGE)
-    this.info = createBuffer(device, new Float32Array(4 + MAX_ACTORS * ACTOR_FLOATS), GPUBufferUsage.STORAGE)
+    this.infoData = new Float32Array(4 + MAX_ACTORS * ACTOR_FLOATS)
+    this.info = createBuffer(device, this.infoData, GPUBufferUsage.STORAGE)
+    this.place = new Float32Array(16) // matrix and turn of the actor being posed
+    this.turn = new Float32Array(4)
     const { TEXTURE_BINDING, RENDER_ATTACHMENT, STORAGE_BINDING } = GPUTextureUsage
     const layers = (size, format, usage) =>
       device.createTexture({ size: [size, size, MAX_ACTORS], format, usage: usage | TEXTURE_BINDING })
@@ -75,13 +78,17 @@ export class ActorLayer {
   // Poses everyone and tells the GPU where their tiles lie.
   update(camera) {
     this.shown = this.actors.slice(0, MAX_ACTORS)
-    const info = new Float32Array(4 + MAX_ACTORS * ACTOR_FLOATS)
-    new Uint32Array(info.buffer)[0] = this.shown.length
+    const { infoData: info, place } = this
+    new Uint32Array(info.buffer, 0, 1)[0] = this.shown.length
     this.tilePixels = Math.min(TILE_PIXELS, 2 * Math.ceil((TILE_METRES * camera.pixelsPerMetre) / 2))
     info[1] = this.tilePixels
-    this.shown.forEach(({ position: [x, y, z], heading, skeleton, motion }, i) => {
-      info.set([x, y + MIDDLE, z, i], 4 + i * ACTOR_FLOATS)
-      const place = compose([x, y, z], [0, Math.sin(heading / 2), 0, Math.cos(heading / 2)])
+    this.shown.forEach(({ position, heading, skeleton, motion }, i) => {
+      info.set(position, 4 + i * ACTOR_FLOATS)
+      info[4 + i * ACTOR_FLOATS + 1] += MIDDLE
+      info[4 + i * ACTOR_FLOATS + 3] = i
+      this.turn[1] = Math.sin(heading / 2)
+      this.turn[3] = Math.cos(heading / 2)
+      compose(place, 0, position, 0, this.turn, 0)
       this.device.queue.writeBuffer(this.joints, i * MAX_JOINTS * 64, skeleton.pose(motion, place))
     })
     this.device.queue.writeBuffer(this.info, 0, info)

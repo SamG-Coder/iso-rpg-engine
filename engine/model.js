@@ -77,8 +77,15 @@ export class Skeleton {
     const unbind = read(skin.inverseBindMatrices)
     this.names = order.map((i) => nodes[i].name)
     this.parents = order.map((i) => order.indexOf(parents[i]))
-    this.rest = order.map((i) => ({ translation: nodes[i].translation ?? [0, 0, 0], rotation: nodes[i].rotation ?? [0, 0, 0, 1] }))
-    this.unbind = order.map((i) => unbind.slice(i * 16, i * 16 + 16))
+    this.rest = {
+      translation: Float32Array.from(order.flatMap((i) => nodes[i].translation ?? [0, 0, 0])),
+      rotation: Float32Array.from(order.flatMap((i) => nodes[i].rotation ?? [0, 0, 0, 1])),
+    }
+    // Filled anew for every pose, so that none has to be thrown away.
+    this.local = { translation: this.rest.translation.slice(), rotation: this.rest.rotation.slice() }
+    this.world = new Float32Array(order.length * 16)
+    this.matrices = new Float32Array(order.length * 16)
+    this.unbind = Float32Array.from(order.flatMap((i) => [...unbind.subarray(i * 16, i * 16 + 16)]))
     this.clips = Object.fromEntries((json.animations ?? []).map((clip) => [clip.name, this.#readClip(clip, json, read)]))
   }
 
@@ -95,35 +102,34 @@ export class Skeleton {
   }
 
   // Blends clips into joint matrices for the GPU. `layers` lists { clip, phase, weight } with phases
-  // from 0 to 1. `place` is the matrix that puts the model into the world.
+  // from 0 to 1. `place` is the matrix that puts the model into the world. The same array is
+  // returned every time.
   pose(layers, place) {
-    const active = layers.filter(({ weight }) => weight > 0.001)
-    const local = this.rest.map(({ translation, rotation }) => ({ translation: [...translation], rotation: [...rotation] }))
+    const { local, world, matrices } = this
+    local.translation.set(this.rest.translation)
+    local.rotation.set(this.rest.rotation)
     let total = 0
-    for (const { clip, phase, weight } of active) {
+    for (const { clip, phase, weight } of layers) {
+      if (weight < 0.001) continue
       total += weight
       const { seconds, tracks } = this.clips[clip]
-      for (const { joint, path, times, values } of tracks) {
-        const value = sampleTrack(times, values, (phase - Math.floor(phase)) * seconds, path === 'rotation' ? 4 : 3)
-        const target = local[joint][path]
-        // The first layer replaces the rest pose, later ones are mixed in by their share.
-        const share = weight / total
-        const near = path === 'rotation' && dot(target, value) < 0 ? -1 : 1
-        for (let k = 0; k < value.length; k++) target[k] += (value[k] * near - target[k]) * share
-      }
+      // The first layer replaces the rest pose, later ones are mixed in by their share.
+      for (const track of tracks) mixTrack(local[track.path], track, (phase - Math.floor(phase)) * seconds, weight / total)
     }
-    const world = []
-    const matrices = new Float32Array(this.names.length * 16)
-    local.forEach(({ translation, rotation }, i) => {
-      const own = compose(translation, normalised(rotation))
-      world[i] = multiply(this.parents[i] < 0 ? place : world[this.parents[i]], own)
-      matrices.set(multiply(world[i], this.unbind[i]), i * 16)
-    })
+    for (let i = 0; i < this.names.length; i++) {
+      compose(matrices, i * 16, local.translation, i * 3, local.rotation, i * 4)
+      const parent = this.parents[i]
+      multiply(world, i * 16, parent < 0 ? place : world, Math.max(0, parent) * 16, matrices, i * 16)
+    }
+    for (let at = 0; at < matrices.length; at += 16) multiply(matrices, at, world, at, this.unbind, at)
     return matrices
   }
 }
 
-function sampleTrack(times, values, time, width) {
+const sampled = new Float32Array(4)
+
+// Moves the values of one joint toward what a track says at a time.
+function mixTrack(target, { joint, path, times, values }, time, share) {
   let low = 0
   let high = times.length - 1
   while (high - low > 1) {
@@ -131,37 +137,50 @@ function sampleTrack(times, values, time, width) {
     if (times[middle] <= time) low = middle
     else high = middle
   }
-  const share = high > low ? Math.min(1, Math.max(0, (time - times[low]) / (times[high] - times[low]))) : 0
-  const result = []
-  for (let k = 0; k < width; k++) result.push(values[low * width + k] * (1 - share) + values[high * width + k] * share)
-  return result
+  const between = high > low ? Math.min(1, Math.max(0, (time - times[low]) / (times[high] - times[low]))) : 0
+  const width = path === 'rotation' ? 4 : 3
+  const start = joint * width
+  let likeness = 0
+  for (let k = 0; k < width; k++) {
+    sampled[k] = values[low * width + k] * (1 - between) + values[high * width + k] * between
+    likeness += target[start + k] * sampled[k]
+  }
+  // A rotation and its negative mean the same, so the nearer one is taken.
+  const sign = path === 'rotation' && likeness < 0 ? -1 : 1
+  for (let k = 0; k < width; k++) target[start + k] += (sampled[k] * sign - target[start + k]) * share
 }
 
-// --- Matrices, column by column -------------------------------------------
+// --- Matrices, column by column, written into `out` from `at` on -----------
 
-const dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0)
-
-function normalised(q) {
-  const length = Math.hypot(...q)
-  return q.map((value) => value / length)
+// From a translation and a rotation, which need not have length one.
+export function compose(out, at, translation, t, rotation, r) {
+  const x = rotation[r]
+  const y = rotation[r + 1]
+  const z = rotation[r + 2]
+  const w = rotation[r + 3]
+  const s = 2 / (x * x + y * y + z * z + w * w)
+  out[at] = 1 - s * (y * y + z * z)
+  out[at + 1] = s * (x * y + z * w)
+  out[at + 2] = s * (x * z - y * w)
+  out[at + 3] = 0
+  out[at + 4] = s * (x * y - z * w)
+  out[at + 5] = 1 - s * (x * x + z * z)
+  out[at + 6] = s * (y * z + x * w)
+  out[at + 7] = 0
+  out[at + 8] = s * (x * z + y * w)
+  out[at + 9] = s * (y * z - x * w)
+  out[at + 10] = 1 - s * (x * x + y * y)
+  out[at + 11] = 0
+  for (let k = 0; k < 3; k++) out[at + 12 + k] = translation[t + k]
+  out[at + 15] = 1
 }
 
-export function compose([tx, ty, tz], [x, y, z, w]) {
-  return [
-    ...[1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0],
-    ...[2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0],
-    ...[2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0],
-    ...[tx, ty, tz, 1],
-  ]
-}
-
-function multiply(a, b) {
-  const result = new Array(16)
-  for (let column = 0; column < 4; column++)
+// `out` must not overlap the two that are multiplied.
+function multiply(out, at, a, atA, b, atB) {
+  for (let column = 0; column < 16; column += 4)
     for (let row = 0; row < 4; row++) {
       let sum = 0
-      for (let k = 0; k < 4; k++) sum += a[k * 4 + row] * b[column * 4 + k]
-      result[column * 4 + row] = sum
+      for (let k = 0; k < 4; k++) sum += a[atA + k * 4 + row] * b[atB + column + k]
+      out[at + column + row] = sum
     }
-  return result
 }
