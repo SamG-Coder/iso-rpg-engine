@@ -110,14 +110,40 @@ def complexion(p, _):
     return 1, 1 - 0.3 * flush, 1 - 0.28 * flush
 
 
-def tint_lips(skin):
-    """Locate pigment on the shorter chin after fitting the face."""
+def tint_face(skin):
+    """Accent the lip line and upper lids after fitting the face."""
     colours = skin.data.color_attributes['Col'].data
     for vertex in skin.data.vertices:
         x, y, z = vertex.co
-        if y < -0.08 and 1.59 < z < 1.62:
-            lip = max(0, 1 - (x / 0.029) ** 2 - ((z - 1.605) / 0.011) ** 2)
+        if y < -0.08 and 1.593 < z < 1.62:
+            lip = max(0, 1 - (x / 0.029) ** 2 - ((z - 1.604) / 0.010) ** 2)
             colours[vertex.index].color = (1 - 0.22 * lip, 1 - 0.78 * lip, 1 - 0.53 * lip, 0.45)
+        if y < -0.083 and 1.671 < z < 1.68:
+            # Pigment at the upper lid helps keep the eye shape at game scale.
+            u = (abs(x) - form.EYE_CENTRE) / (0.01328 * form.EYE_WIDTH_SCALE)
+            if abs(u) < 1:
+                rim = 1.67106 + 0.00087 * u + (0.0053 - 0.00067 * u) * math.sqrt(1 - u * u) * (1 - 0.33 * u * u)
+                shade = 1 - 0.86 * math.exp(-((z - rim) / 0.0012) ** 2)
+                colours[vertex.index].color = (shade, shade, shade, 0.5)
+
+
+def fit_eyes(eyes):
+    """Seat the globes in the recessed sockets and darken the upper lid shadow."""
+    colours = eyes.data.color_attributes['Col'].data
+    for vertex in eyes.data.vertices:
+        point = vertex.co
+        point.y += form.EYE_INSET
+        point.x += (1 if point.x > 0 else -1) * form.eye_offset(abs(point.x))
+        radius = math.hypot(abs(point.x) - form.EYE_CENTRE, point.z - HEAD_AT.z)
+        shade = 1 - 0.55 * min(1, max(0, (point.z - HEAD_AT.z + 0.002) / 0.006))
+        if radius < 0.0038:
+            colour = (0.008, 0.006, 0.004)
+        elif radius < 0.007:
+            colour = (0.056, 0.104, 0.099)
+        else:
+            colour = (0.52, 0.49, 0.45)
+        colours[vertex.index].color = (*(c * shade for c in colour), 0.12)
+    eyes.data.update()
 
 
 def build_body():

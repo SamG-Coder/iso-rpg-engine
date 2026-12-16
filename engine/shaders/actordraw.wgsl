@@ -42,18 +42,40 @@ fn posed(v: Vertex) -> Drawn {
     // trails behind the body, a closed hem flares away from both thighs.
     var bend = vec2f(tile.hem.x, 0.0) + normalize(point.xz + vec2f(1e-6)) * tile.hem.y;
     var slope = bend * (2.0 * t);
-    if (look.train > 0.5) {
+    if (look.hair > 0.5) {
+      // Guide the rear locks over the folded hood, leaving cheek wisps free.
+      if (look.hair > 1.5) {
+        let back = smoothstep(0.0, 0.08, -point.z);
+        point.z -= back * smoothstep(0.0, 0.32, t) * 0.115;
+      }
+      bend = tile.hair * vec2f(1.0, -1.0);
+      slope = bend * (2.0 * t);
+    } else if (look.train > 0.5) {
       bend = mix(tile.cloak.xy, tile.cloak.zw, t);
       slope = bend * (2.0 * t) + (tile.cloak.zw - tile.cloak.xy) * (t * t);
       bend.y = -bend.y;
       slope.y = -slope.y;
+    } else {
+      // The advancing knee pushes out the front pleats.
+      bend.y += tile.hem.y * smoothstep(0.0, 0.14, point.z);
+      slope = bend * (2.0 * t);
     }
     // Raise the lower edge as it swings out and tilt the shading normal.
-    let rise = 0.5 * dot(bend, bend) * look.inverseLength + 0.32 * abs(bend.y);
+    var rise = 0.5 * dot(bend, bend) * look.inverseLength + 0.16 * abs(bend.y) * look.train;
+    if (look.train == 0.0 && look.hair == 0.0) {
+      rise += tile.hem.y * smoothstep(0.0, 0.12, -point.z);
+    }
     point += vec3f(bend.x, rise, bend.y) * (t * t);
     normal.y += dot(normal.xz, slope) * look.inverseLength;
   }
-  let p = (m * vec4f(point, 1.0)).xyz;
+  var p = (m * vec4f(point, 1.0)).xyz;
+  if (t > 0.0) {
+    // Cancel part of the joint tilt along the hanging length. Gravity
+    // stays vertical in world space when the head or torso leans.
+    let down = m[1].xyz - vec3f(0.0, 1.0, 0.0);
+    let free = select(0.24, 0.75, look.hair > 0.5);
+    p += down * (free * t * t / look.inverseLength);
+  }
   return Drawn(vec4f(), (m * vec4f(normal, 0.0)).xyz, v.colour, v.hair, p, v.position);
 }
 
@@ -111,11 +133,24 @@ fn drawActor(in: Drawn) -> Seen {
   let material = select(u32(look.material), 0u, roughness < 0.32);
   let uv = vec2f(in.rest.x + in.rest.z * 0.76, in.rest.y + in.rest.x * 0.19);
   let width = fwidth(uv);
+  // A constant U follows a strand. Recover its direction even as the
+  // head turns and the loose ends bend, without uploading vertex tangents.
+  let along = dpdx(in.point) * dpdy(in.hair.x) - dpdy(in.point) * dpdx(in.hair.x);
+  let strandWidth = fwidth(in.hair.x);
+  if (dot(normal, view.toEye) < 0.0) { normal = -normal; } // cloth and hair have two sides
   if (look.hair > 0.5) {
     if (!isHair(in.hair)) { discard; }
     let own = luck(floor(abs(in.hair.x))).y;
     let group = luck(floor(abs(in.hair.x) / 4.0) + 9000.0).x;
-    colour *= (own * 0.9 + 0.55) * (group * 0.8 + 0.6);
+    colour *= 1.0 + (own - 0.5) * (1.0 - smoothstep(0.5, 2.0, strandWidth));
+    colour *= 1.0 + (group - 0.5) * (1.0 - smoothstep(2.0, 9.0, strandWidth));
+    // Material zero shares alpha between ordinary roughness (0..127)
+    // and the angle of a hair tangent in the normal plane (128..255).
+    let plane = basisAround(normal);
+    let angle = atan2(dot(along, plane[1]), dot(along, plane[0]) + 1e-10);
+    roughness = (128.0 + 127.0 * fract(angle / PI)) / 255.0;
+  } else if (material == 0u) {
+    roughness *= 127.0 / 255.0;
   } else if (material == CLOTH) {
     let yarn = weave(uv * 86.0, width * 86.0);
     let dye = weave(uv * vec2f(17.0, 35.0), width * vec2f(17.0, 35.0));
@@ -126,7 +161,6 @@ fn drawActor(in: Drawn) -> Seen {
     colour *= 1.0 + grain * 0.09;
     roughness = clamp(roughness - 0.10 + grain * 0.09, 0.31, 0.68);
   }
-  if (dot(normal, view.toEye) < 0.0) { normal = -normal; } // cloth and hair have two sides
   return Seen(vec4f(sqrt(colour), roughness), vec4f(normal * 0.5 + 0.5, f32(material) / 3.0));
 }
 

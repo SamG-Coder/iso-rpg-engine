@@ -24,7 +24,7 @@ def bump(phase, centre, width):
     return math.exp(-((away / width) ** 2))
 
 
-def standing(phase):
+def standing(phase, female=False):
     breath = wave(phase)
     pose = {'spine': {'bend': -1.0 - 0.6 * breath}, 'chest': {'bend': -1.0 - 1.2 * breath},
             'head': {'bend': 2 + 1.2 * breath, 'turn': 5 * math.sin(phase * math.tau)}, 'hips': {'turn': 4}}
@@ -34,6 +34,18 @@ def standing(phase):
         pose[f'thigh.{side}'] = {'bend': 3 * sign, 'roll': -2.5 * sign}
         pose[f'shin.{side}'] = {'bend': -4}
         pose[f'foot.{side}'] = {'bend': 3 - 3 * sign}
+        if female:
+            # A narrower stance with relaxed shoulders and softly bent wrists.
+            pose[f'thigh.{side}']['roll'] = 1.4 * sign
+            pose[f'foot.{side}']['roll'] = -1.4 * sign
+            pose[f'shoulder.{side}'] = {'roll': 2 * sign}
+            pose[f'upperarm.{side}'] = {'roll': sign * (ARMS_DOWN - 2 - 0.4 * breath), 'bend': -4}
+            pose[f'forearm.{side}']['bend'] = 19 + breath
+            pose[f'hand.{side}'] = {'bend': -7}
+    if female:
+        pose['spine']['roll'] = -2
+        pose['chest']['roll'] = 3
+        pose['head']['roll'] = -1
     return pose
 
 
@@ -140,18 +152,20 @@ def walking(phase, *, female=False):
     return pose
 
 
-def running(phase):
+def running(phase, female=False):
     return gait(phase, hip=lambda p: 14 + 34 * wave(p + 0.03), knee=lambda p: 17 + 22 * bump(p, 0.13, 0.1) + 80 * bump(p, 0.66, 0.15),
                 ankle=lambda p: 14 * bump(p, 0.18, 0.1) - 26 * bump(p, 0.38, 0.09),
-                arm=34, elbow=82, lean=11, twist=8)
+                arm=30 if female else 34, elbow=76 if female else 82, lean=11, twist=8)
 
 
 # name: (pose function, seconds per cycle, how far both feet leave the ground, when the left foot stands)
 CLIPS = {
     'idle': (standing, 4.0, 0, None),
+    'idle-female': (lambda phase: standing(phase, female=True), 4.0, 0, None),
     'walk': (walking, 1.0, 0, (0.11, HEEL_RISE)),
     'walk-female': (lambda phase: walking(phase, female=True), 1.0, 0, (0.11, HEEL_RISE)),
     'run': (running, 0.7, 0.05, (0.08, 0.28)),
+    'run-female': (lambda phase: running(phase, female=True), 0.7, 0.05, (0.08, 0.28)),
 }
 
 

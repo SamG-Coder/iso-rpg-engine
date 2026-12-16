@@ -1,6 +1,12 @@
 // Simulate a few bends per actor. The vertex shader interpolates between them, so
 // the CPU cost and upload are independent of garment resolution and camera zoom.
 const clamp = (x, limit) => Math.max(-limit, Math.min(limit, x))
+// A free end swings as a short pendulum. Fabric stiffness adds a restoring
+// force to gravity. The lengths are measured from the last supporting fold.
+const frequency = (length, stiffness) => Math.sqrt(9.81 / length + stiffness)
+const cape = frequency(0.96, 90)
+const skirt = frequency(0.39, 420)
+const locks = frequency(0.32, 110)
 
 class Spring {
   offset = 0
@@ -21,6 +27,8 @@ export class Cloth {
   lift = new Spring()
   hem = new Spring()
   flare = new Spring()
+  swing = new Spring()
+  trail = new Spring()
 
   update({ position: [x, , z], heading, motion }, time) {
     const dt = time - this.time
@@ -34,7 +42,7 @@ export class Cloth {
     if (dt === 0) return
     // First frame, teleport, or resuming after a pause.
     if (!(dt > 0 && dt <= 0.25) || dx * dx + dz * dz > (0.08 + 7 * dt) ** 2) {
-      for (const spring of [this.shoulder, this.train, this.drag, this.lift, this.hem, this.flare]) {
+      for (const spring of [this.shoulder, this.train, this.drag, this.lift, this.hem, this.flare, this.swing, this.trail]) {
         spring.offset = spring.velocity = 0
       }
       return
@@ -45,7 +53,14 @@ export class Cloth {
     const yaw = Math.atan2(Math.sin(turn), Math.cos(turn)) / dt
     const sway = clamp(0.023 * yaw - 0.035 * sideways, 0.15)
     let stride = 0
-    for (const { phase, weight } of motion) stride += weight * Math.sin(phase * 2 * Math.PI)
+    let clearance = 0
+    for (const { clip, phase, weight } of motion) {
+      stride += weight * Math.sin(phase * 2 * Math.PI)
+      // The trailing boot can reach the cape before air drag builds up.
+      // Blend the clearance of each gait with the same weights as the rig.
+      if (clip === 'walk' || clip === 'walk-female') clearance += weight * 0.15
+      if (clip === 'run' || clip === 'run-female') clearance += weight * 0.38
+    }
     const step = stride * Math.min(speed, 2)
     // Limit the substep even on a slow frame. The train follows the upper fold
     // with a delay, while the shorter tunic reacts more quickly to the legs.
@@ -53,12 +68,15 @@ export class Cloth {
     const h = dt / steps
     for (let i = 0; i < steps; i++) {
       this.shoulder.step(sway + 0.022 * step, 21, h)
-      this.train.step(this.shoulder.offset, 12, h)
+      this.train.step(this.shoulder.offset, cape, h)
       this.drag.step(0.064 * speed + 0.021 * Math.abs(step), 17, h)
-      this.lift.step(this.drag.offset, 11, h)
-      this.hem.step(0.14 * sway - 0.009 * step, 26, h)
-      this.flare.step(0.005 * speed + 0.009 * Math.abs(step), 24, h)
+      this.lift.step(this.drag.offset, cape, h)
+      this.hem.step(0.14 * sway - 0.009 * step, skirt, h)
+      this.flare.step(0.005 * speed + 0.009 * Math.abs(step), skirt, h)
+      this.swing.step(0.42 * sway + 0.018 * step, locks, h)
+      this.trail.step(0.015 * speed + 0.012 * Math.abs(step), locks, h)
     }
+    this.lift.offset = Math.max(clearance, this.lift.offset)
   }
 
   write(data, start) {
@@ -69,5 +87,7 @@ export class Cloth {
     data[start + 3] = Math.max(0, this.lift.offset)
     data[start + 4] = this.hem.offset
     data[start + 5] = Math.max(0, this.flare.offset)
+    data[start + 6] = this.swing.offset
+    data[start + 7] = Math.max(0, this.trail.offset)
   }
 }

@@ -9,10 +9,10 @@
       "model": "human-female",
       "walk": "walk-female",
       "fitted": {
-        "hair-tied": "hair-bun",
-        "hair-cropped": "hair-bob",
-        "hair-long": "hair-braids",
-        "hair-curly": "hair-ringlets",
+        "hair-tied": "hair-knot",
+        "hair-cropped": "hair-crown",
+        "hair-long": "hair-plait",
+        "hair-curly": "hair-waves",
         "brows": "brows-female",
         "beard-full": "beard-full-female",
         "beard-short": "beard-short-female",
@@ -86,6 +86,10 @@
       "seconds": 4.0,
       "speed": 0
     },
+    "idle-female": {
+      "seconds": 4.0,
+      "speed": 0
+    },
     "walk": {
       "seconds": 1.0,
       "speed": 1.36
@@ -95,6 +99,10 @@
       "speed": 1.36
     },
     "run": {
+      "seconds": 0.7,
+      "speed": 2.835
+    },
+    "run-female": {
       "seconds": 0.7,
       "speed": 2.835
     }

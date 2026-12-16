@@ -38,11 +38,12 @@ def export(path, armature, meshes, motions):
 def fit_body(armature, skin, female):
     form.fit(skin, female)
     if female:
-        human.tint_lips(skin)
+        human.tint_face(skin)
+    surface = BVHTree.FromPolygons([v.co for v in skin.data.vertices], [p.vertices[:] for p in skin.data.polygons])
     body = human.split_into_zones(skin)
     for part in body:
         bind(part, armature, HEAD if part.name == 'head' else None)
-    return body
+    return body, surface
 
 
 def build(folder):
@@ -55,14 +56,19 @@ def build(folder):
     armature = build_armature()
     skin, eyes, styles = human.build_template()
     # Only the main model carries the animations. Both bodies use its skeleton.
-    bind(eyes, armature, HEAD)
-    female = fit_body(armature, human.copy_of(skin, 'base'), True)
-    face = next(part.data for part in female if part.name == 'head')
-    forehead = BVHTree.FromPolygons([v.co for v in face.vertices], [p.vertices[:] for p in face.polygons])
-    export(folder / 'human-female.glb', armature, [*female, eyes], False)
+    eyes.name = 'male-eyes'
+    female_eyes = human.copy_of(eyes, 'eyes')
+    human.fit_eyes(female_eyes)
+    bind(female_eyes, armature, HEAD)
+    female, female_skin = fit_body(armature, human.copy_of(skin, 'base'), True)
+    female.append(female_eyes)
+    export(folder / 'human-female.glb', armature, female, False)
     for part in female:
         bpy.data.objects.remove(part)
-    body = [*fit_body(armature, skin, False), eyes]
+    eyes.name = 'eyes'
+    bind(eyes, armature, HEAD)
+    body, male_skin = fit_body(armature, skin, False)
+    body.append(eyes)
     garments, hides = {}, {}
     bindings = {name: HEAD for name in styles}
     for make, hidden, bones in WARDROBE:
@@ -82,16 +88,20 @@ def build(folder):
             fitted[name] = name + '-female'
             other = belt(female=True) if name == 'belt' else human.copy_of(part, fitted[name])
             if name == 'cloak':
-                form.fit_mantle(other)
+                form.fit_mantle(other, female_skin)
             else:
                 form.fit(other, female=True)
             if name == 'brows':
-                form.fit_brows(other, forehead)
+                form.fit_brows(other, female_skin)
+            if name == 'tunic':
+                form.wrap_tunic(other, female_skin)
             bind(other, armature, bindings[name])
             export(folder / f'{other.name}.glb', armature, [other], False)
             bpy.data.objects.remove(other)
             if name in garments and name != 'cloak':
                 form.fit(part, female=False)
+            if name == 'tunic':
+                form.wrap_tunic(part, male_skin)
         bind(part, armature, bindings[name])
         export(folder / f'{name}.glb', armature, [part], False)
     speeds, slides = animate(armature)

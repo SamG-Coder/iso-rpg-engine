@@ -39,7 +39,7 @@ async function start() {
       const next = { ...look, ...changes }
       const { parts, walkClip } = await loadCharacter(next)
       engine.setActorParts(hero, parts)
-      walker.walkClip = walkClip
+      walker.setWalkClip(walkClip)
       look = next
     })
     pending = update.catch(() => {})

@@ -169,10 +169,9 @@ def belt(female=False):
         part.data.shade_smooth()
     # Keep the pouch attached after shaping the waist. Slide the hanging pieces
     # around the waist to clear the narrower arm swing.
-    pouch.location.z += 0.018
+    pouch.location += Vector((0.032, -0.034, 0.018))
     if female:
-        pouch.location += Vector((0.022, -0.024, 0))
-        sheath.location += Vector((-0.029, -0.074, 0))
+        sheath.location += Vector((-0.039, -0.081, 0))
     bpy.context.view_layer.update()
     return join(name, parts)
 
@@ -246,12 +245,14 @@ def train(row, col):
     t, u = row / 48, col / 40 - 1
     angle = u * 1.38
     fold = math.cos(5 * math.pi * u + t) + 0.35 * math.cos(9 * math.pi * u - 2 * t)
-    x = math.sin(angle) * (0.17 + 0.227 * t ** 1.6)
+    x = math.sin(angle) * (0.17 + 0.147 * t ** 1.25)
     # Sweep the edges back at elbow height to leave room for the returning hand.
     gather = math.sin(math.pi * min(1, t * 1.1)) ** 2
-    y = 0.031 + 0.23 * t + math.cos(angle) * (0.118 + 0.141 * t)
-    y += (0.027 + 0.132 * u ** 2) * gather + (0.006 + 0.022 * t) * fold
-    z = 1.41 - t * (1.15 - 0.113 * u ** 2 + 0.012 * fold)
+    # Fall over the seat, then hang almost vertically to the ankle.
+    drop = math.sin(min(1, t / 0.52) * math.pi / 2)
+    y = 0.031 + 0.153 * drop + math.cos(angle) * (0.118 + 0.034 * drop)
+    y += (0.012 + 0.135 * u ** 2) * gather + (0.006 + 0.021 * t) * fold
+    z = 1.41 - t * (1.15 - 0.056 * u ** 2 + 0.012 * fold)
     edge = min(col, 80 - col, 48 - row)
     colour = CLOAK
     if edge < 4:
@@ -265,9 +266,9 @@ def cloak():
     """Layered travelling cloak with a folded hood and a brass-set stone."""
     cape = woven('cloak', 48, train)
     shoulders = woven('mantle', 16, mantle, closed=True)
-    folded = form.union(form.ball((0, 0.136, 1.477), (0.136, 0.079, 0.083)),
-                        form.ball((0, 0.185, 1.386), (0.111, 0.053, 0.105)),
-                        form.sweep((0.09, 0.08, 1.516), (0.099, -0.02, 1.5), 0.045, 0.026), smooth=0.035)
+    folded = form.union(form.ball((0, 0.132, 1.414), (0.136, 0.059, 0.067)),
+                        form.ball((0, 0.165, 1.337), (0.111, 0.045, 0.109)),
+                        form.sweep((0.09, 0.08, 1.475), (0.099, -0.02, 1.5), 0.041, 0.026), smooth=0.035)
     hood = form.solid('hood', folded, (0, -0.1, 1.24), (0.2, 0.27, 1.62), 0.009)
     shape(hood, lambda p: p + Vector((0, 0.012 * math.sin(p.x * 63 + p.z * 15), 0.006 * math.sin(p.x * 70 + p.y * 30))))
     finish(hood, 1800, lambda p, n: worn(CLOAK, p, 26, 0.45), 0.95, 0)

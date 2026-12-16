@@ -59,7 +59,7 @@ export class ActorLayer {
   }
 
   // Uploads a mesh. `tint` multiplies its colours, `hair` draws single hairs on its cards.
-  createPart({ vertices, indices }, { tint = [1, 1, 1], hair = false, drape, material } = {}) {
+  createPart({ vertices, indices }, { tint = [1, 1, 1], hair = false, drape, material, hood } = {}) {
     const { device } = this
     const part = {
       count: indices.length,
@@ -71,7 +71,8 @@ export class ActorLayer {
     }
     try {
       const fit = drape ? [drape.pin, 1 / (drape.pin - drape.edge), drape.train ? 1 : 0] : [0, 0, 0]
-      const look = new Float32Array([...tint, hair ? 1 : 0, ...fit, MATERIAL[material] ?? 0])
+      const hairMode = hair ? (hood ? 2 : 1) : 0
+      const look = new Float32Array([...tint, hairMode, ...fit, MATERIAL[material] ?? 0])
       part.look = createBuffer(device, look, GPUBufferUsage.UNIFORM)
       part.vertices = createBuffer(device, new Uint8Array(vertices), GPUBufferUsage.VERTEX)
       part.indices = createBuffer(device, indices, GPUBufferUsage.INDEX)

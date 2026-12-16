@@ -30,6 +30,12 @@ export class Walker {
     this.steer = null
   }
 
+  setWalkClip(clip) {
+    if (this.walkClip === clip) return
+    this.walkClip = clip
+    this.#animate(0)
+  }
+
   update(seconds) {
     const { actor, land } = this
     const [x, , z] = actor.position
@@ -62,7 +68,11 @@ export class Walker {
 
   // Walk and run share one phase, so that both put down the same foot while they are mixed.
   #animate(seconds) {
-    const { run, idle } = this.motions
+    const female = this.walkClip === 'walk-female'
+    const idleClip = female && this.motions['idle-female'] ? 'idle-female' : 'idle'
+    const runClip = female && this.motions['run-female'] ? 'run-female' : 'run'
+    const idle = this.motions[idleClip]
+    const run = this.motions[runClip]
     const walk = this.motions[this.walkClip]
     const running = Math.min(1, Math.max(0, (this.speed - WALK_SPEED) / (RUN_SPEED - WALK_SPEED)))
     const going = Math.min(1, this.speed / 0.9)
@@ -70,9 +80,9 @@ export class Walker {
     this.#stride = (this.#stride + (this.speed / stride) * seconds) % 1
     this.#breath = (this.#breath + seconds / idle.seconds) % 1
     this.actor.motion = [
-      { clip: 'idle', phase: this.#breath, weight: 1 - going },
+      { clip: idleClip, phase: this.#breath, weight: 1 - going },
       { clip: this.walkClip, phase: this.#stride, weight: going * (1 - running) },
-      { clip: 'run', phase: this.#stride, weight: going * running },
+      { clip: runClip, phase: this.#stride, weight: going * running },
     ]
   }
 }

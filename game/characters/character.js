@@ -15,6 +15,10 @@ const DYES = { cloak: [2.1, 2.2, 2.1], hose: [2, 2, 2], tunic: [1.6, 1.35, 1.35]
 const DRAPE = {
   cloak: { pin: 1.22, edge: 0.26, train: true },
   tunic: { pin: 0.99, edge: 0.60 },
+  'hair-long': { pin: 1.61, edge: 1.29 },
+  'hair-tied': { pin: 1.61, edge: 1.29 },
+  'hair-plait': { pin: 1.61, edge: 1.29 },
+  'hair-waves': { pin: 1.61, edge: 1.29 },
 }
 
 export const DEFAULT_LOOK = {
@@ -72,7 +76,10 @@ export async function assemble({
     mesh: await readPart(name), tint: DYES[name], drape: DRAPE[name],
     material: ['boots', 'belt', 'gloves'].includes(name) ? 'leather' : 'cloth',
   }))
-  const grown = ['brows', hairstyle, beard].filter(Boolean).map(async (name) => ({ mesh: await readPart(name), tint: HAIR[hair], hair: true }))
+  const grown = ['brows', hairstyle, beard].filter(Boolean).map(async (name) => ({
+    mesh: await readPart(name), tint: HAIR[hair], hair: true,
+    drape: DRAPE[fitted[name] ?? name], hood: clothes.includes('cloak'),
+  }))
   const [{ meshes }, parts] = await Promise.all([readModel(model), Promise.all([...worn, ...grown])])
   const exposed = Object.entries(list.body)
     .filter(([name]) => !hidden.has(name))

@@ -49,29 +49,53 @@ def look_up(rows, at):
     return [np.interp(at, rows[:, 0], rows[:, k]) for k in range(1, rows.shape[1])]
 
 
-# Height, width and depth multipliers on the original figure. The boots, wrists,
-# eyes and scalp keep their original dimensions on the shared armature.
+# Height, width and depth multipliers on the original figure. The boots, wrists
+# and scalp keep their original dimensions on the shared armature.
 MALE = smooth_rows([
     (0.44, 1, 1), (0.56, 1, 1), (0.72, 1.015, 1.04), (0.90, 0.99, 1.01),
     (1.04, 1.03, 1.05), (1.12, 1.055, 1.05), (1.24, 1.045, 1.025), (1.36, 1.05, 1.055),
     (1.43, 1.03, 1.04), (1.50, 1.04, 1.025), (1.56, 1, 1), (1.60, 1, 1),
 ])
 FEMALE = smooth_rows([
-    (0.44, 1, 1), (0.56, 1, 1.03), (0.72, 1.055, 1.10), (0.86, 1.065, 1.09),
-    (0.96, 1.035, 1.045), (1.075, 1.025, 0.995), (1.14, 0.98, 0.96),
-    (1.22, 0.935, 0.945), (1.34, 0.92, 0.96), (1.43, 0.89, 0.92),
+    (0.44, 1, 1), (0.56, 1, 1.03), (0.72, 1.07, 1.11), (0.875, 1.105, 1.14),
+    (0.955, 1.065, 1.085), (1.045, 0.923, 0.965), (1.115, 0.895, 0.895),
+    (1.205, 0.92, 0.93), (1.325, 0.947, 0.976), (1.43, 0.865, 0.9),
     (1.52, 0.79, 0.86), (1.575, 0.76, 0.91), (1.605, 0.84, 0.966),
     (1.64, 0.97, 1), (1.66, 1, 1),
 ])
 
 
-def fit_mantle(cloak):
-    """Taper the mantle at the shoulders while keeping the clasp and train in place."""
+def wrap_tunic(tunic, skin):
+    """Drape the fitted panels over the finished body in bind space.
+
+    Fade out at the belt, underarm gussets and glove cuffs. These need
+    room to move and can be closer to the opposite panel than their own.
+    """
+    for vertex in tunic.data.vertices:
+        p = vertex.co
+        blend = min(1, (p.z - 1.03) / 0.085, (0.46 - abs(p.x)) / 0.065)
+        if blend <= 0:
+            continue
+        hit, normal, _, distance = skin.find_nearest(p)
+        if distance > 0.03 or (p - hit).dot(normal) <= 0:
+            continue
+        clearance = 0.009
+        blend *= min(1, (0.03 - distance) / 0.012)
+        vertex.co = p.lerp(hit + (p - hit).normalized() * clearance, blend)
+    tunic.data.update()
+
+
+def fit_mantle(cloak, skin):
+    """Follow the fitted shoulder slope without moving the clasp or train."""
+    shoulder_top = skin.ray_cast((0.20, 0.01, 1.60), (0, 0, -1))[0]
+    drop = max(0, 1.49 - shoulder_top.z)
     for vertex in cloak.data.vertices:
         p = vertex.co
         shoulder = max(0, min(1, (p.z - 1.16) / 0.14)) * min(1, abs(p.x) / 0.22)
-        p.x *= 1 - 0.096 * shoulder
-        p.z -= 0.017 * shoulder
+        p.x *= 1 - 0.17 * shoulder
+        p.z -= drop * shoulder
+        if p.y < -0.07:
+            p.y -= 0.027 * max(0, 1 - abs(p.z - 1.33) / 0.145)
     cloak.data.update()
 
 
@@ -85,20 +109,53 @@ def fit_brows(brows, forehead):
     brows.data.update()
 
 
+EYE_INSET = 0.0035
+EYE_CENTRE = 0.030
+EYE_WIDTH_SCALE = 1.11
+
+
+def eye_offset(side):
+    """Fit the socket and globe together around the original 31.5 mm centre."""
+    return (EYE_CENTRE - 0.0315) + (side - 0.0315) * (EYE_WIDTH_SCALE - 1)
+
+
 def soften_face(x, y, z, brows):
     """Apply the same profile to the face and the roots of its hair cards."""
     side = np.abs(x)
-    front = np.clip((-y - 0.034) / 0.04, 0, 1)
+    front = np.clip((-y - 0.024) / 0.05, 0, 1)
     if brows:
-        # Narrow the band of hair and lift its outer arch.
-        z[:] = 1.696 + (z - 1.695) * 0.55 + 0.004 * np.exp(-((side - 0.041) / 0.012) ** 2)
-    ridge = np.exp(-((z - 1.693) / 0.012) ** 2 - ((side - 0.032) / 0.033) ** 2)
-    cheek = np.exp(-((z - 1.641) / 0.017) ** 2 - ((side - 0.043) / 0.022) ** 2)
-    lips = np.exp(-((z - 1.604) / 0.009) ** 2 - (side / 0.021) ** 2)
-    nose = np.exp(-((z - 1.631) / 0.019) ** 2 - (side / 0.014) ** 2)
-    x *= 1 - front * 0.18 * nose
-    y += front * (0.004 * ridge - 0.003 * cheek - 0.002 * lips + 0.006 * nose)
-    z += front * 0.007 * np.exp(-((z - 1.568) / 0.028) ** 2)
+        # Set the arch closer to the upper lid and taper the outer ends.
+        arch = np.exp(-((side - 0.042) / 0.013) ** 2)
+        z[:] = 1.687 + (z - 1.695) * 0.56 + 0.004 * arch
+        x *= 0.96
+
+    # Rest-space landmarks in metres on the original head. Shape the jaw
+    # independently of the neck and blend into the unchanged scalp.
+    def relief(width, height, radius, span):
+        return np.exp(-((side - width) / radius) ** 2 - ((z - height) / span) ** 2)
+
+    # Recess the whole socket with the globe. Keep the movement constant
+    # across the opening, then feather it out across the cheek and brow.
+    socket = np.clip((0.031 - np.abs(side - 0.0315)) / 0.016, 0, 1)
+    socket *= np.clip((0.022 - np.abs(z - 1.672)) / 0.014, 0, 1)
+    socket = front * socket ** 2 * (3 - 2 * socket)
+    y += EYE_INSET * socket
+    x += np.sign(x) * eye_offset(side) * socket
+    jaw = relief(0.046, 1.601, 0.033, 0.035)
+    cheek = relief(0.043, 1.629, 0.023, 0.025)
+    ridge = relief(0.031, 1.69, 0.032, 0.011)
+    nose = relief(0, 1.631, 0.018, 0.02)
+    mouth = relief(0, 1.606, 0.025, 0.012)
+    chin = relief(0, 1.566, 0.053, 0.034)
+    x *= 1 + front * (0.072 * jaw - 0.15 * nose - 0.04 * mouth)
+    y += front * (0.003 * ridge - 0.0035 * cheek - 0.002 * mouth + 0.005 * nose)
+    z += front * (0.005 * chin + 0.004 * nose + 0.001 * mouth)
+    # A small lift at the corners and more volume across the lip line.
+    z += front * (0.004 * relief(0.024, 1.608, 0.013, 0.010) + 0.33 * (z - 1.609) * mouth)
+    # Leave more room between the nose base and the lips. Move the lip
+    # contours together and fade the adjustment towards the cheeks.
+    lips = np.clip((1.624 - z) / 0.009, 0, 1) * np.clip((z - 1.58) / 0.019, 0, 1)
+    z -= front * 0.005 * lips * np.exp(-(side / 0.038) ** 4)
 
 
 def fit(item, female):
@@ -117,9 +174,11 @@ def fit(item, female):
         soften_face(x, y, z, item.name == 'brows-female')
         # Slope the tops of the shoulders, tapering to zero well before the elbow.
         shoulder = np.exp(-((side - 0.215) / 0.093) ** 2 - ((z - 1.46) / 0.10) ** 2)
-        z -= 0.017 * shoulder
+        z -= 0.021 * shoulder
+        seat = np.exp(-((side - 0.085) / 0.082) ** 2 - ((z - 0.905) / 0.097) ** 2)
+        y += np.clip(y / 0.09, 0, 1) * 0.019 * seat
     front = np.clip(-y / 0.085, 0, 1)
-    height, radius, reach = (1.311, 0.073, 0.043) if female else (1.352, 0.056, 0.013)
+    height, radius, reach = (1.302, 0.077, 0.07) if female else (1.352, 0.056, 0.013)
     chest = np.exp(-((side - 0.075) / 0.076) ** 2 - ((z - height) / radius) ** 2)
     y -= front * reach * chest
 
@@ -131,7 +190,7 @@ def fit(item, female):
     sleeve = np.interp(side, [0.18, 0.26], [0, 1]) * np.interp(z, [0.98, 1.04], [0, 1])
     taper = np.interp(along, [0, 0.12, 0.24, 0.31, 0.39, 0.50], [0, 1, 1, 0.62, 0.92, 0])
     radial[:, 0] *= np.sign(x)
-    points += radial * (sleeve * taper * (-0.18 if female else 0.075))[:, None]
+    points += radial * (sleeve * taper * (-0.215 if female else 0.075))[:, None]
     if item.name in ('tunic', 'tunic-female'):
         # Allow 15 mm over the moving thighs, fading to zero under the belt.
         fall = np.clip((0.99 - z) / 0.094, 0, 1)
@@ -139,6 +198,11 @@ def fit(item, female):
         # Keep the side pleats close where the hands pass the hips.
         ease *= np.interp(np.abs(y), [0.035, 0.09], [0, 1])
         points[:, :2] *= (1 + ease / np.maximum(np.hypot(x, y), 1e-6))[:, None]
+        # The wool hangs from the hips in vertical folds. Keep slack
+        # fore and aft over the moving legs, with a narrower side profile.
+        fall = np.clip((0.91 - z) / 0.31, 0, 1)
+        x *= 1 - 0.105 * fall
+        z -= fall * (0.005 + 0.004 * np.cos(7 * np.arctan2(x, -y)))
     mesh.vertices.foreach_set('co', points.ravel())
     mesh.update()
 

@@ -12,6 +12,7 @@ struct ActorTile {
   middle: vec3f, layer: f32,
   cloak: vec4f, // upper and lower bend (sideways, back)
   hem: vec2f, // sway and flare
+  hair: vec2f, // lateral swing and trailing ends
 }
 
 struct ActorList {
