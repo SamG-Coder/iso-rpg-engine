@@ -52,7 +52,8 @@ def gait(phase, hip, knee, ankle, arm, elbow, lean, twist):
 
 
 STRIDE = 1.36  # metres between successive left heel strikes
-TOE_OFF = 0.55
+HEEL_RISE = 0.30
+TOE_OFF = 0.575
 
 
 def ease(t):
@@ -65,14 +66,15 @@ def step(p, sign):
     swing = max(0, (p - TOE_OFF) / (1 - TOE_OFF))
     progress = ease(swing)
     heel = 14 * (1 - ease(p / 0.11) + ease((p - 0.84) / 0.16))
-    push = 52 * (ease((p - 0.365) / 0.285) - ease((p - 0.65) / 0.19))
+    push = 56 * (ease((p - HEEL_RISE) / (0.68 - HEEL_RISE)) - ease((p - 0.68) / 0.16))
     pitch = Quaternion(AXES['bend'], math.radians(heel - push))
     # Both pivots use rest coordinates. Keep the toe pad horizontal as the heel rises.
-    pivot = Vector((0, 0.070, -0.006)) if heel else Vector((0, -0.115, 0.022))
+    pivot = Vector((0, 0.075, -0.006)) if heel else Vector((0, -0.115, 0.022))
     ankle = Vector((sign * 0.075, 0.019, 0.085))
     target = pivot + pitch @ (ankle - pivot)
-    target.y += STRIDE * (p - 0.23 - progress)
-    clearance = 0.060 + 0.046 * bump(p, 0.62, 0.075) + 0.056 * bump(p, 0.96, 0.07)
+    # Leave a little flex in the knee as the swinging foot brakes before contact.
+    target.y += STRIDE * (p - 0.235 - progress)
+    clearance = 0.038 + 0.040 * bump(p, 0.68, 0.07) + 0.050 * bump(p, 0.96, 0.07)
     target.z += 0.006 + math.sin(math.pi * swing) ** 2 * clearance
     toe = push * (1 - ease((p - TOE_OFF) / 0.24))
     return target, pitch, toe
@@ -103,7 +105,10 @@ def place_leg(pose, side, pelvis, offset, target, pitch, toe):
 def walking(phase):
     weight = wave(phase - 0.25)
     twist = wave(phase - 0.025)
-    offset = Vector((0.032 * weight, 0, -0.026 - 0.012 * wave(2 * (phase - 0.015))))
+    # Load the new leg during double support, then rise over it as the trailing toes release.
+    load = (TOE_OFF - 0.5) / 2
+    height = -0.026 - 0.020 * wave(2 * (phase - load))
+    offset = Vector((0.032 * weight, 0, height))
     pelvis = Quaternion(AXES['turn'], math.radians(-6 * twist)) @ Quaternion(AXES['roll'], math.radians(-2 * weight))
     pose = {'hips': pelvis, 'offset': offset,
             'spine': {'bend': -2, 'turn': 5 * twist, 'roll': 1.2 * weight},
@@ -114,8 +119,8 @@ def walking(phase):
         place_leg(pose, side, pelvis, offset, *step(p, sign))
         swing = wave(p - 0.035)
         pose[f'upperarm.{side}'] = {'roll': sign * (ARMS_DOWN - 1.5 * swing), 'bend': -17 * swing - 8}
-        pose[f'forearm.{side}'] = {'twist': sign * PALMS_IN, 'bend': 17 - 7 * wave(p - 0.085)}
-        pose[f'hand.{side}'] = {'bend': -4 + 3 * wave(p - 0.12)}
+        pose[f'forearm.{side}'] = {'twist': sign * PALMS_IN, 'bend': 22 - 13 * wave(p - 0.085)}
+        pose[f'hand.{side}'] = {'bend': -6 + 5 * wave(p - 0.12)}
     return pose
 
 
@@ -126,7 +131,7 @@ def running(phase):
 
 
 # name: (pose function, seconds per cycle, how far both feet leave the ground, when the left foot stands)
-CLIPS = {'idle': (standing, 4.0, 0, None), 'walk': (walking, 1.0, 0, (0.11, 0.365)), 'run': (running, 0.7, 0.05, (0.08, 0.28))}
+CLIPS = {'idle': (standing, 4.0, 0, None), 'walk': (walking, 1.0, 0, (0.11, HEEL_RISE)), 'run': (running, 0.7, 0.05, (0.08, 0.28))}
 
 
 def apply(armature, pose):
