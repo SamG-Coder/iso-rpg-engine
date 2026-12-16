@@ -29,23 +29,25 @@ fn ownShadow(tile: ActorTile, p: vec3f) -> f32 {
 
 // All eight cache cells around a point, blended. Characters get no second frame to average over.
 fn lightAround(p: vec3f) -> CacheCell {
-  let place = (p - vec3f(-world.halfSize, CACHE_BASE, -world.halfSize)) / CACHE_CELL - 0.5;
+  let place = p / CACHE_CELL - 0.5;
   let base = floor(place);
   let f = place - base;
   var sum = CacheCell();
+  var total = 0.0;
   for (var i = 0; i < 8; i++) {
     let corner = vec3i(i & 1, (i >> 1) & 1, i >> 2);
     let near = mix(1.0 - f, f, vec3f(corner));
-    let cell = cache[cacheIndex(vec3i(base) + corner)];
-    let weight = near.x * near.y * near.z * cell.valid;
+    let cell = cacheCell(vec3i(base) + corner);
+    if (cell.place == 0u) { continue; }
+    let weight = near.x * near.y * near.z;
     sum.mean += cell.mean * weight;
     sum.red += cell.red * weight;
     sum.green += cell.green * weight;
     sum.blue += cell.blue * weight;
-    sum.valid += weight;
+    total += weight;
   }
-  let scale = 1.0 / max(sum.valid, 1e-3);
-  return CacheCell(sum.mean * scale, 0.0, sum.red * scale, 1.0, sum.green * scale, 0.0, sum.blue * scale, 0.0);
+  let scale = 1.0 / max(total, 1e-3);
+  return CacheCell(sum.mean * scale, 0.0, sum.red * scale, 1u, sum.green * scale, 0.0, sum.blue * scale, 0.0);
 }
 
 fn heightAt(texel: vec2i, layer: i32) -> f32 { return (0.5 - textureLoad(depthTiles, texel, layer, 0)) * 2.0 * TILE_METRES; }

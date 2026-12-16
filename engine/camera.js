@@ -48,6 +48,6 @@ export class IsoCamera {
     const focus = [0, 1, 2].map(
       (i) => (basis.right[i] * origin[0] + basis.up[i] * origin[1]) / pixelsPerMetre + basis.toEye[i] * depth,
     )
-    return { ...basis, pixelsPerMetre, origin, focus }
+    return { ...basis, pixelsPerMetre, origin, focus, target: [...this.target] }
   }
 }

@@ -1,7 +1,8 @@
 import { Engine } from '../../engine/engine.js'
 import { loadCharacter } from '../characters/character.js'
 import { Walker } from '../characters/walker.js'
-import { loadForest } from '../scene/forest.js'
+import { START } from '../scene/map.js'
+import { Realm } from '../scene/realm.js'
 import { Input } from './input/input.js'
 
 const ZOOM = { min: 11, max: 40, start: 20 } // metres of view height
@@ -21,12 +22,16 @@ function sunAt(hour) {
 async function start() {
   const canvas = $('view')
   const engine = await Engine.create(canvas)
-  const [{ start: [x, z], land }, person] = await Promise.all([
-    loadForest(engine, (share, label) => {
-      $('bar').value = share
-      $('loading-label').textContent = `Growing the forest: ${label}`
-    }),
+  const realm = new Realm(engine)
+  const { land } = realm
+  const place = new URLSearchParams(location.search).get('at')?.split(',').map(Number) // ?at=x,z to start elsewhere
+  const [x, z] = place ?? START
+  const [person] = await Promise.all([
     loadCharacter(),
+    realm.enter([x, z], (share, label) => {
+      $('bar').value = share
+      $('loading-label').textContent = `Growing the land: ${label}`
+    }),
   ])
   const hero = engine.addActor(person.skeleton, person.parts)
   hero.position = [x, land.height(x, z), z]
@@ -49,6 +54,7 @@ async function start() {
     input.update(seconds)
     walker.steer = input.steer && camera.toGround(input.steer)
     walker.update(seconds)
+    realm.follow([hero.position[0], hero.position[2]])
 
     camera.target = camera.target.map((value, i) => ease(value, hero.position[i], FOLLOW, seconds))
     camera.viewHeight = Math.abs(zoom - camera.viewHeight) < 0.02 ? zoom : ease(camera.viewHeight, zoom, 12, seconds)
@@ -57,7 +63,7 @@ async function start() {
     engine.cut = { position: [...hero.position], radius: CUT.radius, strength: Math.abs(strength - open) < 0.01 ? open : strength }
     engine.render()
   }
-  Object.assign(window, { engine, hero, walker, land, advance }) // for the console
+  Object.assign(window, { engine, hero, walker, land, realm, advance }) // for the console
 
   let last = performance.now()
   requestAnimationFrame(function frame(now) {

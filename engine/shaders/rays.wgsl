@@ -2,9 +2,9 @@
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<uniform> world: World;
-@group(0) @binding(2) var linearClamp: sampler;
+@group(0) @binding(2) var heights: texture_2d<f32>;
 @group(0) @binding(3) var linearRepeat: sampler;
-@group(0) @binding(4) var terrain: texture_2d<f32>;
+@group(0) @binding(4) var soil: texture_2d_array<f32>;
 @group(0) @binding(5) var groundAlbedo: texture_2d_array<f32>;
 @group(0) @binding(6) var bricks: texture_3d<u32>; // colour and opacity, or jumps where empty
 @group(0) @binding(7) var<storage, read> cells: array<vec4f>; // first part, count, roof, ground top
@@ -14,7 +14,7 @@
 struct BrickPart {
   corner: vec3f, cosine: f32, // the turn is scaled, so it converts metres to voxels
   sine: f32, voxelMetres: f32,
-  low: u32, high: u32, // occupied bounds in blocks of 8 voxels. `low` also holds the atlas offset
+  low: u32, high: u32, // occupied bounds in blocks of 8 voxels, then where the brick is in the atlas
 }
 
 // Rays carry only what finds the surface again. `matterAt` works out the rest for the last hit.
@@ -38,6 +38,14 @@ const SELF_SKIP = 2.0; // voxels ignored around the ray origin. Screen-space ray
 
 fn unpackBlocks(bits: u32) -> vec3i {
   return vec3i((vec3u(bits) >> vec3u(0u, 8u, 16u)) & vec3u(255u)) * 8;
+}
+
+// Bricks stand in four columns. Keep in step with bricks.js
+const ATLAS_COLUMN = 168;
+
+fn atlasPlace(part: BrickPart) -> vec3i {
+  let column = vec2i(vec2u(part.high >> 24u, part.high >> 25u) & vec2u(1u));
+  return vec3i(column * ATLAS_COLUMN, i32(part.low >> 24u) * 8);
 }
 
 // Voxels a ray may jump over, from three bits stored in an empty voxel: 1, 2, 3, 4, 6, 8, 12 or 16.
@@ -71,7 +79,7 @@ fn traceBrick(index: u32, part: BrickPart, origin: vec3f, direction: vec3f, near
   let forward = sign(ray);
   let ahead = ray > vec3f(0.0);
   let octant = dot(vec3u(ahead), vec3u(1u, 2u, 4u));
-  let atlas = vec3i(0, 0, i32(part.low >> 24u) * 8);
+  let atlas = atlasPlace(part);
   // One random number decides how much opacity the ray survives. Multiplying up the
   // transmittance gives the same odds as rolling a die in every voxel.
   let luck = random();
@@ -111,14 +119,17 @@ fn groundHit(origin: vec3f, direction: vec3f, above: f32, below: f32) -> f32 {
 }
 
 fn groundMatter(p: vec2f) -> Matter {
-  let blend = groundBlend(p);
+  var blend = groundBlend(p);
   var albedo = vec3f(0.0);
+  var total = 0.0;
   for (var layer = 0u; layer < GROUND_LAYERS; layer++) {
+    if (blend[layer] < 0.01) { continue; }
     albedo += blend[layer] * textureSampleLevel(groundAlbedo, linearRepeat, p / GROUND_METRES, layer, 7.0).rgb;
+    total += blend[layer];
   }
   // Water darkens the bed below it on the way in and out.
   let depth = max(0.0, world.waterLevel - groundHeight(p));
-  return Matter(albedo / dot(blend, vec4f(1.0)) * exp(-2.4 * depth * world.waterAbsorption), groundNormal(p));
+  return Matter(albedo / max(total, 0.01) * exp(-2.4 * depth * world.waterAbsorption), groundNormal(p));
 }
 
 fn matterAt(hit: Hit, p: vec3f) -> Matter {
@@ -136,25 +147,25 @@ fn matterAt(hit: Hit, p: vec3f) -> Matter {
 // first cell with a hit ends the ray. With `anyHit` the first blocker found ends it.
 fn traceRay(origin: vec3f, along: vec3f, limit: f32, anyHit: bool) -> Hit {
   let direction = select(along, vec3f(1e-5), abs(along) < vec3f(1e-5));
-  let side = i32(world.cellsPerSide);
-  let p = (origin.xz + world.halfSize) / world.cellSize;
+  let p = origin.xz / CELL;
+  let low = vec2i(world.corner / CELL);
   var cell = vec2i(floor(p));
   let forward = vec2i(sign(direction.xz));
-  let delta = abs(world.cellSize / direction.xz);
-  var next = (vec2f(cell) + vec2f(direction.xz > vec2f(0.0)) - p) * world.cellSize / direction.xz;
+  let delta = abs(CELL / direction.xz);
+  var next = (vec2f(cell) + vec2f(direction.xz > vec2f(0.0)) - p) * CELL / direction.xz;
   // Distance at which a climbing ray clears the tallest tree.
   let clear = select(limit, min(limit, (world.top - origin.y) / direction.y), direction.y > 0.0);
   // A ray that climbs faster than the steepest slope leaves the ground for good.
   let mayDescend = direction.y < world.steepest * length(direction.xz);
   var t = 0.0;
-  while (t < clear && all(cell >= vec2i(0)) && all(cell < vec2i(side))) {
+  while (t < clear && all(cell >= low) && all(cell < low + WINDOW_CELLS)) {
     let leave = min(min(next.x, next.y), clear);
-    let data = cells[cell.y * side + cell.x];
-    let low = origin.y + direction.y * select(t, leave, direction.y < 0.0);
-    if (low < data.z) {
+    let data = cells[cellIndex(cell)];
+    let lowest = origin.y + direction.y * select(t, leave, direction.y < 0.0);
+    if (lowest < data.z) {
       var hit = MISS;
       var nearest = leave;
-      if (low < data.w && mayDescend) {
+      if (lowest < data.w && mayDescend) {
         // Four samples per cell are enough for rolling hills.
         var before = t;
         for (var i = 1; i <= 4; i++) {
@@ -173,7 +184,7 @@ fn traceRay(origin: vec3f, along: vec3f, limit: f32, anyHit: bool) -> Hit {
         let index = u32(data.x) + i;
         let part = brickParts[index];
         // The tallest come first. Once the ray passes over one, it passes over the rest.
-        if (STOP_ABOVE && low > part.corner.y + f32((part.high >> 5u) & 0x7f8u) * part.voxelMetres) { break; }
+        if (STOP_ABOVE && lowest > part.corner.y + f32((part.high >> 5u) & 0x7f8u) * part.voxelMetres) { break; }
         let found = traceBrick(index, part, origin, direction, t, nearest);
         if (found.distance >= 0.0) {
           if (anyHit) { return found; }

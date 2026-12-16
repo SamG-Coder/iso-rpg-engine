@@ -1,19 +1,21 @@
-// The public face of the engine: add species, set a world, then move the sun, lantern and camera.
+// The public face of the engine: set a world, add species, show the chunks around the camera, then
+// move the sun, lantern and camera.
 import { Actor } from './actors.js'
 import { IsoCamera } from './camera.js'
 import { requestGPU } from './gpu.js'
 import { ImpostorBaker } from './impostor.js'
 import { Renderer } from './renderer.js'
 import { skyFor } from './sky.js'
-import { createWorld } from './world.js'
+import { World } from './world.js'
 
 const STILL_FRAMES = 256 // samples after which a pixel rests. Keep in step with view.wgsl
 const MOVING_FRAMES = 12 // history kept while the light changes
 const CACHE_SLICES = 8
-const CACHE_REFRESHES = 256 // after which the cache rests too, until the light changes
 
 const CUT_FRAMES = 14 // frames a see-through circle counts as moving after it stopped
 const CHEST = 0.9 // metres above the feet
+const PICK_RANGE = 40 // metres above and below the camera's target in which to look for the ground
+const PICK_STEP = 0.25
 const NO_CUT = { position: [0, 0, 0], radius: 1, strength: 0 }
 
 const DARK = { position: [0, -100, 0], radius: 0.1, colour: [0, 0, 0] }
@@ -24,7 +26,6 @@ export class Engine {
   lantern = null // { position, radius, colour }
   cut = null // { position, radius, strength }: a circle in which plants in front of it open up
   debugView = 0
-  species = {}
   #lighting = ''
   #picture = ''
   #cutPlace = ''
@@ -42,20 +43,23 @@ export class Engine {
     this.baker = new ImpostorBaker(device, options)
   }
 
-  // `model` holds mesh parts and an optional voxel brick. Without a brick, rays pass through.
-  addSpecies(name, { parts, brick }, { followsGround = false } = {}) {
-    this.species[name] = { name, brick, followsGround, card: this.baker.bake(parts) }
+  // `ground` lists the soils, `water` is { level, absorption, tint, reflectivity, ripple }.
+  // The world starts out empty. Chunks come in through `world.show`, see world.js and chunk.js.
+  setWorld(options) {
+    this.world = new World(this.device, options)
+    this.renderer = new Renderer(this.device, this.canvas, this.world)
   }
 
-  // `height` is the solid ground. `water` adds { level, absorption, tint, reflectivity, ripple }.
-  setWorld(world) {
-    const level = world.water?.level ?? -Infinity
-    this.height = (x, z) => Math.max(level, world.height(x, z))
-    this.renderer = new Renderer(
-      this.device,
-      this.canvas,
-      createWorld(this.device, { ...world, species: this.species }),
-    )
+  // `model` holds mesh parts, the frame of its card and an optional voxel brick. Without a brick,
+  // rays pass through. `pause` is awaited between pieces of work. Returns the record that chunk.js needs for planting.
+  async addSpecies(name, { parts, frame, brick }, { followsGround = false, pause } = {}) {
+    const card = await this.baker.bake(parts, frame, pause)
+    return this.world.addSpecies(name, { card, brick, followsGround })
+  }
+
+  // No chunk in the window may hold the species any more.
+  removeSpecies(name) {
+    this.world.removeSpecies(name)
   }
 
   // Puts a skinned model into the world. `parts` lists { mesh, tint, hair }. See Actor for the rest.
@@ -81,19 +85,17 @@ export class Engine {
     const finished = this.#samples > STILL_FRAMES
     if (finished && !renderer.waterInView && !renderer.actors.actors.length) return false
 
-    const refreshes = Math.floor(this.#sinceLight / CACHE_SLICES)
     renderer.render(view, {
       time,
       finished,
-      cacheResting: refreshes > CACHE_REFRESHES,
       sky: skyFor(this.sun),
       lantern: this.lantern ?? DARK,
       cut: { ...this.#cutOnScreen(), moved: this.#sinceCut < CUT_FRAMES },
       debugView: this.debugView,
-      // A plain average would hold on to light from before a change. These weigh fresh samples two
-      // and three times as much, so old light fades with the square and the cube of time.
+      // A plain average would hold on to light from before a change. This weighs fresh samples
+      // twice as much, so old light fades with the square of time.
       historyLimit: Math.min(STILL_FRAMES, Math.max(MOVING_FRAMES, this.#sinceLight / 2)),
-      cacheBlend: Math.min(0.5, 3 / (refreshes + 3)),
+      cacheRefreshes: Math.floor(this.#sinceLight / CACHE_SLICES),
     })
     return !finished
   }
@@ -125,21 +127,24 @@ export class Engine {
     this.#picture = picture
   }
 
-  // World position of the ground under a canvas point given in CSS pixels.
+  // World position of the ground under a canvas point given in CSS pixels. Walks down the view ray
+  // from above the highest tree until it is below the ground, then closes in.
   pick(x, y) {
-    const { canvas, camera } = this
+    const { canvas, camera, world } = this
     const { right, up, toEye, focus, pixelsPerMetre } = camera.project(canvas.clientHeight)
     const across = (x - canvas.clientWidth / 2) / pixelsPerMetre
     const rise = (canvas.clientHeight / 2 - y) / pixelsPerMetre
     const start = focus.map((value, i) => value + right[i] * across + up[i] * rise)
-    let ground = 0
-    let point = start
-    for (let i = 0; i < 6; i++) {
-      const t = (ground - start[1]) / toEye[1]
-      point = start.map((value, axis) => value + toEye[axis] * t)
-      ground = this.height(point[0], point[2])
+    const at = (height) => start.map((value, axis) => value + (toEye[axis] * (height - start[1])) / toEye[1])
+    const isAbove = (height) => {
+      const [px, , pz] = at(height)
+      return !world.covers(px, pz) || height > world.height(px, pz)
     }
-    return point
+    let height = this.camera.target[1] + PICK_RANGE
+    const lowest = this.camera.target[1] - PICK_RANGE
+    while (height > lowest && isAbove(height)) height -= PICK_STEP
+    for (let step = PICK_STEP / 2; step > 0.005; step /= 2) height += isAbove(height + step) ? 0 : step
+    return at(height)
   }
 
   get stats() {
@@ -149,7 +154,8 @@ export class Engine {
       samples: Math.min(Math.floor(this.#samples), STILL_FRAMES),
       cards: renderer.visibleCount,
       waterInView: renderer.waterInView,
-      cardBytes: Object.values(this.species).reduce((total, { card }) => total + card.bytes, 0),
+      species: this.world.species.filter(Boolean).length,
+      cardBytes: this.world.species.reduce((total, species) => total + (species?.card.bytes ?? 0), 0),
     }
   }
 }

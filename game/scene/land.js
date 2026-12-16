@@ -1,7 +1,10 @@
 // What a walker needs to know about the land: how high it is, what stands in the way, and how to
 // get around it.
+import { CHUNK, WINDOW_CHUNKS } from '../../engine/chunk.js'
+import { HALF } from './map.js'
 
-const CELL = 8 // metres, for looking up obstacles
+const CELL = 8 // metres, for looking up obstacles. Chunks are whole cells
+const BORDER = 60 // metres at the edge of the map that nobody can enter
 const STEP = 0.75 // metres between the points a path is searched on
 const BODY = 0.28 // metres, radius of a person
 const WADE = 0.35 // metres of water a person walks into
@@ -12,25 +15,44 @@ const key = (i, j) => i * 73856093 + j
 
 export class Land {
   #cells = new Map()
+  #world
 
-  // `obstacles` lists { x, z, radius }.
-  constructor({ height, waterLevel = -Infinity, reach, obstacles }) {
-    Object.assign(this, { height, waterLevel, reach })
-    for (const item of obstacles) {
-      const cell = key(Math.floor(item.x / CELL), Math.floor(item.z / CELL))
-      if (!this.#cells.has(cell)) this.#cells.set(cell, [])
-      this.#cells.get(cell).push(item)
+  // `world` gives the part of the world that is loaded, see engine/world.js.
+  constructor(world) {
+    this.#world = world
+  }
+
+  // `obstacles` holds x, z and radius of everything solid in a chunk, one after the other.
+  add(i, j, obstacles) {
+    for (let k = 0; k < obstacles.length; k += 3) {
+      const [x, z, radius] = obstacles.subarray(k, k + 3)
+      const cell = key(Math.floor(x / CELL), Math.floor(z / CELL))
+      if (!this.#cells.has(cell)) this.#cells.set(cell, { i, j, items: [] })
+      this.#cells.get(cell).items.push({ x, z, radius })
     }
+  }
+
+  // Drops the obstacles of all chunks outside of a window.
+  forget([left, back]) {
+    for (const [cell, { i, j }] of this.#cells)
+      if (i < left || j < back || i >= left + WINDOW_CHUNKS || j >= back + WINDOW_CHUNKS) this.#cells.delete(cell)
+  }
+
+  // Where feet stand.
+  height(x, z) {
+    return this.#world().groundHeight(x, z)
   }
 
   *#near(x, z) {
     const [ci, cj] = [Math.floor(x / CELL), Math.floor(z / CELL)]
-    for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) yield* this.#cells.get(key(i, j)) ?? []
+    for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) yield* this.#cells.get(key(i, j))?.items ?? []
   }
 
   // Ground that can be stood on, trees aside.
   isFirm(x, z) {
-    return Math.abs(x) < this.reach && Math.abs(z) < this.reach && this.waterLevel - this.height(x, z) < WADE
+    if (Math.max(Math.abs(x), Math.abs(z)) > HALF - BORDER) return false
+    const world = this.#world()
+    return world.covers(x, z) && world.height(x, z) - world.groundHeight(x, z) < WADE
   }
 
   isFree(x, z, margin = BODY) {
@@ -47,7 +69,7 @@ export class Land {
       const least = item.radius + BODY
       if (gap < least && gap > 1e-4) [nx, nz] = [item.x + ((nx - item.x) / gap) * least, item.z + ((nz - item.z) / gap) * least]
     }
-    const open = (px, pz) => this.isFirm(px, pz) && this.height(px, pz) - this.height(x, z) < STEEPEST * Math.hypot(px - x, pz - z) + 0.02
+    const open = (px, pz) => this.isFirm(px, pz) && this.#canClimb(x, z, px, pz)
     if (open(nx, nz)) return [nx, nz]
     if (open(nx, z)) return [nx, z]
     if (open(x, nz)) return [x, nz]
@@ -65,9 +87,19 @@ export class Land {
     return null
   }
 
+  // Whether the way up from one spot to another is not too steep.
+  #canClimb(x, z, toX, toZ) {
+    return this.height(toX, toZ) - this.height(x, z) < STEEPEST * Math.hypot(toX - x, toZ - z) + 0.02
+  }
+
   #clearLine([ax, az], [bx, bz]) {
     const length = Math.hypot(bx - ax, bz - az)
-    for (let t = 0.3; t < length; t += 0.3) if (!this.isFree(ax + ((bx - ax) * t) / length, az + ((bz - az) * t) / length)) return false
+    let [x, z] = [ax, az]
+    for (let t = 0.3; t < length; t += 0.3) {
+      const [nx, nz] = [ax + ((bx - ax) * t) / length, az + ((bz - az) * t) / length]
+      if (!this.isFree(nx, nz) || !this.#canClimb(x, z, nx, nz)) return false
+      ;[x, z] = [nx, nz]
+    }
     return true
   }
 
@@ -95,7 +127,8 @@ export class Land {
           const cost = node.cost + Math.hypot(di, dj) * STEP
           const known = best.get(key(i, j))
           if (known && known.cost <= cost) continue
-          if (!this.isFree(from[0] + i * STEP, from[1] + j * STEP)) continue
+          const [x, z] = [from[0] + i * STEP, from[1] + j * STEP]
+          if (!this.isFree(x, z) || !this.#canClimb(x - di * STEP, z - dj * STEP, x, z)) continue
           const next = { i, j, cost, parent: node }
           best.set(key(i, j), next)
           open.push(cost + toGoal(i, j), next)

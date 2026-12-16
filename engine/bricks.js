@@ -1,20 +1,41 @@
-// Stacks every species' voxel brick into one 3D texture, so a ray needs a single binding.
+// Keeps the voxel bricks of all species in one 3D texture, so a ray needs a single binding.
+// Bricks stand on top of each other in four columns. Species come and go, so columns have gaps.
+import { BLOCK } from './voxelize.js'
 
-export function createBrickAtlas(device, bricks) {
-  const side = (axis) => Math.max(1, ...bricks.map(({ dims }) => dims[axis]))
-  const depth = bricks.reduce((total, { dims }) => total + dims[2], 0)
-  const texture = device.createTexture({
-    size: [side(0), side(1), Math.max(1, depth)],
-    dimension: '3d',
-    format: 'rgba8uint',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-  })
-  let z = 0
-  const offsets = bricks.map(({ dims, texels }) => {
-    const layout = { bytesPerRow: dims[0] * 4, rowsPerImage: dims[1] }
-    device.queue.writeTexture({ texture, origin: [0, 0, z] }, texels, layout, dims)
-    z += dims[2]
-    return z - dims[2]
-  })
-  return { texture, offsets }
+const COLUMN = 168 // voxels, the widest brick. Keep in step with rays.wgsl
+const COLUMNS = 4
+
+export class BrickAtlas {
+  #taken = Array.from({ length: COLUMNS }, () => []) // { start, end } of every brick, in order
+
+  constructor(device, depth) {
+    this.device = device
+    this.depth = depth
+    this.texture = device.createTexture({
+      size: [COLUMN * 2, COLUMN * 2, depth],
+      dimension: '3d',
+      format: 'rgba8uint',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    })
+  }
+
+  // Returns where the brick went: its column and its first block from the bottom.
+  add({ dims, texels }) {
+    for (let column = 0; column < COLUMNS; column++) {
+      const taken = this.#taken[column]
+      let start = 0
+      let slot = 0
+      while (slot < taken.length && taken[slot].start - start < dims[2]) start = taken[slot++].end
+      if (start + dims[2] > this.depth) continue
+      taken.splice(slot, 0, { start, end: start + dims[2] })
+      const origin = [(column & 1) * COLUMN, (column >> 1) * COLUMN, start]
+      this.device.queue.writeTexture({ texture: this.texture, origin }, texels, { bytesPerRow: dims[0] * 4, rowsPerImage: dims[1] }, dims)
+      return { column, block: start / BLOCK }
+    }
+    throw Error('No room for another voxel brick')
+  }
+
+  remove({ column, block }) {
+    this.#taken[column] = this.#taken[column].filter(({ start }) => start !== block * BLOCK)
+  }
 }

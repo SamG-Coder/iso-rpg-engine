@@ -1,5 +1,7 @@
 // Grows TreeGen recipes off the main thread and hands back plain typed arrays.
 import { createTree, createGrassTile, groundSettings, generateGroundMaps } from 'threejs-tree-gen'
+import { cardFrame } from '../engine/cardframe.js'
+import { makeMips } from '../engine/mips.js'
 import { meshBounds, voxelize } from '../engine/voxelize.js'
 
 // Made fresh each time, because posting a result gives its buffers away.
@@ -9,7 +11,8 @@ function image(texture, fallback) {
   if (!texture) return fallback
   const { data, width, height } = texture.image
   // Foliage ships its own mips, which keep thin needles from dissolving.
-  return { data, width, height, mips: texture.mipmaps.slice(1).map((mip) => mip.data) }
+  const mips = texture.mipmaps.slice(1).map((mip) => mip.data)
+  return { data, width, height, mips: makeMips({ data, width, height, mips }) }
 }
 
 function part(geometry, leaf, maps = {}) {
@@ -61,9 +64,9 @@ function roundTile(tile, radius) {
 }
 
 function buildModel({ kind, recipe }) {
-  const parts = jobs[kind](recipe)
-  const bounds = meshBounds(parts)
-  return { parts, bounds, brick: kind === 'grass' ? null : voxelize(parts, bounds) }
+  const { light, ...form } = recipe
+  const parts = jobs[kind](form)
+  return { parts, frame: cardFrame(parts), brick: light || kind === 'grass' ? null : voxelize(parts, meshBounds(parts)) }
 }
 
 function buildGround({ recipe, size }) {
@@ -71,7 +74,8 @@ function buildGround({ recipe, size }) {
   const [albedo, normal, orm] = [maps.albedo, maps.normal, maps.orm].map((map) => map.image.data)
   // Pack relief into the spare albedo channel. It sharpens the blend between layers.
   for (let i = 3; i < albedo.length; i += 4) albedo[i] = orm[i]
-  return { albedo, normal, size }
+  const mipsOf = (data) => makeMips({ data, width: size, height: size })
+  return { albedo, normal, size, albedoMips: mipsOf(albedo), normalMips: mipsOf(normal) }
 }
 
 function buffers(value, found = new Set()) {

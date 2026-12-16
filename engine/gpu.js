@@ -5,7 +5,7 @@ export async function requestGPU() {
   if (!adapter) throw Error('This engine needs a browser with WebGPU')
   const { maxTextureDimension2D, maxBufferSize, maxStorageBufferBindingSize } = adapter.limits
   const device = await adapter.requestDevice({
-    requiredFeatures: ['timestamp-query'].filter((feature) => adapter.features.has(feature)),
+    requiredFeatures: ['timestamp-query', 'float32-filterable'].filter((feature) => adapter.features.has(feature)),
     requiredLimits: { maxTextureDimension2D, maxBufferSize, maxStorageBufferBindingSize },
   })
   device.addEventListener('uncapturederror', ({ error }) => console.error(error.message))

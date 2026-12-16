@@ -2,9 +2,9 @@
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<uniform> world: World;
-@group(0) @binding(2) var linearClamp: sampler;
+@group(0) @binding(2) var heights: texture_2d<f32>;
 @group(0) @binding(3) var linearRepeat: sampler;
-@group(0) @binding(4) var terrain: texture_2d<f32>;
+@group(0) @binding(4) var soil: texture_2d_array<f32>;
 @group(0) @binding(5) var groundAlbedo: texture_2d_array<f32>;
 @group(0) @binding(6) var groundDetail: texture_2d_array<f32>;
 @group(0) @binding(7) var<storage, read> instances: array<Instance>;
@@ -19,9 +19,9 @@ struct Pixel {
   @location(1) normal: vec4f, // height toward the eye in alpha, so the filter reads one texture less
 }
 
-// --- Terrain --------------------------------------------------------------
+// --- Terrain: one instance per chunk in view ------------------------------
 
-const TERRAIN_QUADS = 384u;
+const TERRAIN_QUADS = 64u; // along one side of a chunk
 
 struct Ground {
   @builtin(position) clip: vec4f,
@@ -29,11 +29,12 @@ struct Ground {
 }
 
 @vertex
-fn terrainVertex(@builtin(vertex_index) index: u32) -> Ground {
+fn terrainVertex(@builtin(vertex_index) index: u32, @builtin(instance_index) chunk: u32) -> Ground {
   let quad = index / 6u;
   var corners = array(vec2u(0, 0), vec2u(0, 1), vec2u(1, 0), vec2u(1, 0), vec2u(0, 1), vec2u(1, 1));
   let cell = vec2u(quad % TERRAIN_QUADS, quad / TERRAIN_QUADS) + corners[index % 6u];
-  let p = (vec2f(cell) / f32(TERRAIN_QUADS) * 2.0 - 1.0) * world.halfSize;
+  let corner = world.corner + vec2f(vec2u(chunk % WINDOW_CHUNKS, chunk / WINDOW_CHUNKS)) * CHUNK;
+  let p = corner + vec2f(cell) / f32(TERRAIN_QUADS) * CHUNK;
   return Ground(clipPosition(vec3f(p.x, groundHeight(p), p.y)), p);
 }
 
@@ -48,7 +49,7 @@ fn groundLayer(maps: texture_2d_array<f32>, p: vec2f, layer: u32, lod: f32) -> v
 @fragment
 fn terrainFragment(in: Ground) -> Pixel {
   let lod = max(0.0, log2(GROUND_TEXELS / view.pixelsPerMetre));
-  let blend = groundBlend(in.point);
+  var blend = groundBlend(in.point);
   var albedo = vec3f(0.0);
   var detail = vec3f(0.0, 0.0, 1e-4);
   var total = 0.0;

@@ -103,7 +103,7 @@ function triangleArea(p, a, b, c) {
   return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2
 }
 
-// Coordinates of every block that holds at least one voxel.
+// Coordinates of every block that holds at least one voxel, three numbers each.
 function occupiedBlocks(texels, dims) {
   const [w, h, d] = dims
   const [across, down] = [w / BLOCK, h / BLOCK]
@@ -115,9 +115,9 @@ function occupiedBlocks(texels, dims) {
     }
   const blocks = []
   occupied.forEach((found, i) => {
-    if (found) blocks.push([i % across, Math.floor(i / across) % down, Math.floor(i / (across * down))])
+    if (found) blocks.push(i % across, Math.floor(i / across) % down, Math.floor(i / (across * down)))
   })
-  return blocks
+  return Uint8Array.from(blocks)
 }
 
 // Empty voxels have no colour, so their 24 colour bits say how far a ray may jump: three bits

@@ -1,10 +1,9 @@
-// Reads the height and the ground layers. Expects world.wgsl and the terrain texture.
+// Reads the height and the ground layers. Expects world.wgsl and the terrain textures, which repeat
+// with the window.
 
-fn terrainAt(p: vec2f) -> vec4f {
-  return textureSampleLevel(terrain, linearClamp, p / (2.0 * world.halfSize) + 0.5, 0.0);
+fn groundHeight(p: vec2f) -> f32 {
+  return textureSampleLevel(heights, linearRepeat, p / WINDOW, 0.0).x;
 }
-
-fn groundHeight(p: vec2f) -> f32 { return terrainAt(p).x; }
 
 fn groundNormal(p: vec2f) -> vec3f {
   let e = 0.5;
@@ -13,8 +12,9 @@ fn groundNormal(p: vec2f) -> vec3f {
   return normalize(vec3f(-dx, 2.0 * e, -dz));
 }
 
-// The last layer covers whatever the first three leave bare.
-fn groundBlend(p: vec2f) -> vec4f {
-  let layers = terrainAt(p).yzw;
-  return vec4f(layers, max(0.0, 1.0 - dot(layers, vec3f(1.0))));
+// The share of every ground layer. They add up to about one.
+fn groundBlend(p: vec2f) -> array<f32, GROUND_LAYERS> {
+  let a = textureSampleLevel(soil, linearRepeat, p / WINDOW, 0, 0.0);
+  let b = textureSampleLevel(soil, linearRepeat, p / WINDOW, 1, 0.0);
+  return array(a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w);
 }

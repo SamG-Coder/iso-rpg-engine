@@ -1,7 +1,8 @@
 // Smart impostors. The camera sees a pixel-exact card for each of its headings,
 // with albedo, normal, depth and leaf mask. Rays see the voxel brick (bricks.js).
-import { HEADINGS, dot, viewBasis } from './camera.js'
+import { HEADINGS, viewBasis } from './camera.js'
 import { bindGroup, computePipeline, createBuffer, uniformBuffer } from './gpu.js'
+import { makeMips } from './mips.js'
 import captureCode from './shaders/capture.wgsl?raw'
 import downsampleCode from './shaders/downsample.wgsl?raw'
 
@@ -36,10 +37,13 @@ export class ImpostorBaker {
     this.downsample = computePipeline(device, downsampleCode)
   }
 
-  bake(parts) {
+  // `frame` comes from cardframe.js. `pause` is awaited between pieces of work, so that a game can
+  // go on drawing frames.
+  async bake(parts, frame, pause = () => {}) {
     const { device } = this
     const views = Array.from({ length: HEADINGS }, (_, heading) => viewBasis(heading))
-    const { rect, depthRadius } = cardFrame(parts, views)
+    const { depthRadius } = frame
+    const rect = [...frame.rect]
     const extent = [rect[2] - rect[0], rect[3] - rect[1]]
     const texelsPerMetre = Math.min(this.texelsPerMetre, this.maxCardSize / Math.max(...extent))
     // Whole multiples of 16 keep the first mips aligned.
@@ -63,11 +67,12 @@ export class ImpostorBaker {
         usage: RENDER_ATTACHMENT | TEXTURE_BINDING,
       }),
     )
-    const meshes = parts.map((part) => this.upload(part))
+    const meshes = []
+    for (const part of parts) meshes.push(await this.upload(part, pause))
 
-    views.forEach((view, layer) => {
+    for (const [layer, view] of views.entries()) {
       const encoder = device.createCommandEncoder()
-      const frame = uniformBuffer(
+      const uniforms = uniformBuffer(
         device,
         new Float32Array([...view.right, depthRadius, ...view.up, 0, ...view.toEye, 0, ...rect]),
       )
@@ -86,7 +91,7 @@ export class ImpostorBaker {
       })
       pass.setPipeline(this.capture)
       for (const mesh of meshes) {
-        pass.setBindGroup(0, bindGroup(device, this.capture, [frame, mesh.material, this.sampler, ...mesh.maps]))
+        pass.setBindGroup(0, bindGroup(device, this.capture, [uniforms, mesh.material, this.sampler, ...mesh.maps]))
         mesh.vertices.forEach((buffer, slot) => pass.setVertexBuffer(slot, buffer))
         pass.setIndexBuffer(mesh.index, 'uint32')
         pass.drawIndexed(mesh.count)
@@ -102,8 +107,9 @@ export class ImpostorBaker {
         source = target
       }
       device.queue.submit([encoder.finish()])
-      frame.destroy()
-    })
+      uniforms.destroy()
+      await pause()
+    }
 
     for (const texture of [fineColour, fineSurface, depth]) texture.destroy()
     for (const mesh of meshes) mesh.destroy()
@@ -118,18 +124,18 @@ export class ImpostorBaker {
     pass.end()
   }
 
-  upload(part) {
+  async upload(part, pause) {
     const { device } = this
     const vertices = [part.positions, part.normals, part.uvs, part.colors].map((data) =>
       createBuffer(device, data, GPUBufferUsage.VERTEX),
     )
     const index = createBuffer(device, part.index, GPUBufferUsage.INDEX)
     const material = uniformBuffer(device, new Float32Array([part.leaf ? 1 : 0]))
-    const maps = [
-      uploadImage(device, part.albedo, 'rgba8unorm-srgb'),
-      uploadImage(device, part.normal, FORMAT),
-      uploadImage(device, part.orm, FORMAT),
-    ]
+    const maps = []
+    for (const [image, format] of [[part.albedo, 'rgba8unorm-srgb'], [part.normal, FORMAT], [part.orm, FORMAT]]) {
+      maps.push(uploadImage(device, image, format))
+      await pause()
+    }
     const destroy = () => [...vertices, index, material, ...maps].forEach((resource) => resource.destroy())
     return { vertices, index, material, maps, count: part.index.length, destroy }
   }
@@ -137,26 +143,7 @@ export class ImpostorBaker {
 
 const cardBytes = ([width, height]) => Math.round(width * height * HEADINGS * 8 * (4 / 3))
 
-// The smallest card, in metres around the model origin, that fits every heading.
-function cardFrame(parts, views) {
-  const rect = [Infinity, Infinity, -Infinity, -Infinity]
-  let depthRadius = 0
-  for (const { positions } of parts)
-    for (let i = 0; i < positions.length; i += 3) {
-      const point = [positions[i], positions[i + 1], positions[i + 2]]
-      for (const { right, up, toEye } of views) {
-        const [x, y] = [dot(point, right), dot(point, up)]
-        if (x < rect[0]) rect[0] = x
-        if (y < rect[1]) rect[1] = y
-        if (x > rect[2]) rect[2] = x
-        if (y > rect[3]) rect[3] = y
-        depthRadius = Math.max(depthRadius, Math.abs(dot(point, toEye)))
-      }
-    }
-  return { rect, depthRadius: depthRadius * 1.01 }
-}
-
-// Uploads a texture, using the supplied mips or box-filtering the rest on the CPU.
+// Uploads a texture with its mips. Missing ones are averaged here, which takes time.
 export function uploadImage(device, image, format, layers = [image]) {
   const { width, height } = image
   const mipLevelCount = Math.floor(Math.log2(Math.max(width, height))) + 1
@@ -166,30 +153,17 @@ export function uploadImage(device, image, format, layers = [image]) {
     format,
     usage: TEXTURE_BINDING | COPY_DST,
   })
-  layers.forEach(({ data, mips = [] }, layer) => {
-    let level = data
+  layers.forEach(({ data, mips }, layer) => {
+    const levels = [data, ...makeMips({ data, width, height, mips })]
     for (let mip = 0; mip < mipLevelCount; mip++) {
       const [w, h] = [Math.max(1, width >> mip), Math.max(1, height >> mip)]
-      if (mip) level = mips[mip - 1] ?? halve(level, w, h)
       device.queue.writeTexture(
         { texture, mipLevel: mip, origin: [0, 0, layer] },
-        level,
+        levels[mip],
         { bytesPerRow: w * 4 },
         [w, h],
       )
     }
   })
   return texture
-}
-
-function halve(source, width, height) {
-  const target = new Uint8Array(width * height * 4)
-  const stride = width * 8
-  for (let y = 0; y < height; y++)
-    for (let x = 0; x < width * 4; x++) {
-      const from = y * 2 * stride + (x >> 2) * 8 + (x & 3)
-      target[y * width * 4 + x] =
-        (source[from] + source[from + 4] + source[from + stride] + source[from + stride + 4] + 2) >> 2
-    }
-  return target
 }

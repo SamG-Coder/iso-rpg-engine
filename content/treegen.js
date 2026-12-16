@@ -1,4 +1,5 @@
-// A small worker pool in front of TreeGen. Every job gets the next free worker.
+// A small worker pool in front of TreeGen. Every job gets the next free worker. A recipe marked
+// `light` comes without a voxel brick, so rays pass through it.
 
 const MAX_WORKERS = 6
 

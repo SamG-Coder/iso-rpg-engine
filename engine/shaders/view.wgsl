@@ -9,13 +9,14 @@ struct View {
   size: vec2f, jitter: vec2f,
   sunDirection: vec3f, sunRadius: f32,
   sunColour: vec3f, historyLimit: f32,
-  zenith: vec3f, cacheBlend: f32,
+  zenith: vec3f, cacheRefreshes: f32, // since the light last changed
   horizon: vec3f, exposure: f32,
   lantern: vec4f, // position and radius
   lanternColour: vec3f, debugView: f32,
   time: f32, water: f32, // seconds, and one of the states below
   cutFeet: f32, cutMoved: f32, // ground height of who stands behind the cut, and whether it moves
   cut: vec4f, // a see-through circle: middle and radius in pixels, and how open it is
+  cacheCorner: vec2f, // of the light cache, in whole cells
 }
 
 const WATER_NONE = 0.0; // no water on screen
@@ -71,10 +72,13 @@ const FINISHED = 256.0;
 fn isFinished(samples: f32, pixel: vec2i) -> bool { return min(samples, historyLimitAt(pixel)) >= FINISHED; }
 
 const CUT_HISTORY = 10.0; // samples kept while the see-through circle moves over a pixel
+const RIM_HISTORY = 2.0; // along its rim, where nothing is see-through any more
 
+// The rim makes a pixel forget what it saw through the circle before the circle leaves it.
 fn historyLimitAt(pixel: vec2i) -> f32 {
-  let inCut = distance(vec2f(pixel) + 0.5, view.cut.xy) < view.cut.z + 2.0;
-  return select(view.historyLimit, min(view.historyLimit, CUT_HISTORY), view.cutMoved > 0.0 && inCut);
+  let away = (distance(vec2f(pixel) + 0.5, view.cut.xy) - 2.0) / view.cut.z;
+  if (view.cutMoved == 0.0 || away > 1.0) { return view.historyLimit; }
+  return min(view.historyLimit, select(CUT_HISTORY, RIM_HISTORY, away > 0.93));
 }
 
 fn luminance(colour: vec3f) -> f32 { return dot(colour, vec3f(0.2126, 0.7152, 0.0722)); }

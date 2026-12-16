@@ -1,0 +1,148 @@
+// Keeps the world around the hero loaded: first the species that grow there, then the chunks.
+import { CHUNK, WINDOW_CHUNKS } from '../../engine/chunk.js'
+import { makeGround } from '../../content/treegen.js'
+import { Flora } from './flora.js'
+import { GROUND } from './ground.js'
+import { Land } from './land.js'
+import { WATER_LEVEL, regionsAt } from './map.js'
+import { REGIONS, REGION_NAMES } from './regions.js'
+import { FIELD_TURF } from './species.js'
+
+const WORKERS = Math.max(1, Math.min(3, navigator.hardwareConcurrency - 2))
+const SLACK = 20 // metres the hero may stray from the middle of the window
+const GROW_AHEAD = 110 // metres beyond the window at which species start to grow
+const LET_GO = 260 // metres beyond the window at which they are freed
+
+const WATER = {
+  level: WATER_LEVEL,
+  // Brown woodland water: red and blue fade first. Tint is the colour of what floats in it.
+  absorption: [1, 0.7, 1.05],
+  tint: [0.012, 0.02, 0.01],
+  reflectivity: 4, // 1 is physical. From this high up that looks too dim
+  ripple: 0.05,
+}
+
+const SPECIES_OF = REGION_NAMES.map((name) => {
+  const { plants, grass, fields = [] } = REGIONS[name]
+  const turf = [grass.open, grass.wood, ...fields.map((crop) => FIELD_TURF[crop])]
+  return [...plants.map(({ species }) => species), ...turf.filter(Boolean)]
+})
+
+const nextFrame = () => new Promise(requestAnimationFrame)
+
+export class Realm {
+  #regions = new Map() // the regions that touch a chunk, by chunk
+  #workers = []
+  #turn = 0
+  #awaited = new Map() // chunk key to the function that takes it
+  #moving = null
+  #lastChunk = ''
+
+  constructor(engine) {
+    this.engine = engine
+    this.land = new Land(() => engine.world)
+    for (let i = 0; i < WORKERS; i++) {
+      const worker = new Worker(new URL('./chunk.worker.js', import.meta.url), { type: 'module' })
+      worker.onmessage = ({ data }) => this.#receive(data)
+      worker.onerror = ({ message }) => console.error(`Chunk: ${message}`)
+      this.#workers.push(worker)
+    }
+    this.flora = new Flora(engine, (species) => this.#workers.forEach((worker) => worker.postMessage({ species })))
+  }
+
+  // Loads everything around a place from nothing.
+  async enter([x, z], onProgress) {
+    const origin = originFor(x, z)
+    const names = this.#speciesOf(windowAt(origin, 1))
+    const steps = names.size + Object.keys(GROUND).length + WINDOW_CHUNKS ** 2
+    let done = 0
+    const track = (label) => (result) => {
+      onProgress(++done / steps, label)
+      return result
+    }
+    // Trees take longest to grow, so they start first and nobody waits for them at the end.
+    const grounds = Object.values(GROUND).map((recipe) => makeGround(recipe).then(track('soil')))
+    this.engine.setWorld({ ground: await Promise.all(grounds), water: WATER })
+    await Promise.all([...names].map((name) => this.flora.need([name]).then(track(name))))
+    await this.#moveTo(origin, () => onProgress(++done / steps, 'land'))
+  }
+
+  // Call this every frame with the place of the hero.
+  follow([x, z]) {
+    const chunk = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`
+    if (chunk !== this.#lastChunk) this.#tend(x, z)
+    this.#lastChunk = chunk
+    if (this.#moving) return
+    const { origin } = this.engine.world
+    const strayed = [x, z].some((metres, axis) => Math.abs(metres - (origin[axis] + WINDOW_CHUNKS / 2) * CHUNK) > SLACK)
+    if (!strayed) return
+    this.#moving = this.#moveTo(originFor(x, z))
+      .catch((error) => console.error(error))
+      .finally(() => (this.#moving = null))
+  }
+
+  // Grows what lies ahead and frees what was left behind.
+  #tend(x, z) {
+    const around = (metres) => this.#speciesOf(windowAt(originFor(x, z), Math.ceil(metres / CHUNK)))
+    this.flora.need(around(GROW_AHEAD), nextFrame)
+    this.flora.keepOnly(around(LET_GO))
+  }
+
+  // The window moves only once all its new chunks are there, so nothing half-built is ever seen.
+  async #moveTo(origin, onChunk = () => {}) {
+    const { world } = this.engine
+    const missing = windowAt(origin, 0).filter(([i, j]) => !world.holds(i, j))
+    await this.flora.need(this.#speciesOf(missing.flatMap(([i, j]) => windowAround(i, j))), nextFrame)
+    const arrivals = await Promise.all(
+      missing.map(async ([i, j]) => {
+        const chunk = await this.#build(i, j)
+        onChunk()
+        return chunk
+      }),
+    )
+    this.land.forget(origin)
+    for (const { i, j, obstacles } of arrivals) this.land.add(i, j, obstacles)
+    world.show(origin, arrivals)
+  }
+
+  // Neighbours go to the same worker, because they share much of their planting.
+  #build(i, j) {
+    const worker = this.#workers[Math.floor(this.#turn++ / 4) % WORKERS]
+    return new Promise((resolve) => {
+      this.#awaited.set(`${i},${j}`, resolve)
+      worker.postMessage({ i, j })
+    })
+  }
+
+  #receive(chunk) {
+    const key = `${chunk.i},${chunk.j}`
+    this.#awaited.get(key)(chunk)
+    this.#awaited.delete(key)
+  }
+
+  #speciesOf(chunks) {
+    const regions = new Set(chunks.flatMap(([i, j]) => this.#regionsOf(i, j)))
+    return new Set([...regions].flatMap((index) => SPECIES_OF[index]))
+  }
+
+  #regionsOf(i, j) {
+    const key = i * 4096 + j
+    if (!this.#regions.has(key)) {
+      const found = new Set()
+      for (let dz = 0; dz <= CHUNK; dz += 8)
+        for (let dx = 0; dx <= CHUNK; dx += 8) for (const [index] of regionsAt(i * CHUNK + dx, j * CHUNK + dz)) found.add(index)
+      this.#regions.set(key, [...found])
+    }
+    return this.#regions.get(key)
+  }
+}
+
+const originFor = (...place) => place.map((metres) => Math.round(metres / CHUNK) - WINDOW_CHUNKS / 2)
+
+// All chunks of a window, with a border of so many more around it.
+function windowAt([left, back], border) {
+  const side = WINDOW_CHUNKS + 2 * border
+  return Array.from({ length: side ** 2 }, (_, k) => [left - border + (k % side), back - border + Math.floor(k / side)])
+}
+
+const windowAround = (i, j) => Array.from({ length: 9 }, (_, k) => [i - 1 + (k % 3), j - 1 + Math.floor(k / 3)])
