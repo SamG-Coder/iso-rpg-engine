@@ -82,6 +82,18 @@ Characters are live impostors. Every frame each one is drawn into a small tile a
 
 When a tree hides the character, a circle of it opens up. Leaves are left out by chance, more often toward the middle, and the accumulated frames turn that into smooth transparency.
 
+The edge of a shadow that a character throws on itself widens with the distance to what casts it, and takes more samples only where it is wide.
+
+### Creating a hero
+
+![The first screen: race and gender on the left, the hero in the middle, looks on the right](docs/creation.jpg)
+
+The game starts with the choice of race, gender, skin, hair, beard, outfit, height and build. The hero is remembered in the browser. With `?at=x,z` in the address the game skips this screen and starts at that place.
+
+Humans, elves, dwarves and orcs share all models and motions. A race in `races.js` is a list of proportions, skin colours and a change to the shape of the head. `Skeleton.sizesFor` turns the proportions into lengths and widths of bones, and the hips follow the legs, so feet stay on the ground and strides fit.
+
+`Engine.createPortrait` draws a character large on a canvas of its own with the same passes as in the world. The land loads behind this screen, and shader programs compile in the background, so the hero shows up after about two seconds.
+
 `tools/blender` builds the template with [BlenderCLI](https://github.com/SamG-Coder/BlenderCLI):
 
 ```sh
@@ -99,12 +111,13 @@ The body is described by measured cross-sections in `form.py`. Clothes are that 
 | Walk | Click or hold, WASD | Left stick | Tap, or drag for a stick |
 | Zoom | Wheel | Right stick | Pinch |
 | Turn the camera | Q and E | Shoulders | |
+| Choose in a menu | Click, or arrows and Enter | D-pad or left stick, A | Tap |
 
 ## Layout
 
 - `engine` draws and lights the world. Start at `engine.js`.
 - `content` grows TreeGen models in workers and returns plain arrays. It is the only code that knows TreeGen.
-- `game/client` starts the game and reads the input devices.
+- `game/client` starts the game, reads the input devices, and holds the screens.
 - `game/scene` holds the land. `map.js`, `water.js`, `landforms.js`, `openness.js`, `regions.js`, `places.js` and `roads.js` design it, `planter.js` plants it, `realm.js` keeps it loaded around the hero, and `land.js` finds a way through it.
 - `game/characters` assembles people and makes them walk.
 - `tools/blender` builds the characters, and `tools/map.mjs` draws and checks the map.

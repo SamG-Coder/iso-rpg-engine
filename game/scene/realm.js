@@ -51,21 +51,21 @@ export class Realm {
     this.flora = new Flora(engine, (species) => this.#workers.forEach((worker) => worker.postMessage({ species })))
   }
 
-  // Loads everything around a place from nothing.
+  // Makes the soils and an empty world. Characters can be shown from here on.
+  async prepare() {
+    const ground = await Promise.all(Object.values(GROUND).map((recipe) => makeGround(recipe)))
+    await this.engine.setWorld({ ground, water: WATER })
+  }
+
+  // Loads everything around a place from nothing. Leaves the screen free to draw meanwhile.
   async enter([x, z], onProgress) {
     const origin = originFor(x, z)
     const names = this.#speciesOf(windowAt(origin, 1))
-    const steps = names.size + Object.keys(GROUND).length + WINDOW_CHUNKS ** 2
+    const steps = names.size + WINDOW_CHUNKS ** 2
     let done = 0
-    const track = (label) => (result) => {
-      onProgress(++done / steps, label)
-      return result
-    }
-    // Trees take longest to grow, so they start first and nobody waits for them at the end.
-    const grounds = Object.values(GROUND).map((recipe) => makeGround(recipe).then(track('soil')))
-    this.engine.setWorld({ ground: await Promise.all(grounds), water: WATER })
-    await Promise.all([...names].map((name) => this.flora.need([name]).then(track(name))))
-    await this.#moveTo(origin, () => onProgress(++done / steps, 'land'))
+    const advance = (label) => onProgress(++done / steps, label)
+    await Promise.all([...names].map((name) => this.flora.need([name], nextFrame).then(() => advance(name))))
+    await this.#moveTo(origin, () => advance('land'))
   }
 
   // Call this every frame with the place of the hero.

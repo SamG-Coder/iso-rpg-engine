@@ -30,12 +30,18 @@ class Sleeve {
   update(pose, chest, arm, side, reset) {
     // Rest elbow on the shared figure, transformed by the upper arm skin matrix.
     const x = side * 0.371
-    const relative = k => pose[arm + k] * x + pose[arm + 4 + k] * 1.228 - pose[arm + 8 + k] * 0.01
-      + pose[arm + 12 + k] - pose[chest + 12 + k]
-    const dx = relative(0), dy = relative(1), dz = relative(2)
-    const along = axis => dx * pose[axis] + dy * pose[axis + 1] + dz * pose[axis + 2]
-    this.out = clamp(side * along(chest) - 0.24, 0.10)
-    this.forward = clamp(along(chest + 8) + 0.03, 0.20)
+    const relative = (k) =>
+      pose[arm + k] * x +
+      pose[arm + 4 + k] * 1.228 -
+      pose[arm + 8 + k] * 0.01 +
+      pose[arm + 12 + k] -
+      pose[chest + 12 + k]
+    const dx = relative(0),
+      dy = relative(1),
+      dz = relative(2)
+    const along = (axis) => dx * pose[axis] + dy * pose[axis + 1] + dz * pose[axis + 2]
+    this.out = clamp(side * along(chest) - 0.24, 0.1)
+    this.forward = clamp(along(chest + 8) + 0.03, 0.2)
     if (reset) {
       this.lag.offset = this.forward
       this.lag.velocity = 0
@@ -91,7 +97,16 @@ export class Cloth {
     }
     // A swap or teleport can put a new garment in the middle of a stride.
     if (reset) {
-      for (const spring of [this.shoulder, this.train, this.drag, this.lift, this.hem, this.flare, this.swing, this.trail]) {
+      for (const spring of [
+        this.shoulder,
+        this.train,
+        this.drag,
+        this.lift,
+        this.hem,
+        this.flare,
+        this.swing,
+        this.trail,
+      ]) {
         spring.offset = spring.velocity = 0
       }
       this.lift.offset = clearance + running * 0.38

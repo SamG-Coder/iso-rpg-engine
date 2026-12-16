@@ -25,13 +25,15 @@ async function readGLB(url) {
 
 // One mesh with its vertices interleaved for the GPU. `jointOf` maps its joints to the skeleton's.
 function packMesh({ attributes, indices }, read, jointOf) {
-  const [positions, normals, colours, joints, weights] = ['POSITION', 'NORMAL', 'COLOR_0', 'JOINTS_0', 'WEIGHTS_0'].map((name) =>
-    read(attributes[name]),
+  const [positions, normals, colours, joints, weights] = ['POSITION', 'NORMAL', 'COLOR_0', 'JOINTS_0', 'WEIGHTS_0'].map(
+    (name) => read(attributes[name]),
   )
   const places = attributes.TEXCOORD_0 === undefined ? null : read(attributes.TEXCOORD_0)
   const count = positions.length / 3
   const vertices = new ArrayBuffer(count * VERTEX_BYTES)
-  const [floats, shorts, signed, unsigned] = [Float32Array, Uint16Array, Int8Array, Uint8Array].map((Type) => new Type(vertices))
+  const [floats, shorts, signed, unsigned] = [Float32Array, Uint16Array, Int8Array, Uint8Array].map(
+    (Type) => new Type(vertices),
+  )
   const colourScale = colours instanceof Float32Array ? 65535 : 1
   for (let i = 0; i < count; i++) {
     const at = i * VERTEX_BYTES
@@ -50,6 +52,20 @@ function packMesh({ attributes, indices }, read, jointOf) {
   return { vertices, indices: Uint32Array.from(read(indices)) }
 }
 
+// A copy of a mesh with its points moved. `move` gets each one as [x, y, z] and changes it.
+export function reshape({ vertices, indices }, move) {
+  const copy = vertices.slice(0)
+  const floats = new Float32Array(copy)
+  const step = VERTEX_BYTES / 4
+  const point = [0, 0, 0]
+  for (let at = 0; at < floats.length; at += step) {
+    for (let k = 0; k < 3; k++) point[k] = floats[at + k]
+    move(point)
+    floats.set(point, at)
+  }
+  return { vertices: copy, indices }
+}
+
 // Returns { skeleton, meshes: {name: mesh} }. Clothes are read with the skeleton of their wearer.
 export async function loadModel(url, skeleton) {
   const { json, read } = await readGLB(url)
@@ -57,7 +73,8 @@ export async function loadModel(url, skeleton) {
   skeleton ??= new Skeleton(json, read)
   const jointOf = skin.joints.map((node) => skeleton.names.indexOf(json.nodes[node].name))
   const meshes = {}
-  for (const { mesh, name } of json.nodes) if (mesh !== undefined) meshes[name] = packMesh(json.meshes[mesh].primitives[0], read, jointOf)
+  for (const { mesh, name } of json.nodes)
+    if (mesh !== undefined) meshes[name] = packMesh(json.meshes[mesh].primitives[0], read, jointOf)
   return { skeleton, meshes }
 }
 
@@ -67,7 +84,9 @@ export class Skeleton {
   constructor(json, read) {
     const skin = json.skins[0]
     const nodes = skin.joints.map((index) => json.nodes[index])
-    const parents = skin.joints.map((index) => skin.joints.findIndex((other) => json.nodes[other].children?.includes(index)))
+    const parents = skin.joints.map((index) =>
+      skin.joints.findIndex((other) => json.nodes[other].children?.includes(index)),
+    )
     // Parents come before their children, so one pass poses the whole skeleton.
     const order = []
     while (order.length < nodes.length)
@@ -86,7 +105,10 @@ export class Skeleton {
     this.world = new Float32Array(order.length * 16)
     this.matrices = new Float32Array(order.length * 16)
     this.unbind = Float32Array.from(order.flatMap((i) => [...unbind.subarray(i * 16, i * 16 + 16)]))
-    this.clips = Object.fromEntries((json.animations ?? []).map((clip) => [clip.name, this.#readClip(clip, json, read)]))
+    this.usual = this.sizesFor()
+    this.clips = Object.fromEntries(
+      (json.animations ?? []).map((clip) => [clip.name, this.#readClip(clip, json, read)]),
+    )
   }
 
   #readClip({ channels, samplers }, json, read) {
@@ -112,9 +134,9 @@ export class Skeleton {
   }
 
   // Blends clips into joint matrices for the GPU. `layers` lists { clip, phase, weight } with phases
-  // from 0 to 1. `place` is the matrix that puts the model into the world. The same array is
-  // returned every time.
-  pose(layers, place) {
+  // from 0 to 1. `place` is the matrix that puts the model into the world, `sizes` comes from
+  // sizesFor(). The same array is returned every time.
+  pose(layers, place, sizes = this.usual) {
     const { local, world, matrices } = this
     local.translation.set(this.rest.translation)
     local.rotation.set(this.rest.rotation)
@@ -124,15 +146,51 @@ export class Skeleton {
       total += weight
       const { seconds, tracks } = this.clips[clip]
       // The first layer replaces the rest pose, later ones are mixed in by their share.
-      for (const track of tracks) mixTrack(local[track.path], track, (phase - Math.floor(phase)) * seconds, weight / total)
+      for (const track of tracks)
+        mixTrack(local[track.path], track, (phase - Math.floor(phase)) * seconds, weight / total)
     }
     for (let i = 0; i < this.names.length; i++) {
-      compose(matrices, i * 16, local.translation, i * 3, local.rotation, i * 4)
       const parent = this.parents[i]
+      // A joint sits where the bone before it ends. The root stands as high as the legs are long.
+      const t = local.translation
+      const wide = parent < 0 ? 1 : sizes.width[parent]
+      const long = parent < 0 ? sizes.legs : sizes.length[parent]
+      t[i * 3] *= wide
+      t[i * 3 + 1] *= long
+      t[i * 3 + 2] *= wide
+      if (parent < 0) t[i * 3 + 1] += sizes.lift
+      compose(matrices, i * 16, t, i * 3, local.rotation, i * 4)
       multiply(world, i * 16, parent < 0 ? place : world, Math.max(0, parent) * 16, matrices, i * 16)
     }
-    for (let at = 0; at < matrices.length; at += 16) multiply(matrices, at, world, at, this.unbind, at)
+    for (let i = 0; i < this.names.length; i++) {
+      stretch(world, i * 16, sizes.width[i], sizes.length[i])
+      multiply(matrices, i * 16, world, i * 16, this.unbind, i * 16)
+    }
     return matrices
+  }
+
+  // Turns proportions into a length and a width for every bone, all relative to the model:
+  // { legs, torso, arms, head, shoulders, girth, limbs }. Feet stay on the ground, because the hips
+  // rise and sink with the length of the legs.
+  sizesFor({ legs = 1, torso = 1, arms = 1, head = 1, shoulders = 1, girth = 1, limbs = 1 } = {}) {
+    const kinds = [
+      [/^(hips|spine|chest)/, torso, girth],
+      [/^shoulder/, shoulders, torso],
+      [/^(upperarm|forearm)/, arms, limbs],
+      [/^(hand|fingers|tips)/, arms, arms],
+      [/^neck/, torso, limbs],
+      [/^head/, head, head],
+      [/^(thigh|shin)/, legs, limbs],
+      [/^(foot|toe)/, legs, legs],
+    ]
+    const found = this.names.map((name) => kinds.find(([pattern]) => pattern.test(name)))
+    const thigh = this.rest.translation[this.names.indexOf('thigh.L') * 3 + 1]
+    return {
+      length: Float32Array.from(found, ([, long]) => long),
+      width: Float32Array.from(found, ([, , wide]) => wide),
+      legs,
+      lift: (legs - torso) * thigh, // thighs hang from the hips, which belong to the torso
+    }
   }
 }
 
@@ -183,6 +241,15 @@ export function compose(out, at, translation, t, rotation, r) {
   out[at + 11] = 0
   for (let k = 0; k < 3; k++) out[at + 12 + k] = translation[t + k]
   out[at + 15] = 1
+}
+
+// Makes a bone longer and wider. Children are placed before this, so they do not inherit it.
+function stretch(out, at, wide, long) {
+  for (let k = 0; k < 3; k++) {
+    out[at + k] *= wide
+    out[at + 4 + k] *= long
+    out[at + 8 + k] *= wide
+  }
 }
 
 // `out` must not overlap the two that are multiplied.

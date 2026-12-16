@@ -21,7 +21,13 @@ export function attachTouch(surface, { report, send }) {
     if (event.pointerType !== 'touch') return
     report('touch')
     surface.setPointerCapture(event.pointerId)
-    fingers.set(event.pointerId, { x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY, since: event.timeStamp })
+    fingers.set(event.pointerId, {
+      x: event.clientX,
+      y: event.clientY,
+      startX: event.clientX,
+      startY: event.clientY,
+      since: event.timeStamp,
+    })
     if (fingers.size === 2) {
       apart = spread()
       release()

@@ -2,91 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Isometric RPG</title>
     <link rel="icon" href="data:," />
-    <style>
-      html,
-      body {
-        height: 100%;
-        margin: 0;
-        overflow: hidden;
-        background: #11150f;
-        color: #eef0e6;
-        font: 13px/1.4 system-ui, sans-serif;
-      }
-      [hidden] {
-        display: none !important;
-      }
-      #view {
-        width: 100%;
-        height: 100%;
-        display: block;
-        touch-action: none;
-        cursor: grab;
-      }
-      #view:active {
-        cursor: grabbing;
-      }
-      #loading {
-        position: fixed;
-        inset: 0;
-        display: grid;
-        place-content: center;
-        gap: 10px;
-        text-align: center;
-      }
-      #bar {
-        width: 260px;
-        accent-color: #a9c46c;
-      }
-      #panel {
-        position: fixed;
-        left: 12px;
-        bottom: 12px;
-        max-width: calc(100vw - 24px);
-        box-sizing: border-box;
-        padding: 10px 14px;
-        border-radius: 8px;
-        background: rgb(14 18 12 / 78%);
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 8px 16px;
-        font-variant-numeric: tabular-nums;
-      }
-      #panel label {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-      }
-      #panel :is(button, select) {
-        font: inherit;
-        color: inherit;
-        background: #2c3525;
-        border: 1px solid #4a573d;
-        border-radius: 5px;
-        padding: 4px 10px;
-      }
-      #panel input {
-        accent-color: #a9c46c;
-      }
-      #play {
-        min-width: 76px;
-      }
-      #panel p {
-        flex-basis: 100%;
-        margin: 0;
-        color: #b9c0ab;
-      }
-    </style>
+    <link rel="stylesheet" href="/game/client/client.css" />
   </head>
   <body>
     <canvas id="view"></canvas>
-    <div id="loading" role="status">
-      <span id="loading-label">Growing the forest</span>
-      <progress id="bar" max="1" value="0"></progress>
-    </div>
     <script type="module" src="/game/client/main.js"></script>
   </body>
 </html>

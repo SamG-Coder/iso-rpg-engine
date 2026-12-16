@@ -18,16 +18,52 @@ const LANTERN_RAYS = 4;
 // uses the upper half of albedo alpha for its strand direction.
 const HAIR = 4u;
 
-// The share of the sun that the character itself leaves over at a point.
-fn ownShadow(tile: ActorTile, p: vec3f) -> f32 {
+// The share of the sun that the character itself leaves over at a point. The edge of a shadow widens
+// with the distance to what casts it, so a first look around finds out how far away that is.
+fn ownShadow(tile: ActorTile, p: vec3f, turn: f32) -> f32 {
   let place = sunPlace(tile, p);
-  let size = f32(textureDimensions(sunTiles).x);
-  let at = (place.xy * vec2f(0.5, -0.5) + 0.5) * size;
-  var lit = 0.0;
-  for (var i = 0; i < 9; i++) {
-    lit += sunPasses(textureLoad(sunTiles, vec2i(at) + vec2i(i % 3, i / 3) * 2 - 2, i32(tile.layer), 0), place.z);
+  let texels = f32(textureDimensions(sunTiles).x) / TILE_METRES; // per metre
+  let at = (place.xy * vec2f(0.5, -0.5) + 0.5) * TILE_METRES * texels;
+  let layer = i32(tile.layer);
+  let sharp = 1.5 / texels;
+
+  // Only what reaches into the cone between the point and the disc of the sun is in the way.
+  let reach = max(sharp, 0.5 * view.sunRadius);
+  let looks = samplesFor(reach * texels);
+  var gap = 0.0;
+  var blockers = 0.0;
+  for (var i = 0; i < looks; i++) {
+    let offset = onDisc(i, looks, turn);
+    let away = dot(offset, offset) * reach; // closer together in the middle, where the cone is narrow
+    let depth = textureLoad(sunTiles, vec2i(at + offset * length(offset) * reach * texels), layer, 0);
+    if (sunPasses(depth, place.z + away / max(view.sunRadius, 0.1)) > 0.0) { continue; }
+    gap += (0.5 - depth) * SUN_RANGE - place.z;
+    blockers += 1.0;
   }
-  return lit / 9.0;
+  let blur = clamp(view.sunRadius * gap / max(blockers, 1.0), sharp, reach);
+  let count = samplesFor(blur * texels);
+  var lit = 0.0;
+  for (var i = 0; i < count; i++) {
+    let offset = onDisc(i, count, turn) * blur;
+    lit += sunPasses(textureLoad(sunTiles, vec2i(at + offset * texels), layer, 0), place.z + length(offset));
+  }
+  return lit / f32(count);
+}
+
+// Wide discs need more samples to look smooth. `radius` in texels.
+fn samplesFor(radius: f32) -> i32 { return clamp(i32(radius * 5.0), 8, 96); }
+
+// Point `i` of `count`, spread evenly over a disc of radius one.
+fn onDisc(i: i32, count: i32, turn: f32) -> vec2f {
+  let angle = turn + f32(i) * 2.3999632;
+  return vec2f(cos(angle), sin(angle)) * sqrt((f32(i) + 0.5) / f32(count));
+}
+
+// For places that the cache does not know: sky above and the ground that mirrors a little of it.
+fn underOpenSky() -> CacheCell {
+  let mean = mix(view.horizon, view.zenith, 0.5) * 0.6;
+  let up = vec3f(0.0, 0.3, 0.0);
+  return CacheCell(mean, 1.0, mean.r * up, 1u, mean.g * up, 0.0, mean.b * up, 0.0);
 }
 
 // All eight cache cells around a point, blended. Characters get no second frame to average over.
@@ -49,7 +85,8 @@ fn lightAround(p: vec3f) -> CacheCell {
     sum.blue += cell.blue * weight;
     total += weight;
   }
-  let scale = 1.0 / max(total, 1e-3);
+  if (total == 0.0) { return underOpenSky(); }
+  let scale = 1.0 / total;
   return CacheCell(sum.mean * scale, 0.0, sum.red * scale, 1u, sum.green * scale, 0.0, sum.blue * scale, 0.0);
 }
 
@@ -60,10 +97,9 @@ fn openness(texel: vec2i, layer: i32, height: f32, turn: f32) -> f32 {
   let reach = 0.16 * actors.tilePixels * f32(SUPERSAMPLE) / TILE_METRES;
   var closed = 0.0;
   for (var i = 0; i < 12; i++) {
-    let angle = turn + f32(i) * 2.3999632;
-    let radius = reach * sqrt((f32(i) + 0.5) / 12.0);
-    let rise = heightAt(texel + vec2i(vec2f(cos(angle), sin(angle)) * radius), layer) - height;
-    let metres = radius / reach * 0.16;
+    let offset = onDisc(i, 12, turn);
+    let rise = heightAt(texel + vec2i(offset * reach), layer) - height;
+    let metres = length(offset) * 0.16;
     closed += clamp(rise / metres, 0.0, 1.0) * smoothstep(0.45, 0.1, rise);
   }
   return 1.0 - 0.75 * closed / 12.0;
@@ -145,7 +181,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var light = albedo.rgb * max(bounced, around.mean * 0.15) * open;
 
   if (dot(normal, view.sunDirection) > select(0.0, -0.38, material == SKIN)) {
-    var lit = ownShadow(tile, p);
+    var lit = ownShadow(tile, p, turn);
     if (lit > 0.0) {
       var through = 0.0;
       for (var i = 0; i < SUN_RAYS; i++) { through += visibility(p, sunSample(random2()), FAR); }

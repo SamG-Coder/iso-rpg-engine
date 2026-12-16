@@ -22,6 +22,7 @@ import lightCode from './shaders/light.wgsl?raw'
 import waterCode from './shaders/water.wgsl?raw'
 import filterCode from './shaders/filter.wgsl?raw'
 import presentCode from './shaders/present.wgsl?raw'
+import tonemapCode from './shaders/tonemap.wgsl?raw'
 import ripplesCode from './shaders/ripples.wgsl?raw'
 import actorsCode from './shaders/actors.wgsl?raw'
 import actorDrawCode from './shaders/actordraw.wgsl?raw'
@@ -56,17 +57,22 @@ export class Renderer {
     this.format = navigator.gpu.getPreferredCanvasFormat()
     this.context.configure({ device, format: this.format, alphaMode: 'opaque' })
     this.timer = new GPUTimer(device)
-    this.createPipelines()
-    this.createWorldBindings()
   }
 
-  createPipelines() {
+  static async create(device, canvas, world) {
+    const renderer = new Renderer(device, canvas, world)
+    await renderer.createPipelines()
+    renderer.createWorldBindings()
+    return renderer
+  }
+
+  async createPipelines() {
     const { device } = this
     const raster = device.createShaderModule({
       code: viewCode + worldCode + terrainCode + soilCode + tileCode + gbufferCode,
     })
     const surfacePipeline = (name, topology) =>
-      device.createRenderPipeline({
+      device.createRenderPipelineAsync({
         layout: 'auto',
         vertex: { module: raster, entryPoint: `${name}Vertex` },
         fragment: {
@@ -77,36 +83,39 @@ export class Renderer {
         primitive: { topology },
         depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
       })
-    this.terrainPipeline = surfacePipeline('terrain', 'triangle-list')
-    this.cardPipeline = surfacePipeline('card', 'triangle-strip')
-
     const rays = viewCode + worldCode + terrainCode + soilCode + raysCode
-    this.bridgePipeline = computePipeline(device, viewCode + bridgeCode)
-    this.cachePipeline = computePipeline(device, rays + radianceCode + cacheCode, { STOP_ABOVE: 1 })
-    this.sunPipeline = computePipeline(device, rays + surfaceCode + sunCode, { STOP_ABOVE: 1 })
-    this.lightPipeline = computePipeline(device, rays + surfaceCode + radianceCode + materialCode + lightCode)
-    this.waterPipeline = computePipeline(device, rays + surfaceCode + radianceCode + waterCode, { STOP_ABOVE: 1 })
-    this.filterPipelines = FILTER_SPACINGS.map((SPACING) => computePipeline(device, viewCode + filterCode, { SPACING }))
     const actorLight = computePipeline(device, rays + radianceCode + materialCode + actorsCode + actorLightCode, {
       STOP_ABOVE: 1,
     })
-    this.actors = new ActorLayer(
-      device,
-      createActorPipelines(device, viewCode + actorsCode + actorDrawCode, actorLight),
-    )
     const present = device.createShaderModule({
-      code: viewCode + worldCode + terrainCode + actorsCode + presentCode + ripplesCode + presenceCode,
+      code: viewCode + worldCode + terrainCode + actorsCode + tonemapCode + presentCode + ripplesCode + presenceCode,
     })
-    this.presentPipeline = device.createRenderPipeline({
-      layout: 'auto',
-      vertex: { module: present },
-      fragment: { module: present, targets: [{ format: this.format }], constants: { GUARD } },
-    })
+    const compiling = {
+      terrainPipeline: surfacePipeline('terrain', 'triangle-list'),
+      cardPipeline: surfacePipeline('card', 'triangle-strip'),
+      bridgePipeline: computePipeline(device, viewCode + bridgeCode),
+      cachePipeline: computePipeline(device, rays + radianceCode + cacheCode, { STOP_ABOVE: 1 }),
+      sunPipeline: computePipeline(device, rays + surfaceCode + sunCode, { STOP_ABOVE: 1 }),
+      lightPipeline: computePipeline(device, rays + surfaceCode + radianceCode + materialCode + lightCode),
+      waterPipeline: computePipeline(device, rays + surfaceCode + radianceCode + waterCode, { STOP_ABOVE: 1 }),
+      filterPipelines: Promise.all(
+        FILTER_SPACINGS.map((SPACING) => computePipeline(device, viewCode + filterCode, { SPACING })),
+      ),
+      actorPipelines: createActorPipelines(device, viewCode + actorsCode + actorDrawCode, actorLight),
+      presentPipeline: device.createRenderPipelineAsync({
+        layout: 'auto',
+        vertex: { module: present },
+        fragment: { module: present, targets: [{ format: this.format }], constants: { GUARD } },
+      }),
+    }
+    const compiled = await Promise.all(Object.values(compiling))
+    Object.keys(compiling).forEach((name, i) => (this[name] = compiled[i]))
   }
 
   // Bindings that stay the same for the life of the world.
   createWorldBindings() {
     const { device, world } = this
+    this.actors = new ActorLayer(device, this.actorPipelines)
     const buffer = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST })
     this.viewData = new Float32Array(60)
     this.view = buffer(this.viewData.byteLength, GPUBufferUsage.UNIFORM)
@@ -127,27 +136,31 @@ export class Renderer {
       ...[this.view, null, heights, repeat, null, null, null],
       ...[instances, speciesTable, this.visible],
     ])
-    this.actorLightGroup = bindGroup(device, this.actors.pipelines.light, this.actors.lightTextures, 1)
+    this.actorLightGroup = bindGroup(device, this.actors.pipelines.light, this.actors.lightBindings(), 1)
     this.bindRays()
   }
 
   // Everything that rays look at. The store of bricks replaces its resources when it needs more room.
   bindRays() {
-    const { device, world } = this
-    const { info, heights, soil, groundAlbedo, cells, brickParts, bricks } = world
-    const [voxels, directories] = [bricks.voxels, bricks.directories.buffer]
-    const bind = (pipeline, colours, cache) =>
-      bindGroup(device, pipeline, [
-        ...[this.view, info, heights, this.repeat, ...(colours ? [soil, groundAlbedo] : [null, null])],
-        ...[voxels, cells, brickParts, cache && this.cache, directories],
-      ])
-    this.sunRayGroup = bind(this.sunPipeline, false, false)
-    this.actorRayGroup = bind(this.actors.pipelines.light, false, true)
-    this.cacheGroup = bind(this.cachePipeline, true, true)
-    this.rayGroup = bind(this.lightPipeline, true, true)
-    this.waterRayGroup = bind(this.waterPipeline, true, true)
+    const { voxels, directories } = this.world.bricks
+    this.sunRayGroup = this.raysFor(this.sunPipeline, false, false)
+    this.actorRayGroup = this.raysFor(this.actors.pipelines.light, false, true)
+    this.cacheGroup = this.raysFor(this.cachePipeline, true, true)
+    this.rayGroup = this.raysFor(this.lightPipeline, true, true)
+    this.waterRayGroup = this.raysFor(this.waterPipeline, true, true)
     this.boundVoxels = voxels
-    this.boundDirectories = directories
+    this.boundDirectories = directories.buffer
+  }
+
+  // The bindings of a pipeline that traces rays. Not every shader uses the colours of the ground and
+  // the cache.
+  raysFor(pipeline, colours, cache, view = this.view) {
+    const { info, heights, soil, groundAlbedo, cells, brickParts, bricks } = this.world
+    const [voxels, directories] = [bricks.voxels, bricks.directories.buffer]
+    return bindGroup(this.device, pipeline, [
+      ...[view, info, heights, this.repeat, ...(colours ? [soil, groundAlbedo] : [null, null])],
+      ...[voxels, cells, brickParts, cache && this.cache, directories],
+    ])
   }
 
   // Screen-sized textures. History comes in pairs: one to read, one to write.
@@ -299,11 +312,7 @@ export class Renderer {
     if (!actors.shown.length) return false
     actors.draw(encoder, this.view, finished ? this.timer.begin : undefined)
     const compute = encoder.beginComputePass()
-    compute.setPipeline(actors.pipelines.light)
-    compute.setBindGroup(0, this.actorRayGroup)
-    compute.setBindGroup(1, this.actorLightGroup)
-    const across = Math.ceil(actors.tilePixels / 8)
-    compute.dispatchWorkgroups(across, across, actors.shown.length)
+    actors.light(compute, this.actorRayGroup, this.actorLightGroup)
     compute.end()
     return true
   }

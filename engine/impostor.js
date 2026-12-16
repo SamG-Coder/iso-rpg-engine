@@ -26,23 +26,30 @@ export class ImpostorBaker {
       mipmapFilter: 'linear',
       maxAnisotropy: 8,
     })
+    this.ready = this.#compile()
+  }
+
+  async #compile() {
+    const { device } = this
     const module = device.createShaderModule({ code: captureCode })
     const attribute = (shaderLocation, size) => ({
       arrayStride: size * 4,
       attributes: [{ shaderLocation, offset: 0, format: `float32x${size}` }],
     })
-    this.capture = device.createRenderPipeline({
+    const capture = device.createRenderPipelineAsync({
       layout: 'auto',
       vertex: { module, buffers: [attribute(0, 3), attribute(1, 3), attribute(2, 2), attribute(3, 3)] },
       fragment: { module, targets: [{ format: FORMAT }, { format: FORMAT }] },
       depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
     })
-    this.encode = computePipeline(device, tileCode + encodeCode)
+    const encode = computePipeline(device, tileCode + encodeCode)
+    ;[this.capture, this.encode] = await Promise.all([capture, encode])
   }
 
   // `frame` comes from cardframe.js. `pause` is awaited between pieces of work, so that a game can
   // go on drawing frames. Returns the card: its tiles, see tile.wgsl, and its measures.
   async bake(parts, frame, pause = () => {}) {
+    await this.ready
     const { device } = this
     const { depthRadius } = frame
     const rect = [...frame.rect]

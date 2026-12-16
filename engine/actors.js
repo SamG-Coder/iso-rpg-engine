@@ -7,7 +7,7 @@ import { bindGroup, createBuffer } from './gpu.js'
 export const MAX_ACTORS = 8
 export const TILE_METRES = 3 // shown by a tile in each direction
 const SUPERSAMPLE = 2
-const TILE_PIXELS = 448 // screen pixels a tile can cover
+const TILE_PIXELS = 448 // screen pixels a tile can cover, unless asked for otherwise
 const SUN_PIXELS = 1024
 const MAX_JOINTS = 32 // keep these in step with actors.wgsl
 const MIDDLE = 0.95 // metres above the feet
@@ -32,6 +32,7 @@ export class Actor {
   heading = 0 // radians, 0 faces south (positive z)
   motion = [{ clip: 'idle', phase: 0, weight: 1 }]
   parts = [] // from ActorLayer.createPart
+  sizes = undefined // from Skeleton.sizesFor, or the usual ones
   constructor(skeleton) {
     this.skeleton = skeleton
   }
@@ -40,8 +41,11 @@ export class Actor {
 export class ActorLayer {
   actors = []
 
-  constructor(device, pipelines) {
+  // `seats` is how many characters can be shown at once, `pixels` how large their tiles may get.
+  constructor(device, pipelines, { seats = MAX_ACTORS, pixels = TILE_PIXELS } = {}) {
     this.device = device
+    this.seats = seats
+    this.mostPixels = pixels
     this.joints = createBuffer(device, new Float32Array(MAX_ACTORS * MAX_JOINTS * 16), GPUBufferUsage.STORAGE)
     this.infoData = new Float32Array(4 + MAX_ACTORS * ACTOR_FLOATS)
     this.info = createBuffer(device, this.infoData, GPUBufferUsage.STORAGE)
@@ -49,14 +53,14 @@ export class ActorLayer {
     this.turn = new Float32Array(4)
     const { TEXTURE_BINDING, RENDER_ATTACHMENT, STORAGE_BINDING } = GPUTextureUsage
     const layers = (size, format, usage) =>
-      device.createTexture({ size: [size, size, MAX_ACTORS], format, usage: usage | TEXTURE_BINDING })
-    const fine = TILE_PIXELS * SUPERSAMPLE
+      device.createTexture({ size: [size, size, seats], format, usage: usage | TEXTURE_BINDING })
+    const fine = pixels * SUPERSAMPLE
     this.albedo = layers(fine, 'rgba8unorm', RENDER_ATTACHMENT) // square-root encoded, roughness in alpha
     this.normal = layers(fine, 'rgb10a2unorm', RENDER_ATTACHMENT)
     this.depth = layers(fine, 'depth32float', RENDER_ATTACHMENT)
     this.sunDepth = layers(SUN_PIXELS, 'depth32float', RENDER_ATTACHMENT)
-    this.colour = layers(TILE_PIXELS, 'rgba16float', STORAGE_BINDING) // covered share in alpha
-    this.height = layers(TILE_PIXELS, 'r32float', STORAGE_BINDING)
+    this.colour = layers(pixels, 'rgba16float', STORAGE_BINDING) // covered share in alpha
+    this.height = layers(pixels, 'r32float', STORAGE_BINDING)
     this.pipelines = pipelines
     this.shown = []
   }
@@ -88,13 +92,13 @@ export class ActorLayer {
 
   // Poses everyone and tells the GPU where their tiles lie.
   update(camera, time) {
-    this.shown = this.actors.slice(0, MAX_ACTORS)
+    this.shown = this.actors.slice(0, this.seats)
     const { infoData: info, place } = this
     new Uint32Array(info.buffer, 0, 1)[0] = this.shown.length
-    this.tilePixels = Math.min(TILE_PIXELS, 2 * Math.ceil((TILE_METRES * camera.pixelsPerMetre) / 2))
+    this.tilePixels = Math.min(this.mostPixels, 2 * Math.ceil((TILE_METRES * camera.pixelsPerMetre) / 2))
     info[1] = this.tilePixels
     this.shown.forEach((actor, i) => {
-      const { position, heading, skeleton, motion } = actor
+      const { position, heading, skeleton, motion, sizes } = actor
       const start = 4 + i * ACTOR_FLOATS
       info.fill(0, start, start + ACTOR_FLOATS)
       info.set(position, start)
@@ -103,7 +107,7 @@ export class ActorLayer {
       this.turn[1] = Math.sin(heading / 2)
       this.turn[3] = Math.cos(heading / 2)
       compose(place, 0, position, 0, this.turn, 0)
-      const pose = skeleton.pose(motion, place)
+      const pose = skeleton.pose(motion, place, sizes)
       if (actor.parts.some((part) => part.drape)) {
         actor.cloth ??= new Cloth()
         actor.cloth.update(actor, time, pose)
@@ -121,14 +125,25 @@ export class ActorLayer {
     const { device, pipelines } = this
     this.shown.forEach((actor, layer) => {
       const face = (texture) => texture.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1 })
-      const depth = (texture) => ({ view: face(texture), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' })
+      const depth = (texture) => ({
+        view: face(texture),
+        depthClearValue: 1,
+        depthLoadOp: 'clear',
+        depthStoreOp: 'store',
+      })
       const colour = (texture) => ({ view: face(texture), loadOp: 'clear', storeOp: 'store' })
       const passes = [
-        [pipelines.view, { colorAttachments: [colour(this.albedo), colour(this.normal)], depthStencilAttachment: depth(this.depth) }],
+        [
+          pipelines.view,
+          { colorAttachments: [colour(this.albedo), colour(this.normal)], depthStencilAttachment: depth(this.depth) },
+        ],
         [pipelines.sun, { colorAttachments: [], depthStencilAttachment: depth(this.sunDepth) }],
       ]
       for (const [pipeline, target] of passes) {
-        const pass = encoder.beginRenderPass({ ...target, timestampWrites: layer === 0 && pipeline === pipelines.view ? timestampWrites : undefined })
+        const pass = encoder.beginRenderPass({
+          ...target,
+          timestampWrites: layer === 0 && pipeline === pipelines.view ? timestampWrites : undefined,
+        })
         pass.setPipeline(pipeline)
         pass.setBindGroup(0, bindGroup(device, pipeline, [view, this.info, this.joints]))
         if (pipeline === pipelines.view) {
@@ -148,24 +163,38 @@ export class ActorLayer {
     })
   }
 
-  get lightTextures() {
-    return [this.info, this.albedo, this.normal, this.depth, this.sunDepth, this.colour, this.height]
+  // Lights everyone who was drawn. `rays` binds the world, `tiles` what lightBindings() lists.
+  light(compute, rays, tiles) {
+    compute.setPipeline(this.pipelines.light)
+    compute.setBindGroup(0, rays)
+    compute.setBindGroup(1, tiles)
+    const across = Math.ceil(this.tilePixels / 8)
+    compute.dispatchWorkgroups(across, across, this.shown.length)
+  }
+
+  lightBindings() {
+    const tiles = [this.albedo, this.normal, this.depth, this.sunDepth, this.colour, this.height]
+    return [this.info, ...tiles.map((texture) => texture.createView({ dimension: '2d-array' }))]
+  }
+
+  destroy() {
+    const { joints, info, albedo, normal, depth, sunDepth, colour, height } = this
+    for (const resource of [joints, info, albedo, normal, depth, sunDepth, colour, height]) resource.destroy()
   }
 }
 
-export function createActorPipelines(device, code, light) {
+// `light` is the pipeline that lights the tiles, or a promise of it.
+export async function createActorPipelines(device, code, light) {
   const module = device.createShaderModule({ code })
   const draw = (entryPoint, targets) =>
-    device.createRenderPipeline({
+    device.createRenderPipelineAsync({
       layout: 'auto',
       vertex: { module, entryPoint, buffers: [VERTEX_LAYOUT] },
       fragment: { module, entryPoint: targets ? 'drawActor' : 'castShadow', targets: targets ?? [] },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
     })
-  return {
-    view: draw('seenByCamera', [{ format: 'rgba8unorm' }, { format: 'rgb10a2unorm' }]),
-    sun: draw('seenBySun'),
-    light,
-  }
+  const seenByCamera = draw('seenByCamera', [{ format: 'rgba8unorm' }, { format: 'rgb10a2unorm' }])
+  const [view, sun, lit] = await Promise.all([seenByCamera, draw('seenBySun'), light])
+  return { view, sun, light: lit }
 }

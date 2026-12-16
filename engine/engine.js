@@ -4,6 +4,7 @@ import { Actor } from './actors.js'
 import { IsoCamera } from './camera.js'
 import { requestGPU } from './gpu.js'
 import { ImpostorBaker } from './impostor.js'
+import { Portrait } from './portrait.js'
 import { Renderer } from './renderer.js'
 import { CACHE_SLICES } from './sizes.js'
 import { skyFor } from './sky.js'
@@ -45,9 +46,9 @@ export class Engine {
 
   // `ground` lists the soils, `water` is { level, absorption, tint, reflectivity, ripple }.
   // The world starts out empty. Chunks come in through `world.show`, see world.js and chunk.js.
-  setWorld(options) {
+  async setWorld(options) {
     this.world = new World(this.device, options)
-    this.renderer = new Renderer(this.device, this.canvas, this.world)
+    this.renderer = await Renderer.create(this.device, this.canvas, this.world)
   }
 
   // `model` holds mesh parts, the frame of its card and an optional voxel brick. Without a brick,
@@ -64,6 +65,11 @@ export class Engine {
     this.setActorParts(actor, parts)
     this.renderer.actors.actors.push(actor)
     return actor
+  }
+
+  // Shows an actor large and from the front on another canvas. See portrait.js
+  createPortrait(canvas, actor) {
+    return Portrait.create(this.renderer, canvas, actor)
   }
 
   // Keep the current appearance until the replacement is ready to draw.

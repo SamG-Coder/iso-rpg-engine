@@ -1,12 +1,30 @@
 // Keyboard: WASD or arrows to walk, letters for the pages and the camera.
 
-const WAYS = { w: [0, 1], a: [-1, 0], s: [0, -1], d: [1, 0], arrowup: [0, 1], arrowleft: [-1, 0], arrowdown: [0, -1], arrowright: [1, 0] }
-const ACTIONS = { q: ['turn', -1], e: ['turn', 1], m: ['page', 'map'], i: ['page', 'character'], c: ['page', 'character'], escape: ['page', 'menu'], l: ['lantern'] }
+const WAYS = {
+  w: [0, 1],
+  a: [-1, 0],
+  s: [0, -1],
+  d: [1, 0],
+  arrowup: [0, 1],
+  arrowleft: [-1, 0],
+  arrowdown: [0, -1],
+  arrowright: [1, 0],
+}
+const ACTIONS = {
+  q: ['turn', -1],
+  e: ['turn', 1],
+  m: ['page', 'map'],
+  i: ['page', 'character'],
+  c: ['page', 'character'],
+  escape: ['page', 'menu'],
+  l: ['lantern'],
+}
 
 export function attachKeyboard({ report, send }) {
   const held = new Set()
   addEventListener('keydown', ({ key, repeat, ctrlKey, metaKey, target }) => {
-    if (repeat || ctrlKey || metaKey || target instanceof HTMLInputElement || target instanceof HTMLSelectElement) return
+    if (repeat || ctrlKey || metaKey || target instanceof HTMLInputElement || target instanceof HTMLSelectElement)
+      return
     const name = key.toLowerCase()
     held.add(name)
     if (name in WAYS) report('mouse')
