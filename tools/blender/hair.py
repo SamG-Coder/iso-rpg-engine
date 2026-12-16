@@ -1,7 +1,7 @@
 """Hair and beards as separate parts. Guides are combed here, Blender's hair tools do the styling."""
-import math
 import os
 import random
+from math import cos, pi, sin, tau
 
 import bmesh
 import bpy
@@ -11,6 +11,10 @@ SKULL, RADII = Vector((0, 0.004, 1.69)), Vector((0.0775, 0.099, 0.099))
 TOOLS = os.path.join(bpy.utils.system_resource('DATAFILES', path='assets/nodes'), 'procedural_hair_node_assets.blend')
 HAIRS = 24  # on one card
 TONE = 0.75  # keeps the brightest tips within the colours a file can hold
+
+# The same wardrobe keys select a different cut on each body.
+FEMALE_CUTS = {'hair-tied': 'hair-bun', 'hair-cropped': 'hair-bob',
+               'hair-long': 'hair-braids', 'hair-curly': 'hair-ringlets'}
 
 
 def tool(name):
@@ -198,6 +202,133 @@ def hairstyles(head):
         part = cards(f'hair-{name}', styled(strands, recipe), width, facing)
         styles[part.name] = merge(part, cap(head, 'cap', scalp, 0.7))
     return styles
+
+
+def haircut(name):
+    """Build a cut in head space. Solid locks keep their silhouette at a few pixels."""
+    vertices, faces, tones, wisps = [], [], [], []
+    dice = random.Random(21)
+
+    def rings(rows, close_tip=True):
+        # The small ridges and colour streaks run along the lock, never across it.
+        first = len(vertices)
+        count = len(rows[0])
+        streak = [dice.uniform(0.76, 1.0) for _ in range(count)]
+        for i, row in enumerate(rows):
+            vertices.extend(row)
+            tones.extend(streak)
+            if i:
+                start = first + (i - 1) * count
+                for j in range(count):
+                    a, b = start + j, start + (j + 1) % count
+                    faces.append((a, b, b + count, a + count))
+        faces.append(tuple(range(first + count - 1, first - 1, -1)))
+        if close_tip:
+            faces.append(tuple(range(len(vertices) - count, len(vertices))))
+
+    def lock(path, radius, steps=14, sides=10):
+        # Parallel transport keeps the cross section stable around tight curls.
+        rows = []
+        across = Vector((1, 0, 0))
+        for i in range(steps + 1):
+            t = i / steps
+            along = (path(min(t + 0.01, 1)) - path(max(t - 0.01, 0))).normalized()
+            across = along.cross(across).cross(along).normalized()
+            up = along.cross(across)
+            centre = path(t)
+            rows.append([centre + radius(t) * (across * cos(j * tau / sides) + up * sin(j * tau / sides))
+                         for j in range(sides)])
+        rings(rows)
+        for j in range(0, sides, 2):
+            wisps.append([row[j] for row in rows])
+
+    bob = name == 'hair-bob'
+    curly = name == 'hair-ringlets'
+    lift = {'hair-ringlets': 0.021, 'hair-bob': 0.014}.get(name, 0.009)
+
+    def crown(a, t):
+        # Side part, temple and nape. The cut dips behind each ear.
+        angle = a + 0.28 * (1 - t)
+        arc = (1.72 - 0.59 * cos(a) + 0.05 * sin(5 * a)) * t
+        wave = lift + 0.002 * cos(28 * a)
+        return SKULL + Vector(((RADII.x + wave) * sin(arc) * sin(angle),
+                               -(RADII.y + wave) * sin(arc) * cos(angle),
+                               (RADII.z + wave) * cos(arc)))
+
+    cap_rows = [[crown(tau * j / 100, max(0.005, i / 14)) for j in range(100)] for i in range(15)]
+    rings(cap_rows, close_tip=False)
+    for _ in range(580):
+        a = dice.uniform(-pi, pi)
+        strand = [crown(a, i / 9) for i in range(10)]
+        wisps.append([p + facing(p) * 0.001 for p in strand])
+
+    if bob:
+        for i in range(39):
+            a = 0.84 + (tau - 1.68) * i / 38
+            tip = 1.565 + 0.019 * (1 - cos(a)) + dice.uniform(-0.009, 0.009)
+
+            def bob_lock(t):
+                arc = min(pi / 2, 0.31 + t * 2.4)
+                sweep = a + 0.16 * (1 - t)
+                reach = (0.87 + 0.14 * sin(pi * t)) * sin(arc)
+                drop = max(0, (t - 0.52) / 0.48) ** 1.4
+                height = SKULL.z + 0.105 * cos(arc) + (tip - SKULL.z) * drop
+                return Vector((0.088 * sin(sweep) * reach, 0.006 - 0.107 * cos(sweep) * reach, height))
+            lock(bob_lock, lambda t: 0.015 * (1 - 0.94 * t ** 7), 18)
+    elif curly:
+        for i in range(54):
+            a = 0.78 + (tau - 1.56) * i / 53
+            root = crown(a, dice.uniform(0.38, 0.84))
+            turns = dice.uniform(1.4, 2.6)
+            # Lift the rear curls above the raised collar through the head roll.
+            tip = dice.uniform(1.54, 1.625) + 0.052 * max(0, -cos(a)) ** 0.5
+
+            def ringlet(t):
+                turn = t * tau * turns + i
+                reach = 0.108 + 0.012 * cos(turn) + 0.009 * sin(pi * t)
+                sweep = a + 0.10 * sin(turn)
+                end = Vector((reach * sin(sweep), -1.12 * reach * cos(sweep), root.z))
+                p = root.lerp(end, min(1, t * 3))
+                p.z += (tip - root.z) * t + 0.009 * sin(turn)
+                return p
+            lock(ringlet, lambda t: 0.018 * (1 - 0.96 * t ** 4), 22)
+    elif name == 'hair-bun':
+        for i in range(12):
+            def coil(t):
+                angle = i * tau / 12 + 2.4 * t
+                reach = 0.051 * sin(pi * t)
+                return Vector((reach * sin(angle), 0.07 + reach * cos(angle), 1.795 - 0.042 * cos(pi * t)))
+            lock(coil, lambda t: 0.017, 18)
+    else:
+        for side in (-1, 1):
+            for i in range(3):
+                def plait(t):
+                    turn = i * tau / 3 + t * tau * 1.95
+                    return Vector((side * (0.054 + 0.018 * sin(turn) + 0.017 * t),
+                                   0.068 + 0.105 * t + 0.011 * sin(2 * turn), 1.731 - 0.126 * t))
+                lock(plait, lambda t: 0.019 * (1 - 0.97 * t ** 7), 36)
+
+    # Sweep the forelocks away from the eyes and down toward the temples.
+    for side in (-1, 1):
+        for i in range(6):
+            def fringe(t):
+                a = -0.28 + side * (1.29 * t + i * 0.043)
+                return crown(a, 0.59 + 0.54 * t + 0.14 * sin(pi * t) - 0.045 * i)
+            lock(fringe, lambda t: 0.011 * (1 - 0.94 * t ** 4) * min(1, 0.1 + 5 * t))
+
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(vertices, [], faces)
+    colour = mesh.color_attributes.new('Col', 'FLOAT_COLOR', 'POINT')
+    for sample, tone in zip(colour.data, tones):
+        sample.color = (*[tone * TONE] * 3, 0.44)
+    uv = mesh.uv_layers.new(name='hair')
+    for loop in mesh.loops:
+        p = vertices[loop.vertex_index]
+        uv.data[loop.index].uv = (-1 - (abs(p.x) + p.z * 0.2) / 0.0006, 0)
+    mesh.shade_smooth()
+    part = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(part)
+    return merge(part, cards('wisps', wisps, 0.0055, facing))
 
 
 def beards(head):

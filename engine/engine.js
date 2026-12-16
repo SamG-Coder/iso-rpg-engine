@@ -58,7 +58,7 @@ export class Engine {
     )
   }
 
-  // Puts a skinned model into the world. `parts` lists { mesh, tint, hair }. See Actor for the rest.
+  // Each part pairs a mesh with its tint, material and optional hair or drape settings.
   addActor(skeleton, parts) {
     const actor = new Actor(skeleton)
     this.setActorParts(actor, parts)

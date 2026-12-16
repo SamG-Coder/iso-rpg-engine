@@ -53,16 +53,52 @@ def look_up(rows, at):
 # eyes and scalp keep their original dimensions on the shared armature.
 MALE = smooth_rows([
     (0.44, 1, 1), (0.56, 1, 1), (0.72, 1.015, 1.04), (0.90, 0.99, 1.01),
-    (1.04, 0.98, 1), (1.12, 0.99, 1), (1.24, 1.045, 1.025), (1.36, 1.07, 1.055),
-    (1.43, 1.045, 1.04), (1.50, 1.04, 1.025), (1.56, 1, 1), (1.60, 1, 1),
+    (1.04, 1.03, 1.05), (1.12, 1.055, 1.05), (1.24, 1.045, 1.025), (1.36, 1.05, 1.055),
+    (1.43, 1.03, 1.04), (1.50, 1.04, 1.025), (1.56, 1, 1), (1.60, 1, 1),
 ])
 FEMALE = smooth_rows([
-    (0.44, 1, 1), (0.56, 1, 1), (0.72, 1.055, 1.045), (0.86, 1.075, 1.055),
-    (0.96, 1.01, 1.01), (1.075, 0.86, 0.89), (1.14, 0.86, 0.90),
-    (1.22, 0.90, 0.93), (1.34, 0.92, 0.96), (1.43, 0.925, 0.94),
-    (1.52, 0.88, 0.92), (1.59, 0.90, 0.978), (1.625, 0.957, 0.994),
-    (1.65, 1, 1), (1.67, 1, 1),
+    (0.44, 1, 1), (0.56, 1, 1.03), (0.72, 1.055, 1.10), (0.86, 1.065, 1.09),
+    (0.96, 1.035, 1.045), (1.075, 1.025, 0.995), (1.14, 0.98, 0.96),
+    (1.22, 0.935, 0.945), (1.34, 0.92, 0.96), (1.43, 0.89, 0.92),
+    (1.52, 0.79, 0.86), (1.575, 0.76, 0.91), (1.605, 0.84, 0.966),
+    (1.64, 0.97, 1), (1.66, 1, 1),
 ])
+
+
+def fit_mantle(cloak):
+    """Taper the mantle at the shoulders while keeping the clasp and train in place."""
+    for vertex in cloak.data.vertices:
+        p = vertex.co
+        shoulder = max(0, min(1, (p.z - 1.16) / 0.14)) * min(1, abs(p.x) / 0.22)
+        p.x *= 1 - 0.096 * shoulder
+        p.z -= 0.017 * shoulder
+    cloak.data.update()
+
+
+def fit_brows(brows, forehead):
+    """Re-seat each hair card against the new brow ridge in rest space."""
+    for vertex in brows.data.vertices:
+        p = vertex.co
+        hit, _, _, _ = forehead.ray_cast((p.x, -0.2, p.z), (0, 1, 0))
+        if hit is not None:
+            p.y = hit.y - 0.0008
+    brows.data.update()
+
+
+def soften_face(x, y, z, brows):
+    """Apply the same profile to the face and the roots of its hair cards."""
+    side = np.abs(x)
+    front = np.clip((-y - 0.034) / 0.04, 0, 1)
+    if brows:
+        # Narrow the band of hair and lift its outer arch.
+        z[:] = 1.696 + (z - 1.695) * 0.55 + 0.004 * np.exp(-((side - 0.041) / 0.012) ** 2)
+    ridge = np.exp(-((z - 1.693) / 0.012) ** 2 - ((side - 0.032) / 0.033) ** 2)
+    cheek = np.exp(-((z - 1.641) / 0.017) ** 2 - ((side - 0.043) / 0.022) ** 2)
+    lips = np.exp(-((z - 1.604) / 0.009) ** 2 - (side / 0.021) ** 2)
+    nose = np.exp(-((z - 1.631) / 0.019) ** 2 - (side / 0.014) ** 2)
+    x *= 1 - front * 0.18 * nose
+    y += front * (0.004 * ridge - 0.003 * cheek - 0.002 * lips + 0.006 * nose)
+    z += front * 0.007 * np.exp(-((z - 1.568) / 0.028) ** 2)
 
 
 def fit(item, female):
@@ -77,6 +113,11 @@ def fit(item, female):
     trunk = np.interp(side, [0.21, 0.32], [1, 0])
     x *= 1 + trunk * (width - 1)
     y *= 1 + trunk * (depth - 1)
+    if female:
+        soften_face(x, y, z, item.name == 'brows-female')
+        # Slope the tops of the shoulders, tapering to zero well before the elbow.
+        shoulder = np.exp(-((side - 0.215) / 0.093) ** 2 - ((z - 1.46) / 0.10) ** 2)
+        z -= 0.017 * shoulder
     front = np.clip(-y / 0.085, 0, 1)
     height, radius, reach = (1.311, 0.073, 0.043) if female else (1.352, 0.056, 0.013)
     chest = np.exp(-((side - 0.075) / 0.076) ** 2 - ((z - height) / radius) ** 2)
@@ -90,7 +131,14 @@ def fit(item, female):
     sleeve = np.interp(side, [0.18, 0.26], [0, 1]) * np.interp(z, [0.98, 1.04], [0, 1])
     taper = np.interp(along, [0, 0.12, 0.24, 0.31, 0.39, 0.50], [0, 1, 1, 0.62, 0.92, 0])
     radial[:, 0] *= np.sign(x)
-    points += radial * (sleeve * taper * (-0.13 if female else 0.115))[:, None]
+    points += radial * (sleeve * taper * (-0.18 if female else 0.075))[:, None]
+    if item.name in ('tunic', 'tunic-female'):
+        # Allow 15 mm over the moving thighs, fading to zero under the belt.
+        fall = np.clip((0.99 - z) / 0.094, 0, 1)
+        ease = 0.015 * fall ** 2 * (3 - 2 * fall)
+        # Keep the side pleats close where the hands pass the hips.
+        ease *= np.interp(np.abs(y), [0.035, 0.09], [0, 1])
+        points[:, :2] *= (1 + ease / np.maximum(np.hypot(x, y), 1e-6))[:, None]
     mesh.vertices.foreach_set('co', points.ravel())
     mesh.update()
 

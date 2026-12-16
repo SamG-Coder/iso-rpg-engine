@@ -110,6 +110,16 @@ def complexion(p, _):
     return 1, 1 - 0.3 * flush, 1 - 0.28 * flush
 
 
+def tint_lips(skin):
+    """Locate pigment on the shorter chin after fitting the face."""
+    colours = skin.data.color_attributes['Col'].data
+    for vertex in skin.data.vertices:
+        x, y, z = vertex.co
+        if y < -0.08 and 1.59 < z < 1.62:
+            lip = max(0, 1 - (x / 0.029) ** 2 - ((z - 1.605) / 0.011) ** 2)
+            colours[vertex.index].color = (1 - 0.22 * lip, 1 - 0.78 * lip, 1 - 0.53 * lip, 0.45)
+
+
 def build_body():
     body = form.solid('body', form.figure_field(), (0, -0.24, -0.01), (0.74, 0.2, 1.585), VOXEL)
     body.data.shade_smooth()

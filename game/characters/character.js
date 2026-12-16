@@ -11,6 +11,12 @@ export const HAIR = { black: [0.03, 0.022, 0.018], brown: [0.113, 0.061, 0.033],
 // Dyes multiply the colour a garment was painted with. They keep cloth readable in deep shade.
 const DYES = { cloak: [2.1, 2.2, 2.1], hose: [2, 2, 2], tunic: [1.6, 1.35, 1.35], boots: [1.7, 1.7, 1.7], gloves: [1.7, 1.7, 1.7], belt: [1.6, 1.6, 1.6] }
 
+// Rest heights in metres. Keep the mantle, fastenings and waistband pinned.
+const DRAPE = {
+  cloak: { pin: 1.22, edge: 0.26, train: true },
+  tunic: { pin: 0.99, edge: 0.60 },
+}
+
 export const DEFAULT_LOOK = {
   body: 'male',
   skin: 'tan',
@@ -46,7 +52,7 @@ function readModel(name) {
   })
 }
 
-// What to draw for a look: { mesh, tint, hair } for every visible part.
+// Resolve each visible part and its surface and movement settings.
 export async function assemble({
   body = DEFAULT_LOOK.body, skin = DEFAULT_LOOK.skin, hair = DEFAULT_LOOK.hair,
   hairstyle, beard, clothes = DEFAULT_LOOK.clothes,
@@ -62,12 +68,15 @@ export async function assemble({
   const { model, fitted } = list.bodies[body]
   const readPart = async (name) => Object.values((await readModel(fitted[name] ?? name)).meshes)[0]
   const hidden = new Set(clothes.flatMap((name) => list.garments[name].hides))
-  const worn = clothes.filter((name) => !hidden.has(name)).map(async (name) => ({ mesh: await readPart(name), tint: DYES[name] }))
+  const worn = clothes.filter((name) => !hidden.has(name)).map(async (name) => ({
+    mesh: await readPart(name), tint: DYES[name], drape: DRAPE[name],
+    material: ['boots', 'belt', 'gloves'].includes(name) ? 'leather' : 'cloth',
+  }))
   const grown = ['brows', hairstyle, beard].filter(Boolean).map(async (name) => ({ mesh: await readPart(name), tint: HAIR[hair], hair: true }))
   const [{ meshes }, parts] = await Promise.all([readModel(model), Promise.all([...worn, ...grown])])
   const exposed = Object.entries(list.body)
     .filter(([name]) => !hidden.has(name))
-    .map(([name, tint]) => ({ mesh: meshes[name], tint: tint === 'skin' ? SKIN[skin] : undefined }))
+    .map(([name, tint]) => ({ mesh: meshes[name], tint: tint === 'skin' ? SKIN[skin] : undefined, material: tint }))
   return [...exposed, ...parts]
 }
 

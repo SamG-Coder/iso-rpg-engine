@@ -9,6 +9,11 @@
       "model": "human-female",
       "walk": "walk-female",
       "fitted": {
+        "hair-tied": "hair-bun",
+        "hair-cropped": "hair-bob",
+        "hair-long": "hair-braids",
+        "hair-curly": "hair-ringlets",
+        "brows": "brows-female",
         "beard-full": "beard-full-female",
         "beard-short": "beard-short-female",
         "beard-goatee": "beard-goatee-female",
@@ -16,7 +21,8 @@
         "linen": "linen-female",
         "hose": "hose-female",
         "tunic": "tunic-female",
-        "belt": "belt-female"
+        "belt": "belt-female",
+        "cloak": "cloak-female"
       }
     }
   },

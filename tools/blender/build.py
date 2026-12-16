@@ -12,8 +12,10 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 
 import bpy
+from mathutils.bvhtree import BVHTree
 
 import form
+import hair
 import human
 from clothes import WARDROBE, belt
 from figure import bind, build_armature
@@ -35,6 +37,8 @@ def export(path, armature, meshes, motions):
 
 def fit_body(armature, skin, female):
     form.fit(skin, female)
+    if female:
+        human.tint_lips(skin)
     body = human.split_into_zones(skin)
     for part in body:
         bind(part, armature, HEAD if part.name == 'head' else None)
@@ -53,6 +57,8 @@ def build(folder):
     # Only the main model carries the animations. Both bodies use its skeleton.
     bind(eyes, armature, HEAD)
     female = fit_body(armature, human.copy_of(skin, 'base'), True)
+    face = next(part.data for part in female if part.name == 'head')
+    forehead = BVHTree.FromPolygons([v.co for v in face.vertices], [p.vertices[:] for p in face.polygons])
     export(folder / 'human-female.glb', armature, [*female, eyes], False)
     for part in female:
         bpy.data.objects.remove(part)
@@ -64,17 +70,27 @@ def build(folder):
         bindings[garment.name] = bones
         garments[garment.name], hides[garment.name] = garment, hidden
     choosable = {**styles, **garments}
-    fitted = {}
+    fitted = dict(hair.FEMALE_CUTS)
+    for name in hair.FEMALE_CUTS.values():
+        style = hair.haircut(name)
+        bind(style, armature, HEAD)
+        export(folder / f'{name}.glb', armature, [style], False)
+        bpy.data.objects.remove(style)
     for name, part in choosable.items():
         # Beard roots follow the narrower jaw. Scalp, wrists and feet are shared.
-        if name in ('linen', 'hose', 'tunic', 'belt') or name.startswith('beard-'):
+        if name in ('linen', 'hose', 'tunic', 'belt', 'brows', 'cloak') or name.startswith('beard-'):
             fitted[name] = name + '-female'
             other = belt(female=True) if name == 'belt' else human.copy_of(part, fitted[name])
-            form.fit(other, female=True)
+            if name == 'cloak':
+                form.fit_mantle(other)
+            else:
+                form.fit(other, female=True)
+            if name == 'brows':
+                form.fit_brows(other, forehead)
             bind(other, armature, bindings[name])
             export(folder / f'{other.name}.glb', armature, [other], False)
             bpy.data.objects.remove(other)
-            if name in garments:
+            if name in garments and name != 'cloak':
                 form.fit(part, female=False)
         bind(part, armature, bindings[name])
         export(folder / f'{name}.glb', armature, [part], False)

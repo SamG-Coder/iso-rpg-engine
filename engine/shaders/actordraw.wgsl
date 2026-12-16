@@ -4,7 +4,7 @@
 @group(0) @binding(1) var<storage, read> actors: ActorList;
 @group(0) @binding(2) var<storage, read> joints: array<mat4x4f>;
 
-struct Look { tint: vec3f, hair: f32 }
+struct Look { tint: vec3f, hair: f32, pin: f32, inverseLength: f32, train: f32, material: f32 }
 @group(1) @binding(0) var<uniform> look: Look;
 
 const MAX_JOINTS = 32u;
@@ -25,6 +25,7 @@ struct Drawn {
   @location(1) colour: vec4f,
   @location(2) hair: vec2f,
   @location(3) point: vec3f,
+  @location(4) rest: vec3f,
 }
 
 fn posed(v: Vertex) -> Drawn {
@@ -32,8 +33,28 @@ fn posed(v: Vertex) -> Drawn {
   let total = dot(v.weight, vec4f(1.0));
   var m = joints[first + v.joint.x] * (v.weight.x / total);
   for (var i = 1; i < 4; i++) { m += joints[first + v.joint[i]] * (v.weight[i] / total); }
-  let p = (m * vec4f(v.position, 1.0)).xyz;
-  return Drawn(vec4f(), (m * vec4f(v.normal.xyz, 0.0)).xyz, v.colour, v.hair, p);
+  var point = v.position;
+  var normal = v.normal.xyz;
+  let t = clamp((look.pin - point.y) * look.inverseLength, 0.0, 1.0);
+  if (t > 0.0) {
+    let tile = actors.tiles[v.actor];
+    // Quadratic bend from the pinned edge, before skinning. A long train
+    // trails behind the body, a closed hem flares away from both thighs.
+    var bend = vec2f(tile.hem.x, 0.0) + normalize(point.xz + vec2f(1e-6)) * tile.hem.y;
+    var slope = bend * (2.0 * t);
+    if (look.train > 0.5) {
+      bend = mix(tile.cloak.xy, tile.cloak.zw, t);
+      slope = bend * (2.0 * t) + (tile.cloak.zw - tile.cloak.xy) * (t * t);
+      bend.y = -bend.y;
+      slope.y = -slope.y;
+    }
+    // Raise the lower edge as it swings out and tilt the shading normal.
+    let rise = 0.5 * dot(bend, bend) * look.inverseLength + 0.32 * abs(bend.y);
+    point += vec3f(bend.x, rise, bend.y) * (t * t);
+    normal.y += dot(normal.xz, slope) * look.inverseLength;
+  }
+  let p = (m * vec4f(point, 1.0)).xyz;
+  return Drawn(vec4f(), (m * vec4f(normal, 0.0)).xyz, v.colour, v.hair, p, v.position);
 }
 
 @vertex
@@ -74,18 +95,39 @@ struct Seen {
   @location(1) normal: vec4f,
 }
 
+// Filter out yarn finer than one sample instead of letting it shimmer as we zoom.
+fn weave(uv: vec2f, width: vec2f) -> f32 {
+  let thread = 1.0 - 4.0 * abs(fract(uv) - 0.5);
+  return dot(thread, 1.0 - smoothstep(vec2f(0.16), vec2f(0.62), width));
+}
+
 @fragment
 fn drawActor(in: Drawn) -> Seen {
   var colour = in.colour.rgb * look.tint;
   var normal = normalize(in.normal);
+  var roughness = in.colour.a;
+  // Metal fasteners keep their own polish. Use rest coordinates so fibres
+  // and grain stay attached to the surface through skinning and cloth bends.
+  let material = select(u32(look.material), 0u, roughness < 0.32);
+  let uv = vec2f(in.rest.x + in.rest.z * 0.76, in.rest.y + in.rest.x * 0.19);
+  let width = fwidth(uv);
   if (look.hair > 0.5) {
     if (!isHair(in.hair)) { discard; }
     let own = luck(floor(abs(in.hair.x))).y;
     let group = luck(floor(abs(in.hair.x) / 4.0) + 9000.0).x;
     colour *= (own * 0.9 + 0.55) * (group * 0.8 + 0.6);
+  } else if (material == CLOTH) {
+    let yarn = weave(uv * 86.0, width * 86.0);
+    let dye = weave(uv * vec2f(17.0, 35.0), width * vec2f(17.0, 35.0));
+    colour *= 1.0 + 0.105 * yarn + 0.045 * dye;
+    roughness = clamp(roughness + 0.06 * yarn, 0.72, 1.0);
+  } else if (material == LEATHER) {
+    let grain = weave(uv * vec2f(64.0, 25.0), width * vec2f(64.0, 25.0));
+    colour *= 1.0 + grain * 0.09;
+    roughness = clamp(roughness - 0.10 + grain * 0.09, 0.31, 0.68);
   }
   if (dot(normal, view.toEye) < 0.0) { normal = -normal; } // cloth and hair have two sides
-  return Seen(vec4f(sqrt(colour), in.colour.a), vec4f(normal * 0.5 + 0.5, 1.0));
+  return Seen(vec4f(sqrt(colour), roughness), vec4f(normal * 0.5 + 0.5, f32(material) / 3.0));
 }
 
 @fragment

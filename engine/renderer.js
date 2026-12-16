@@ -270,7 +270,7 @@ export class Renderer {
       this.previous = camera
       this.frame++
     }
-    const begun = this.drawActors(encoder, camera, finished)
+    const begun = this.drawActors(encoder, camera, finished, time)
     this.present(encoder, this.frameGroups[(this.frame + 1) % 2].present, finished && !begun)
     const timed = this.timer.resolve(encoder)
     device.queue.submit([encoder.finish()])
@@ -298,9 +298,9 @@ export class Renderer {
   }
 
   // Characters are drawn and lit anew every frame, also over an image that is finished.
-  drawActors(encoder, camera, finished) {
+  drawActors(encoder, camera, finished, time) {
     const { actors } = this
-    actors.update(camera)
+    actors.update(camera, time)
     if (!actors.shown.length) return false
     actors.draw(encoder, this.view, finished ? this.timer.begin : undefined)
     const compute = encoder.beginComputePass()
