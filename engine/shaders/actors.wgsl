@@ -13,6 +13,7 @@ struct ActorTile {
   cloak: vec4f, // upper and lower bend (sideways, back)
   hem: vec2f, // sway and flare
   hair: vec2f, // lateral swing and trailing ends
+  mantle: vec4f, // left and right sleeve displacement in chest space (out, forward)
 }
 
 struct ActorList {

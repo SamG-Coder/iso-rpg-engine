@@ -3,7 +3,23 @@
     "male": {
       "model": "human",
       "walk": "walk",
-      "fitted": {}
+      "fitted": {},
+      "outfits": {
+        "greek": {
+          "model": "chiton",
+          "edge": 0.64,
+          "arms": "chiton-arms"
+        },
+        "roman": {
+          "model": "tunica",
+          "edge": 0.56,
+          "arms": "tunica-arms"
+        },
+        "medieval": {
+          "model": "cote",
+          "edge": 0.65
+        }
+      }
     },
     "female": {
       "model": "human-female",
@@ -23,6 +39,22 @@
         "tunic": "tunic-female",
         "belt": "belt-female",
         "cloak": "cloak-female"
+      },
+      "outfits": {
+        "greek": {
+          "model": "peplos",
+          "edge": 0.46,
+          "arms": "peplos-arms"
+        },
+        "roman": {
+          "model": "stola",
+          "edge": 0.43,
+          "arms": "stola-arms"
+        },
+        "medieval": {
+          "model": "kirtle",
+          "edge": 0.4
+        }
       }
     }
   },

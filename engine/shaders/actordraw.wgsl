@@ -35,7 +35,29 @@ fn posed(v: Vertex) -> Drawn {
   for (var i = 1; i < 4; i++) { m += joints[first + v.joint[i]] * (v.weight[i] / total); }
   var point = v.position;
   var normal = v.normal.xyz;
-  let t = clamp((look.pin - point.y) * look.inverseLength, 0.0, 1.0);
+  if (look.train > 0.5 && point.y > 1.20 && abs(point.x) > 0.105) {
+    // The neckline and brooch stay pinned. Each side lifts and folds
+    // forward or back over its own sleeve, most strongly at the binding.
+    let arms = actors.tiles[v.actor].mantle;
+    let sleeve = select(arms.zw, arms.xy, point.x > 0.0);
+    let side = sign(point.x);
+    let panel = smoothstep(0.105, 0.235, abs(point.x)) * smoothstep(1.20, 1.28, point.y);
+    let fall = clamp((1.51 - point.y) / 0.20, 0.0, 1.0);
+    let fold = vec3f(side * (0.008 + 0.42 * sleeve.x), 0.017 + 0.27 * abs(sleeve.y), 0.42 * sleeve.y);
+    point += panel * (vec3f(side * 0.020, 0.027, 0.0) + smoothstep(0.0, 1.0, fall) * fold);
+    normal.y += dot(normal, fold) * panel * (6.0 * fall * (1.0 - fall) / 0.20);
+  }
+  var inverseLength = look.inverseLength;
+  let longSkirt = look.pin > 0.0 && look.train == 0.0 && look.hair == 0.0 && inverseLength < 1.0 / 0.39;
+  if (longSkirt && abs(point.x) < 0.34) {
+    // The extra length below the knee gathers up as the legs separate.
+    // Reuse the train's stride clearance, which is tracked even without a cape.
+    let length = 1.0 / inverseLength;
+    let gather = min(1.0, actors.tiles[v.actor].cloak.w * 3.9) * (length - 0.38);
+    point.y += gather * clamp((0.94 - point.y) / (length - 0.05), 0.0, 1.0);
+    inverseLength = 1.0 / (length - gather);
+  }
+  let t = clamp((look.pin - point.y) * inverseLength, 0.0, 1.0);
   if (t > 0.0) {
     let tile = actors.tiles[v.actor];
     // Quadratic bend from the pinned edge, before skinning. A long train
@@ -61,12 +83,12 @@ fn posed(v: Vertex) -> Drawn {
       slope = bend * (2.0 * t);
     }
     // Raise the lower edge as it swings out and tilt the shading normal.
-    var rise = 0.5 * dot(bend, bend) * look.inverseLength + 0.16 * abs(bend.y) * look.train;
+    var rise = 0.5 * dot(bend, bend) * inverseLength + 0.16 * abs(bend.y) * look.train;
     if (look.train == 0.0 && look.hair == 0.0) {
       rise += tile.hem.y * smoothstep(0.0, 0.12, -point.z);
     }
     point += vec3f(bend.x, rise, bend.y) * (t * t);
-    normal.y += dot(normal.xz, slope) * look.inverseLength;
+    normal.y += dot(normal.xz, slope) * inverseLength;
   }
   var p = (m * vec4f(point, 1.0)).xyz;
   if (t > 0.0) {
@@ -74,7 +96,7 @@ fn posed(v: Vertex) -> Drawn {
     // stays vertical in world space when the head or torso leans.
     let down = m[1].xyz - vec3f(0.0, 1.0, 0.0);
     let free = select(0.24, 0.75, look.hair > 0.5);
-    p += down * (free * t * t / look.inverseLength);
+    p += down * (free * t * t / inverseLength);
   }
   return Drawn(vec4f(), (m * vec4f(normal, 0.0)).xyz, v.colour, v.hair, p, v.position);
 }

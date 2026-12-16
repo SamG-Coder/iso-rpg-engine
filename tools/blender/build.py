@@ -17,6 +17,7 @@ from mathutils.bvhtree import BVHTree
 import form
 import hair
 import human
+import period
 from clothes import WARDROBE, belt
 from figure import bind, build_armature
 from motion import CLIPS, animate
@@ -63,6 +64,9 @@ def build(folder):
     female, female_skin = fit_body(armature, human.copy_of(skin, 'base'), True)
     female.append(female_eyes)
     export(folder / 'human-female.glb', armature, female, False)
+    female_arms = bpy.data.objects['arms']
+    female_arms.name = 'arms-female'
+    female.remove(female_arms)
     for part in female:
         bpy.data.objects.remove(part)
     eyes.name = 'eyes'
@@ -76,6 +80,15 @@ def build(folder):
         bindings[garment.name] = bones
         garments[garment.name], hides[garment.name] = garment, hidden
     choosable = {**styles, **garments}
+    outfits = {'male': {}, 'female': {}}
+
+    def cut_outfits(block, body_type, arms):
+        for era, parts, info in period.variants(block, armature, body_type, arms):
+            export(folder / f"{info['model']}.glb", armature, parts, False)
+            outfits[body_type][era] = info
+            for item in parts:
+                bpy.data.objects.remove(item)
+
     fitted = dict(hair.FEMALE_CUTS)
     for name in hair.FEMALE_CUTS.values():
         style = hair.haircut(name)
@@ -95,6 +108,8 @@ def build(folder):
                 form.fit_brows(other, female_skin)
             if name == 'tunic':
                 form.wrap_tunic(other, female_skin)
+                cut_outfits(other, 'female', female_arms)
+                bpy.data.objects.remove(female_arms)
             bind(other, armature, bindings[name])
             export(folder / f'{other.name}.glb', armature, [other], False)
             bpy.data.objects.remove(other)
@@ -102,6 +117,7 @@ def build(folder):
                 form.fit(part, female=False)
             if name == 'tunic':
                 form.wrap_tunic(part, male_skin)
+                cut_outfits(part, 'male', bpy.data.objects['arms'])
         bind(part, armature, bindings[name])
         export(folder / f'{name}.glb', armature, [part], False)
     speeds, slides = animate(armature)
@@ -109,8 +125,8 @@ def build(folder):
     export(folder / 'human.glb', armature, body, True)
     (folder / 'parts.json').write_text(json.dumps({
         'bodies': {
-            'male': {'model': 'human', 'walk': 'walk', 'fitted': {}},
-            'female': {'model': 'human-female', 'walk': 'walk-female', 'fitted': fitted},
+            'male': {'model': 'human', 'walk': 'walk', 'fitted': {}, 'outfits': outfits['male']},
+            'female': {'model': 'human-female', 'walk': 'walk-female', 'fitted': fitted, 'outfits': outfits['female']},
         },
         'body': {part.name: tint_of(part.name) for part in body},
         'garments': {name: {'hides': hides[name]} for name in garments},

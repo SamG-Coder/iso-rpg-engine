@@ -37,6 +37,7 @@ async function start() {
   function setLook(changes) {
     const update = pending.then(async () => {
       const next = { ...look, ...changes }
+      if (Object.hasOwn(changes, 'era') && !Object.hasOwn(changes, 'clothes')) delete next.clothes
       const { parts, walkClip } = await loadCharacter(next)
       engine.setActorParts(hero, parts)
       walker.setWalkClip(walkClip)

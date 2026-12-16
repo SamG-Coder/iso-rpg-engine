@@ -20,7 +20,37 @@ class Spring {
   }
 }
 
+// Track each elbow in the chest's frame so leaning or turning the whole
+// character doesn't pull the mantle. The bound edge trails the sleeve slightly.
+class Sleeve {
+  lag = new Spring()
+  out = 0
+  forward = 0
+
+  update(pose, chest, arm, side, reset) {
+    // Rest elbow on the shared figure, transformed by the upper arm skin matrix.
+    const x = side * 0.371
+    const relative = k => pose[arm + k] * x + pose[arm + 4 + k] * 1.228 - pose[arm + 8 + k] * 0.01
+      + pose[arm + 12 + k] - pose[chest + 12 + k]
+    const dx = relative(0), dy = relative(1), dz = relative(2)
+    const along = axis => dx * pose[axis] + dy * pose[axis + 1] + dz * pose[axis + 2]
+    this.out = clamp(side * along(chest) - 0.24, 0.10)
+    this.forward = clamp(along(chest + 8) + 0.03, 0.20)
+    if (reset) {
+      this.lag.offset = this.forward
+      this.lag.velocity = 0
+    }
+  }
+
+  write(data, start) {
+    data[start] = this.out
+    data[start + 1] = 0.75 * this.forward + 0.25 * this.lag.offset
+  }
+}
+
 export class Cloth {
+  left = new Sleeve()
+  right = new Sleeve()
   shoulder = new Spring()
   train = new Spring()
   drag = new Spring()
@@ -30,7 +60,7 @@ export class Cloth {
   swing = new Spring()
   trail = new Spring()
 
-  update({ position: [x, , z], heading, motion }, time) {
+  update({ position: [x, , z], heading, motion, skeleton }, time, pose) {
     const dt = time - this.time
     const dx = x - this.x
     const dz = z - this.z
@@ -39,19 +69,16 @@ export class Cloth {
     this.x = x
     this.z = z
     this.heading = heading
-    if (dt === 0) return
-    // First frame, teleport, or resuming after a pause.
-    if (!(dt > 0 && dt <= 0.25) || dx * dx + dz * dz > (0.08 + 7 * dt) ** 2) {
-      for (const spring of [this.shoulder, this.train, this.drag, this.lift, this.hem, this.flare, this.swing, this.trail]) {
-        spring.offset = spring.velocity = 0
+    const reset = !(dt >= 0 && dt <= 0.25) || dx * dx + dz * dz > (0.08 + 7 * dt) ** 2
+    if (pose && skeleton?.names) {
+      const chest = skeleton.names.indexOf('chest') * 16
+      const left = skeleton.names.indexOf('upperarm.L') * 16
+      const right = skeleton.names.indexOf('upperarm.R') * 16
+      if (chest >= 0 && left >= 0 && right >= 0) {
+        this.left.update(pose, chest, left, 1, reset)
+        this.right.update(pose, chest, right, -1, reset)
       }
-      return
     }
-
-    const speed = Math.min(5, Math.hypot(dx, dz) / dt)
-    const sideways = (dx * Math.cos(heading) - dz * Math.sin(heading)) / dt
-    const yaw = Math.atan2(Math.sin(turn), Math.cos(turn)) / dt
-    const sway = clamp(0.023 * yaw - 0.035 * sideways, 0.15)
     let stride = 0
     let clearance = 0
     let running = 0
@@ -62,12 +89,28 @@ export class Cloth {
       if (clip === 'walk' || clip === 'walk-female') clearance += weight * 0.15
       if (clip === 'run' || clip === 'run-female') running += weight
     }
+    // A swap or teleport can put a new garment in the middle of a stride.
+    if (reset) {
+      for (const spring of [this.shoulder, this.train, this.drag, this.lift, this.hem, this.flare, this.swing, this.trail]) {
+        spring.offset = spring.velocity = 0
+      }
+      this.lift.offset = clearance + running * 0.38
+      this.flare.offset = running * 0.085
+    }
+    if (reset || dt === 0) return
+
+    const speed = Math.min(5, Math.hypot(dx, dz) / dt)
+    const sideways = (dx * Math.cos(heading) - dz * Math.sin(heading)) / dt
+    const yaw = Math.atan2(Math.sin(turn), Math.cos(turn)) / dt
+    const sway = clamp(0.023 * yaw - 0.035 * sideways, 0.15)
     const step = stride * Math.min(speed, 2)
     // Limit the substep even on a slow frame. The train follows the upper fold
     // with a delay, while the shorter tunic reacts more quickly to the legs.
     const steps = Math.ceil(dt * 90)
     const h = dt / steps
     for (let i = 0; i < steps; i++) {
+      this.left.lag.step(this.left.forward, 24, h)
+      this.right.lag.step(this.right.forward, 24, h)
       this.shoulder.step(sway + 0.022 * step, 21, h)
       this.train.step(this.shoulder.offset, cape, h)
       this.drag.step(0.064 * speed + 0.021 * Math.abs(step), 17, h)
@@ -92,5 +135,7 @@ export class Cloth {
     data[start + 5] = Math.max(0, this.flare.offset)
     data[start + 6] = this.swing.offset
     data[start + 7] = Math.max(0, this.trail.offset)
+    this.left.write(data, start + 8)
+    this.right.write(data, start + 10)
   }
 }

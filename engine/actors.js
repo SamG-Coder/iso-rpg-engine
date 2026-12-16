@@ -11,7 +11,7 @@ const TILE_PIXELS = 448 // screen pixels a tile can cover
 const SUN_PIXELS = 1024
 const MAX_JOINTS = 32 // keep these in step with actors.wgsl
 const MIDDLE = 0.95 // metres above the feet
-const ACTOR_FLOATS = 12 // ActorTile in actors.wgsl
+const ACTOR_FLOATS = 16 // ActorTile in actors.wgsl
 const MATERIAL = { skin: 1, cloth: 2, leather: 3 } // two spare bits in the normal tile
 
 const VERTEX_LAYOUT = {
@@ -94,15 +94,16 @@ export class ActorLayer {
       const { position: [x, y, z], heading, skeleton, motion } = actor
       const start = 4 + i * ACTOR_FLOATS
       info.set([x, y + MIDDLE, z, i], start)
+      const place = compose([x, y, z], [0, Math.sin(heading / 2), 0, Math.cos(heading / 2)])
+      const pose = skeleton.pose(motion, place)
       if (actor.parts.some(part => part.drape)) {
         actor.cloth ??= new Cloth()
-        actor.cloth.update(actor, time)
+        actor.cloth.update(actor, time, pose)
         actor.cloth.write(info, start + 4)
       } else {
         actor.cloth = null
       }
-      const place = compose([x, y, z], [0, Math.sin(heading / 2), 0, Math.cos(heading / 2)])
-      this.device.queue.writeBuffer(this.joints, i * MAX_JOINTS * 64, skeleton.pose(motion, place))
+      this.device.queue.writeBuffer(this.joints, i * MAX_JOINTS * 64, pose)
     })
     this.device.queue.writeBuffer(this.info, 0, info)
   }
