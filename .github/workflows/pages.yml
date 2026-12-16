@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read # the deploy step looks up the built site, which a private repository protects
   contents: read
   pages: write
   id-token: write
