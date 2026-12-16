@@ -6,10 +6,10 @@ import { Renderer } from './renderer.js'
 import { skyFor } from './sky.js'
 import { createWorld } from './world.js'
 
-const STILL_FRAMES = 256 // samples per pixel before a still image stops rendering
+const STILL_FRAMES = 256 // samples after which a pixel rests. Keep in step with view.wgsl
 const MOVING_FRAMES = 12 // history kept while the light changes
 const CACHE_SLICES = 8
-const CACHE_FLOOR = { still: 0.03, moving: 0.2 } // least weight of a fresh cache sample
+const CACHE_REFRESHES = 256 // after which the cache rests too, until the light changes
 
 const DARK = { position: [0, -100, 0], radius: 0.1, colour: [0, 0, 0] }
 
@@ -61,21 +61,28 @@ export class Engine {
     renderer.resize(width, height)
     const view = { ...camera.project(height), heading: camera.heading }
     this.#trackChanges(view, width)
-    const finished = this.#sincePicture > STILL_FRAMES
+    const finished = this.#samples > STILL_FRAMES
     if (finished && !renderer.waterInView) return false
 
-    const moving = this.#sinceLight < MOVING_FRAMES
     const refreshes = Math.floor(this.#sinceLight / CACHE_SLICES)
     renderer.render(view, {
       time,
       finished,
+      cacheResting: refreshes > CACHE_REFRESHES,
       sky: skyFor(this.sun),
       lantern: this.lantern ?? DARK,
       debugView: this.debugView,
-      historyLimit: moving ? MOVING_FRAMES : STILL_FRAMES,
-      cacheBlend: Math.max(moving ? CACHE_FLOOR.moving : CACHE_FLOOR.still, 1 / (refreshes + 2)),
+      // A plain average would hold on to light from before a change. These weigh fresh samples two
+      // and three times as much, so old light fades with the square and the cube of time.
+      historyLimit: Math.min(STILL_FRAMES, Math.max(MOVING_FRAMES, this.#sinceLight / 2)),
+      cacheBlend: Math.min(0.5, 3 / (refreshes + 3)),
     })
     return !finished
+  }
+
+  // Samples in the oldest pixels on screen. They cannot be finished before the light has settled.
+  get #samples() {
+    return Math.min(this.#sincePicture, this.#sinceLight / 2) + 1
   }
 
   #trackChanges(view, width) {
@@ -108,7 +115,7 @@ export class Engine {
     const { renderer } = this
     return {
       gpuMilliseconds: renderer.timer.milliseconds,
-      samples: Math.min(this.#sincePicture + 1, STILL_FRAMES),
+      samples: Math.min(Math.floor(this.#samples), STILL_FRAMES),
       cards: renderer.visibleCount,
       waterInView: renderer.waterInView,
       cardBytes: Object.values(this.species).reduce((total, { card }) => total + card.bytes, 0),

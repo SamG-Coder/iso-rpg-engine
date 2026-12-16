@@ -5,6 +5,7 @@ struct World {
   waterAbsorption: vec3f, waterLevel: f32, // absorption is per metre
   waterTint: vec3f, reflectivity: f32,
   ripple: f32, // steepness of the waves
+  steepest: f32, // slope of the land
 }
 
 struct Instance {

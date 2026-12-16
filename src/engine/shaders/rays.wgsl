@@ -17,15 +17,23 @@ struct BrickPart {
   low: u32, high: u32, // occupied bounds in blocks of 8 voxels. `low` also holds the atlas offset
 }
 
+// Rays carry only what finds the surface again. `matterAt` works out the rest for the last hit.
 struct Hit {
   distance: f32, // negative on a miss
+  texel: u32, // colour and opacity of the voxel
+  source: u32, // brick part, then two bits per axis for the faces crossed last
+}
+
+struct Matter {
   albedo: vec3f,
   normal: vec3f, // zero for foliage, which scatters in all directions
 }
 
-const MISS = Hit(-1.0, vec3f(0.0), vec3f(0.0));
+const MISS = Hit(-1.0, 0u, 0u);
+const GROUND = 0xffffffffu; // as a source
 const FAR = 400.0;
 const SOLID = 217u; // opacity of 255 above which a voxel counts as a surface
+override STOP_ABOVE = false; // pays off in small shaders only, the light pass gets slower
 const SELF_SKIP = 2.0; // voxels ignored around the ray origin. Screen-space rays cover that gap.
 
 fn unpackBlocks(bits: u32) -> vec3i {
@@ -40,13 +48,15 @@ fn jumpLength(texel: vec4u, octant: u32) -> i32 {
 }
 
 // Walks one brick between two distances. Empty voxels know how much open space lies ahead.
-fn traceBrick(part: BrickPart, origin: vec3f, direction: vec3f, near: f32, far: f32) -> Hit {
+fn traceBrick(index: u32, part: BrickPart, origin: vec3f, direction: vec3f, near: f32, far: f32) -> Hit {
   let c = part.cosine;
   let s = part.sine;
   let offset = origin - part.corner;
   let start = vec3f(c * offset.x - s * offset.z, offset.y / part.voxelMetres, s * offset.x + c * offset.z);
-  let ray = vec3f(c * direction.x - s * direction.z, direction.y / part.voxelMetres, s * direction.x + c * direction.z);
-  let inverse = 1.0 / select(ray, vec3f(1e-6), abs(ray) < vec3f(1e-6));
+  let turned = vec3f(c * direction.x - s * direction.z, direction.y / part.voxelMetres, s * direction.x + c * direction.z);
+  // Never exactly along an axis. Mirror rays often are, because plants and camera share headings.
+  let ray = select(turned, vec3f(1e-4), abs(turned) < vec3f(1e-4));
+  let inverse = 1.0 / ray;
 
   let low = unpackBlocks(part.low);
   let high = unpackBlocks(part.high);
@@ -76,9 +86,8 @@ fn traceBrick(part: BrickPart, origin: vec3f, direction: vec3f, near: f32, far: 
     } else {
       transmittance *= 1.0 - f32(texel.a) / 255.0;
       if (transmittance < luck) {
-        let colour = vec3f(texel.rgb) / 255.0;
-        let n = select(vec3f(0.0), -axis, texel.a > SOLID) * part.voxelMetres;
-        return Hit(t, colour * colour, vec3f(c * n.x + s * n.z, n.y / part.voxelMetres, c * n.z - s * n.x));
+        let faces = dot(vec3u(axis + 1.0), vec3u(1u, 4u, 16u));
+        return Hit(t, pack4xU8(texel), (index << 6u) | faces);
       }
     }
     let edge = vec3f(voxel + select(vec3i(1 - jump), vec3i(jump), ahead));
@@ -91,14 +100,17 @@ fn traceBrick(part: BrickPart, origin: vec3f, direction: vec3f, near: f32, far: 
 }
 
 // Refines a crossing between a point above the ground and one below it.
-fn groundHit(origin: vec3f, direction: vec3f, above: f32, below: f32) -> Hit {
+fn groundHit(origin: vec3f, direction: vec3f, above: f32, below: f32) -> f32 {
   var range = vec2f(above, below);
   for (var i = 0; i < 6; i++) {
     let middle = (range.x + range.y) * 0.5;
     let p = origin + direction * middle;
     range = select(vec2f(range.x, middle), vec2f(middle, range.y), p.y > groundHeight(p.xz));
   }
-  let p = (origin + direction * range.x).xz;
+  return range.x;
+}
+
+fn groundMatter(p: vec2f) -> Matter {
   let blend = groundBlend(p);
   var albedo = vec3f(0.0);
   for (var layer = 0u; layer < GROUND_LAYERS; layer++) {
@@ -106,7 +118,18 @@ fn groundHit(origin: vec3f, direction: vec3f, above: f32, below: f32) -> Hit {
   }
   // Water darkens the bed below it on the way in and out.
   let depth = max(0.0, world.waterLevel - groundHeight(p));
-  return Hit(range.x, albedo / dot(blend, vec4f(1.0)) * exp(-2.4 * depth * world.waterAbsorption), groundNormal(p));
+  return Matter(albedo / dot(blend, vec4f(1.0)) * exp(-2.4 * depth * world.waterAbsorption), groundNormal(p));
+}
+
+fn matterAt(hit: Hit, p: vec3f) -> Matter {
+  if (hit.source == GROUND) { return groundMatter(p.xz); }
+  let texel = unpack4xU8(hit.texel);
+  let colour = vec3f(texel.rgb) / 255.0;
+  if (texel.a <= SOLID) { return Matter(colour * colour, vec3f(0.0)); }
+  let part = brickParts[hit.source >> 6u];
+  let n = 1.0 - vec3f((vec3u(hit.source) >> vec3u(0u, 2u, 4u)) & vec3u(3u)); // against the ray
+  let turn = vec2f(part.cosine, part.sine) * part.voxelMetres;
+  return Matter(colour * colour, vec3f(turn.x * n.x + turn.y * n.z, n.y, turn.x * n.z - turn.y * n.x));
 }
 
 // Steps through the flat grid. Everything inside a cell is tested before moving on, so the
@@ -121,6 +144,8 @@ fn traceRay(origin: vec3f, along: vec3f, limit: f32, anyHit: bool) -> Hit {
   var next = (vec2f(cell) + vec2f(direction.xz > vec2f(0.0)) - p) * world.cellSize / direction.xz;
   // Distance at which a climbing ray clears the tallest tree.
   let clear = select(limit, min(limit, (world.top - origin.y) / direction.y), direction.y > 0.0);
+  // A ray that climbs faster than the steepest slope leaves the ground for good.
+  let mayDescend = direction.y < world.steepest * length(direction.xz);
   var t = 0.0;
   while (t < clear && all(cell >= vec2i(0)) && all(cell < vec2i(side))) {
     let leave = min(min(next.x, next.y), clear);
@@ -129,15 +154,15 @@ fn traceRay(origin: vec3f, along: vec3f, limit: f32, anyHit: bool) -> Hit {
     if (low < data.z) {
       var hit = MISS;
       var nearest = leave;
-      if (low < data.w) {
+      if (low < data.w && mayDescend) {
         // Four samples per cell are enough for rolling hills.
         var before = t;
         for (var i = 1; i <= 4; i++) {
           let after = mix(t, leave, f32(i) * 0.25);
           let q = origin + direction * after;
           if (q.y < groundHeight(q.xz)) {
-            hit = groundHit(origin, direction, before, after);
-            nearest = hit.distance;
+            nearest = groundHit(origin, direction, before, after);
+            hit = Hit(nearest, 0u, GROUND);
             break;
           }
           before = after;
@@ -145,7 +170,11 @@ fn traceRay(origin: vec3f, along: vec3f, limit: f32, anyHit: bool) -> Hit {
         if (anyHit && hit.distance >= 0.0) { return hit; }
       }
       for (var i = 0u; i < u32(data.y); i++) {
-        let found = traceBrick(brickParts[u32(data.x) + i], origin, direction, t, nearest);
+        let index = u32(data.x) + i;
+        let part = brickParts[index];
+        // The tallest come first. Once the ray passes over one, it passes over the rest.
+        if (STOP_ABOVE && low > part.corner.y + f32((part.high >> 5u) & 0x7f8u) * part.voxelMetres) { break; }
+        let found = traceBrick(index, part, origin, direction, t, nearest);
         if (found.distance >= 0.0) {
           if (anyHit) { return found; }
           hit = found;

@@ -40,7 +40,7 @@ fn mirrored(pixel: vec2i, origin: vec3f, height: f32) -> Reflection {
     let gap = fromDepth(textureLoad(depthBuffer, shown, 0)) - dot(p - view.focus, view.toEye);
     if (abs(gap) < SAME_PLACE) { return Reflection(textureLoad(lightNow, shown, 0).rgb, hit.distance); }
   }
-  return Reflection(shadeHit(hit, p), hit.distance);
+  return Reflection(shade(matterAt(hit, p), p), hit.distance);
 }
 
 @compute @workgroup_size(8, 8)
@@ -48,17 +48,24 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let pixel = vec2i(id.xy);
   if (!onScreen(pixel)) { return; }
   let source = previousPixel(pixel);
-  var before = vec3f(0.0);
+  var before = vec4f(0.0);
   var bed = vec4f(0.0);
   var mirror = vec4f(0.0);
   var water = vec4f(0.0);
   if (onScreen(source)) {
-    before = textureLoad(lightBefore, source, 0).rgb;
+    before = textureLoad(lightBefore, source, 0);
     if (view.water == WATER_FOLLOWED) {
       bed = textureLoad(bedBefore, source, 0);
       mirror = textureLoad(mirrorBefore, source, 0);
       water = textureLoad(waterBefore, source, 0);
     }
+  }
+
+  if (isFinished(before.a)) {
+    textureStore(bedOut, pixel, bed);
+    textureStore(mirrorOut, pixel, mirror);
+    textureStore(waterOut, pixel, water);
+    return;
   }
 
   seed = scramble(pixelHash(pixel) ^ scramble(u32(view.frame) + 0x9e3779b9u));
@@ -67,7 +74,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let now = textureLoad(lightNow, pixel, 0);
   if (depth > 0.0 && now.a > 0.0) {
     // The light pass only keeps a mean. Undoing its last step gives back this frame's sample.
-    bed = mix(bed, vec4f(max(before + (now.rgb - before) * now.a, vec3f(0.0)), 1.0), 1.0 / now.a);
+    bed = mix(bed, vec4f(max(before.rgb + (now.rgb - before.rgb) * now.a, vec3f(0.0)), 1.0), 1.0 / now.a);
 
     let rise = depth / view.toEye.y;
     let found = mirrored(pixel, surface.position + view.toEye * rise, surface.height + rise);

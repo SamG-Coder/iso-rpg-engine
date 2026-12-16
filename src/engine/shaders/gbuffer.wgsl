@@ -16,7 +16,7 @@
 
 struct Pixel {
   @location(0) albedo: vec4f, // square-root encoded, leaf mask in alpha
-  @location(1) normal: vec4f,
+  @location(1) normal: vec4f, // height toward the eye in alpha, so the filter reads one texture less
 }
 
 // --- Terrain --------------------------------------------------------------
@@ -66,7 +66,7 @@ fn terrainFragment(in: Ground) -> Pixel {
   let height = groundHeight(in.point) - world.waterLevel;
   albedo *= mix(0.5, 1.0, smoothstep(0.03, 0.16, height));
   let normal = normalize(groundNormal(in.point) + vec3f(detail.x, 0.0, -detail.y));
-  return Pixel(vec4f(sqrt(albedo / max(total, 1e-5)), 0.0), vec4f(normal * 0.5 + 0.5, 1.0));
+  return Pixel(vec4f(sqrt(albedo / max(total, 1e-5)), 0.0), vec4f(normal, fromDepth(in.clip.z)));
 }
 
 // --- Impostor cards -------------------------------------------------------
@@ -151,10 +151,10 @@ fn cardFragment(in: Card) -> CardPixel {
 
   let surface = textureLoad(cardSurface, texel, in.layer, in.level);
   let bits = u32(surface.b * 255.0 + 0.5) * 256u + u32(surface.a * 255.0 + 0.5);
-  let height = (f32(bits >> 1u) / 32767.0 * 2.0 - 1.0) * in.depthRadius;
+  let height = in.height + (f32(bits >> 1u) / 32767.0 * 2.0 - 1.0) * in.depthRadius;
   let leaf = f32(bits & 1u);
   let n = decodeNormal(surface.rg);
   let normal = view.right * n.x + view.up * n.y + view.toEye * n.z;
   let albedo = colour.rgb * sqrt(mix(vec3f(1.0), in.tint, leaf));
-  return CardPixel(vec4f(albedo, leaf), vec4f(normal * 0.5 + 0.5, 1.0), toDepth(in.height + height));
+  return CardPixel(vec4f(albedo, leaf), vec4f(normal, height), toDepth(height));
 }

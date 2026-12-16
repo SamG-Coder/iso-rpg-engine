@@ -28,14 +28,16 @@ export function createWorld(device, { size, height, blend, ground, water, specie
   const grid = buildGrid(placed, species, new Map(solid.map((name, i) => [name, atlas.offsets[i]])), size, height)
 
   const { level, absorption, tint, reflectivity, ripple } = water ?? DRY
-  const info = [size / 2, CELL_SIZE, size / CELL_SIZE, grid.top, ...absorption, level, ...tint, reflectivity, ripple, 0, 0, 0]
+  const land = terrainTexture(device, size, height, blend)
+  const info = [size / 2, CELL_SIZE, size / CELL_SIZE, grid.top]
+  info.push(...absorption, level, ...tint, reflectivity, ripple, land.steepest, 0, 0)
 
   return {
     size,
     placed,
     water: water && { level, patchSize: CELL_SIZE, patches: wetPatches(size, height, level) },
     species: names.map((name) => species[name]),
-    terrain: terrainTexture(device, size, height, blend),
+    terrain: land.texture,
     groundAlbedo: uploadImage(device, imageOf(ground[0]), 'rgba8unorm-srgb', ground.map(({ albedo }) => ({ data: albedo }))),
     groundNormal: uploadImage(device, imageOf(ground[0]), 'rgba8unorm', ground.map(({ normal }) => ({ data: normal }))),
     bricks: atlas.texture,
@@ -61,7 +63,7 @@ function wetPatches(size, height, level) {
   return [...patches.values()]
 }
 
-// Height in metres, then three blend weights for the ground layers.
+// Height in metres, then three blend weights for the ground layers. Also finds the steepest slope.
 function terrainTexture(device, size, height, blend) {
   const data = new Float32Array(TERRAIN_TEXELS ** 2 * 4)
   for (let j = 0, i = 0; j < TERRAIN_TEXELS; j++)
@@ -69,6 +71,12 @@ function terrainTexture(device, size, height, blend) {
       const [x, z] = [k, j].map((index) => ((index + 0.5) / TERRAIN_TEXELS - 0.5) * size)
       data.set([toHalf(height(x, z)), ...blend(x, z)], i)
     }
+  let steepest = 0
+  for (let i = 0; i < data.length - TERRAIN_TEXELS * 4; i += 4)
+    if ((i / 4 + 1) % TERRAIN_TEXELS)
+      steepest = Math.max(steepest, Math.abs(data[i + 4] - data[i]), Math.abs(data[i + TERRAIN_TEXELS * 4] - data[i]))
+  steepest *= (Math.SQRT2 * TERRAIN_TEXELS) / size // both directions at once
+
   const texture = device.createTexture({
     size: [TERRAIN_TEXELS, TERRAIN_TEXELS],
     format: 'rgba16float',
@@ -78,7 +86,7 @@ function terrainTexture(device, size, height, blend) {
     TERRAIN_TEXELS,
     TERRAIN_TEXELS,
   ])
-  return texture
+  return { texture, steepest }
 }
 
 function packInstances(placed, names) {

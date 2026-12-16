@@ -18,7 +18,7 @@ struct Surface {
 
 fn loadSurface(pixel: vec2i) -> Surface {
   let albedo = textureLoad(albedoBuffer, pixel, 0);
-  let normal = textureLoad(normalBuffer, pixel, 0).xyz * 2.0 - 1.0;
+  let normal = textureLoad(normalBuffer, pixel, 0).xyz;
   let depth = textureLoad(depthBuffer, pixel, 0);
   let position = worldPosition(vec2f(pixel) + 0.5, depth) + view.toEye * 0.02;
   return Surface(position, fromDepth(depth), normalize(normal), albedo.rgb * albedo.rgb, albedo.a > 0.5);

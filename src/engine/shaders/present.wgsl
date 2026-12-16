@@ -60,7 +60,7 @@ fn fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
   }
   switch (u32(view.debugView)) {
     case 1u: { return vec4f(sqrt(textureLoad(albedoMean, pixel, 0).rgb), 1.0); }
-    case 2u: { return textureLoad(normalBuffer, pixel, 0); }
+    case 2u: { return vec4f(textureLoad(normalBuffer, pixel, 0).xyz * 0.5 + 0.5, 1.0); }
     case 3u: { return vec4f(agx(textureLoad(irradiance, pixel, 0).rgb * 0.3 * view.exposure), 1.0); }
     case 4u: {
       // Traced this frame is red, carried is green, turned away is blue.

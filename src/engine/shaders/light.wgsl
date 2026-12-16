@@ -58,7 +58,7 @@ fn bounceLight(s: Surface, pixel: vec2i, xi: vec2f) -> vec3f {
   if (near.x < 0) { return gain * incoming(s.position, direction, BOUNCE_REACH); }
   let other = loadSurface(near);
   let normal = select(other.normal, vec3f(0.0), other.leaf);
-  return gain * shadeHit(Hit(0.0, other.albedo, normal), other.position);
+  return gain * shade(Matter(other.albedo, normal), other.position);
 }
 
 @compute @workgroup_size(8, 8)
@@ -72,11 +72,6 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     textureStore(carriedOut, pixel, vec4f(0.0));
     return;
   }
-  let hash = pixelHash(pixel);
-  let frame = u32(view.frame);
-  seed = scramble(hash ^ scramble(frame));
-  let surface = loadSurface(pixel);
-
   let source = previousPixel(pixel);
   var history = vec4f(0.0);
   var albedo = vec3f(0.0);
@@ -86,6 +81,18 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     albedo = textureLoad(previousAlbedo, source, 0).rgb;
     carried = textureLoad(previousCarried, source, 0);
   }
+  if (isFinished(history.a)) {
+    textureStore(lightOut, pixel, history);
+    textureStore(albedoOut, pixel, vec4f(albedo, 1.0));
+    textureStore(irradianceOut, pixel, vec4f(history.rgb / max(albedo, vec3f(0.01)), history.a));
+    textureStore(carriedOut, pixel, carried);
+    return;
+  }
+
+  let hash = pixelHash(pixel);
+  let frame = u32(view.frame);
+  seed = scramble(hash ^ scramble(frame));
+  let surface = loadSurface(pixel);
   let past = min(history.a, view.historyLimit);
   let established = past >= ESTABLISHED;
   let tile = scramble(id.x / 8u + scramble(id.y / 8u));

@@ -62,6 +62,12 @@ fn sky(direction: vec3f) -> vec3f {
   return gradient + view.sunColour * glow * 0.06;
 }
 
+// A pixel with this many samples is finished. It rests until the light changes, which lowers
+// the history limit. Panning carries it along unchanged. Keep in step with engine.js
+const FINISHED = 256.0;
+
+fn isFinished(samples: f32) -> bool { return min(samples, view.historyLimit) >= FINISHED; }
+
 fn luminance(colour: vec3f) -> f32 { return dot(colour, vec3f(0.2126, 0.7152, 0.0722)); }
 
 // --- Random numbers -------------------------------------------------------

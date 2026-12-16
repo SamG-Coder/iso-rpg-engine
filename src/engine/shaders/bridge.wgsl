@@ -4,6 +4,8 @@
 //   AWAY    turned from the sun. Never listed.
 //   SETTLED well inside light or shade. Listed every few frames, otherwise the carried answer holds.
 //   EDGE    on the terminator or a shadow outline. Always listed.
+//
+// Finished pixels rest, whatever they are.
 
 struct SunQueue { groups: atomic<u32>, groupsY: u32, groupsZ: u32, count: atomic<u32>, pixels: array<u32> }
 
@@ -24,13 +26,13 @@ const SUN_GROUP = 256u; // threads per group in sun.wgsl
 
 // Bark and ground turned away are dark. Leaves turned away still glow, so they count as facing.
 fn facesSun(pixel: vec2i) -> bool {
-  let normal = textureLoad(normalBuffer, pixel, 0).xyz * 2.0 - 1.0;
+  let normal = textureLoad(normalBuffer, pixel, 0).xyz;
   let leaf = textureLoad(albedoBuffer, pixel, 0).a > 0.5;
   return leaf || dot(normal, view.sunDirection) > 0.0;
 }
 
-fn onEdge(pixel: vec2i, source: vec2i) -> bool {
-  if (!onScreen(source) || textureLoad(previousLight, source, 0).a < MIN_SAMPLES) { return true; }
+fn onEdge(pixel: vec2i, source: vec2i, samples: f32) -> bool {
+  if (samples < MIN_SAMPLES) { return true; }
   let facing = facesSun(pixel);
   let visible = textureLoad(carried, source, 0).x;
   for (var i = 0; i < 9; i++) {
@@ -50,9 +52,12 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
   var interval = 0u; // zero when no ray is needed
   if (onScreen(pixel)) {
     if (facesSun(pixel)) {
-      let edge = onEdge(pixel, previousPixel(pixel));
-      let due = (scramble(id.x + scramble(id.y)) + u32(view.frame)) % SETTLED_INTERVAL == 0u;
-      interval = select(select(0u, SETTLED_INTERVAL, due), 1u, edge);
+      let source = previousPixel(pixel);
+      let samples = select(0.0, textureLoad(previousLight, source, 0).a, onScreen(source));
+      if (!isFinished(samples)) {
+        let due = (scramble(id.x + scramble(id.y)) + u32(view.frame)) % SETTLED_INTERVAL == 0u;
+        interval = select(select(0u, SETTLED_INTERVAL, due), 1u, onEdge(pixel, source, samples));
+      }
       textureStore(sunlightOut, pixel, vec4f(CARRY, 1.0, 0.0, 0.0));
     } else {
       textureStore(sunlightOut, pixel, vec4f(AWAY, 1.0, 0.0, 0.0));

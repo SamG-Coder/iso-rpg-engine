@@ -59,7 +59,7 @@ export class Renderer {
         fragment: {
           module: raster,
           entryPoint: `${name}Fragment`,
-          targets: [{ format: 'rgba8unorm' }, { format: 'rgb10a2unorm' }],
+          targets: [{ format: 'rgba8unorm' }, { format: 'rgba16float' }],
         },
         primitive: { topology },
         depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
@@ -69,10 +69,10 @@ export class Renderer {
 
     const rays = viewCode + worldCode + terrainCode + raysCode
     this.bridgePipeline = computePipeline(device, viewCode + bridgeCode)
-    this.cachePipeline = computePipeline(device, rays + radianceCode + cacheCode)
-    this.sunPipeline = computePipeline(device, rays + surfaceCode + sunCode)
+    this.cachePipeline = computePipeline(device, rays + radianceCode + cacheCode, { STOP_ABOVE: 1 })
+    this.sunPipeline = computePipeline(device, rays + surfaceCode + sunCode, { STOP_ABOVE: 1 })
     this.lightPipeline = computePipeline(device, rays + surfaceCode + radianceCode + lightCode)
-    this.waterPipeline = computePipeline(device, rays + surfaceCode + radianceCode + waterCode)
+    this.waterPipeline = computePipeline(device, rays + surfaceCode + radianceCode + waterCode, { STOP_ABOVE: 1 })
     this.filterPipelines = FILTER_SPACINGS.map((SPACING) =>
       computePipeline(device, viewCode + filterCode, { SPACING }),
     )
@@ -108,8 +108,9 @@ export class Renderer {
     this.speciesGroups = world.species.map(({ card }) =>
       bindGroup(device, this.cardPipeline, [card.colour, card.surface], 1),
     )
-    const rays = [...shared, world.bricks, world.cells, world.brickParts]
-    this.sunRayGroup = bindGroup(device, this.sunPipeline, rays)
+    const trees = [world.bricks, world.cells, world.brickParts]
+    const rays = [...shared, ...trees]
+    this.sunRayGroup = bindGroup(device, this.sunPipeline, [this.view, info, clamp, null, terrain, null, ...trees])
     this.cacheGroup = bindGroup(device, this.cachePipeline, [...rays, this.cache])
     this.rayGroup = bindGroup(device, this.lightPipeline, [...rays, this.cache])
     this.waterRayGroup = bindGroup(device, this.waterPipeline, [...rays, this.cache])
@@ -131,7 +132,7 @@ export class Renderer {
     const waterSize = this.world.water ? size : [1, 1]
     const targets = {
       albedo: texture('rgba8unorm', RENDER_ATTACHMENT),
-      normal: texture('rgb10a2unorm', RENDER_ATTACHMENT),
+      normal: texture('rgba16float', RENDER_ATTACHMENT),
       depth: texture('depth32float', RENDER_ATTACHMENT),
       sunlight: texture('rg32float', STORAGE_BINDING),
       irradiance: pair('rgba16float'),
@@ -182,7 +183,7 @@ export class Renderer {
       }
     })
     this.filterGroups = this.filterPipelines.map((pipeline, i) =>
-      bindGroup(device, pipeline, [this.view, irradiance[i % 2], normal, depth, irradiance[1 - (i % 2)]]),
+      bindGroup(device, pipeline, [this.view, irradiance[i % 2], normal, irradiance[1 - (i % 2)]]),
     )
   }
 
@@ -222,7 +223,7 @@ export class Renderer {
 
   // `historyLimit` caps how many old frames a pixel may lean on. `cacheBlend` does so for the cache.
   // A `finished` image needs no more light. Only its water moves on.
-  render(camera, { time, sky, lantern, historyLimit, cacheBlend, debugView, finished }) {
+  render(camera, { time, sky, lantern, historyLimit, cacheBlend, cacheResting, debugView, finished }) {
     const { device, size } = this
     const past = this.previous ?? camera
     const reset = !this.previous || past.heading !== camera.heading
@@ -251,7 +252,7 @@ export class Renderer {
 
     const encoder = device.createCommandEncoder()
     if (!finished) {
-      this.trace(encoder, this.frameGroups[this.frame % 2])
+      this.trace(encoder, this.frameGroups[this.frame % 2], cacheResting)
       this.previous = camera
       this.frame++
     }
@@ -261,7 +262,7 @@ export class Renderer {
     if (timed) this.timer.read()
   }
 
-  trace(encoder, groups) {
+  trace(encoder, groups, cacheResting) {
     const { device, size } = this
     this.rasterise(encoder)
     const compute = encoder.beginComputePass()
@@ -274,12 +275,14 @@ export class Renderer {
       use(pipeline, bindings)
       compute.dispatchWorkgroups(...counts)
     }
-    const cacheGroups = Math.ceil(this.cacheSide / 4)
     device.queue.writeBuffer(this.queue, 0, EMPTY_QUEUE)
     dispatch(this.bridgePipeline, [groups.bridge], ...screen)
     use(this.sunPipeline, [this.sunRayGroup, this.sunGroup])
     compute.dispatchWorkgroupsIndirect(this.queue, 0)
-    dispatch(this.cachePipeline, [this.cacheGroup], cacheGroups, Math.ceil(CACHE_LAYERS / CACHE_SLICES / 4), cacheGroups)
+    if (!cacheResting) {
+      const across = Math.ceil(this.cacheSide / 4)
+      dispatch(this.cachePipeline, [this.cacheGroup], across, Math.ceil(CACHE_LAYERS / CACHE_SLICES / 4), across)
+    }
     dispatch(this.lightPipeline, [this.rayGroup, groups.light], ...screen)
     if (this.waterInView) dispatch(this.waterPipeline, [this.waterRayGroup, groups.water], ...screen)
     this.filterPipelines.forEach((pipeline, i) => dispatch(pipeline, [this.filterGroups[i]], ...screen))

@@ -40,20 +40,23 @@ fn readCache(p: vec3f) -> CacheCell {
 }
 
 // Light leaving a surface toward a ray that just hit it.
-fn shadeHit(hit: Hit, p: vec3f) -> vec3f {
+fn shade(matter: Matter, p: vec3f) -> vec3f {
   let light = readCache(p);
-  let n = hit.normal;
+  let n = matter.normal;
   if (all(n == vec3f(0.0))) {
-    return hit.albedo * FOLIAGE_GAIN * (light.mean + view.sunColour * light.sun / (4.0 * PI));
+    return matter.albedo * FOLIAGE_GAIN * (light.mean + view.sunColour * light.sun / (4.0 * PI));
   }
   let bounced = light.mean + 2.0 * vec3f(dot(light.red, n), dot(light.green, n), dot(light.blue, n));
   let direct = view.sunColour * light.sun * max(0.0, dot(n, view.sunDirection)) / PI;
-  return hit.albedo * (max(bounced, vec3f(0.0)) + direct);
+  return matter.albedo * (max(bounced, vec3f(0.0)) + direct);
 }
 
 fn incoming(origin: vec3f, direction: vec3f, reach: f32) -> vec3f {
   let hit = traceRay(origin, direction, reach, false);
-  if (hit.distance >= 0.0) { return shadeHit(hit, origin + direction * hit.distance); }
+  if (hit.distance >= 0.0) {
+    let p = origin + direction * hit.distance;
+    return shade(matterAt(hit, p), p);
+  }
   // A ray that stopped early asks the cache what lies further along. Open air means sky.
   let end = origin + direction * reach;
   let light = cacheAt(end);
