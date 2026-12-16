@@ -54,12 +54,13 @@ export class Cloth {
     const sway = clamp(0.023 * yaw - 0.035 * sideways, 0.15)
     let stride = 0
     let clearance = 0
+    let running = 0
     for (const { clip, phase, weight } of motion) {
       stride += weight * Math.sin(phase * 2 * Math.PI)
       // The trailing boot can reach the cape before air drag builds up.
       // Blend the clearance of each gait with the same weights as the rig.
       if (clip === 'walk' || clip === 'walk-female') clearance += weight * 0.15
-      if (clip === 'run' || clip === 'run-female') clearance += weight * 0.38
+      if (clip === 'run' || clip === 'run-female') running += weight
     }
     const step = stride * Math.min(speed, 2)
     // Limit the substep even on a slow frame. The train follows the upper fold
@@ -76,7 +77,9 @@ export class Cloth {
       this.swing.step(0.42 * sway + 0.018 * step, locks, h)
       this.trail.step(0.015 * speed + 0.012 * Math.abs(step), locks, h)
     }
-    this.lift.offset = Math.max(clearance, this.lift.offset)
+    this.lift.offset = Math.max(clearance + running * 0.38, this.lift.offset)
+    // Make room for the driving knee and the recovering heel even during acceleration.
+    this.flare.offset = Math.max(running * 0.085, this.flare.offset)
   }
 
   write(data, start) {

@@ -99,12 +99,12 @@
       "speed": 1.36
     },
     "run": {
-      "seconds": 0.7,
-      "speed": 2.835
+      "seconds": 0.6666666666666666,
+      "speed": 4.6
     },
     "run-female": {
-      "seconds": 0.7,
-      "speed": 2.835
+      "seconds": 0.6666666666666666,
+      "speed": 4.6
     }
   }
 }
