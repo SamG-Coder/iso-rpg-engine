@@ -7,6 +7,8 @@
 
 const tree = (species, recipe, spacing, scale, trunk) => ({ kind: 'tree', recipe: { species, ...recipe }, spacing, scale, trunk })
 const plant = (species, seed, spacing, scale, more) => ({ kind: 'plant', recipe: { species, seed }, spacing, scale, ...more })
+// Rocks come in any size. Width and depth are shares of the height.
+const rock = (species, seed, shape, spacing, scale, more) => ({ kind: 'plant', recipe: { species, seed, ...shape }, spacing, scale, ...more })
 const light = { light: true }
 
 export const SPECIES = {
@@ -16,12 +18,13 @@ export const SPECIES = {
   hazel: plant('Common Hazel', 3, 2.2, [0.5, 0.9], { trunk: 0.3 }),
   bracken: plant('Bracken', 4, 0.8, [0.6, 1.1]),
   daisy: plant('Oxeye Daisy', 2, 0.5, [0.7, 1.1], light),
-  boulder: plant('Granite Boulder', 7, 1.6, [0.4, 1.3], { trunk: 0.75, sink: 0.2 }),
+  boulder: rock('Granite Boulder', 7, {}, 1.6, [0.4, 1.3], { trunk: 0.75, sink: 0.2 }),
   reed: plant('Common Reed', 3, 0.5, [0.55, 0.85]),
   iris: plant('Yellow Flag Iris', 6, 0.5, [0.8, 1.1]),
   lily: plant('White Water Lily', 5, 0.75, [0.5, 0.85], { floats: true }),
 
   // Goldacre
+  walnut: tree('Black Walnut', { seed: 9, height: 15 }, 12, [0.9, 1.1], 0.6),
   poplar: tree('Lombardy', { seed: 4, height: 16 }, 4.6, [0.85, 1.1], 0.35),
   hawthorn: tree('Common Hawthorn', { seed: 6, height: 4.4 }, 3, [0.55, 0.95], 0.3),
   appletree: tree('Apple Tree', { seed: 3, height: 4.6 }, 5, [0.85, 1.1], 0.25),
@@ -29,15 +32,17 @@ export const SPECIES = {
   rapeseed: plant('Rapeseed', 5, 0.5, [0.75, 1], light),
   cabbage: plant('Cabbage', 4, 0.5, [0.8, 1.15], light),
   poppy: plant('Common Poppy', 7, 0.5, [0.7, 1.1], light),
+  riverstone: rock('River Basalt', 3, { height: 0.34 }, 0.7, [0.5, 1.4], { sink: 0.06 }),
   cornflower: plant('Cornflower', 3, 0.5, [0.8, 1.2], light),
 
   // The Elderwood
-  elderoak: tree('Sessile Oak', { seed: 41, height: 16, habit: 'moss' }, 12, [0.85, 1.15], 0.8),
+  chestnut: tree('Sweet Chestnut', { seed: 41, height: 12, habit: 'moss' }, 11, [0.85, 1.15], 0.7),
   yew: tree('English Yew', { seed: 12, height: 9 }, 8, [0.7, 1.1], 0.5),
   royalfern: plant('Royal Fern', 2, 1.4, [0.6, 1]),
   ostrichfern: plant('Ostrich Fern', 5, 1.1, [0.7, 1.1]),
   mossylog: plant('Mossy Fallen Timber', 5, 2, [1, 1.7], { sink: 0.05 }),
   flyagaric: plant('Fly Agaric', 3, 0.4, [0.9, 1.5], light),
+  mossrock: rock('Conglomerate Boulder', 4, { lichen: 0.9 }, 1.5, [0.6, 1.4], { trunk: 0.6, sink: 0.15 }),
   rootfan: plant('Exposed Root Fan', 4, 2, [0.8, 1.3]),
 
   // Bluebell Hills
@@ -53,15 +58,18 @@ export const SPECIES = {
   bilberry: plant('Bilberry', 3, 0.7, [0.7, 1.2], light),
   ladyfern: plant('Lady Fern', 9, 0.7, [0.7, 1.2]),
   fireweed: plant('Fireweed', 5, 0.5, [0.7, 1.1], light),
-  stump: plant('Saw Cut Stump', 4, 1.4, [0.7, 1.1], { trunk: 0.4 }),
+  deadfall: plant('Fallen Oak Log', 4, 2.4, [0.9, 1.5], { trunk: 0.4, sink: 0.04 }),
+  burntspruce: tree('Norway Spruce', { seed: 31, height: 11, habit: 'charred' }, 5, [0.6, 1.1], 0.3),
   porcini: plant('Porcini', 2, 0.4, [0.9, 1.6], light),
 
   // The Greyback Highlands
   pine: tree('Scots Pine', { seed: 5, height: 14 }, 7, [0.75, 1.1], 0.35),
-  larch: tree('European Larch', { seed: 8, height: 15 }, 6, [0.7, 1.05], 0.3),
+  larch: tree('European Larch', { seed: 8, height: 15, autumn: 0 }, 6, [0.7, 1.05], 0.3),
   dwarfpine: tree('Mountain Pine', { seed: 4, height: 3.4 }, 3.4, [0.6, 1.1], 0.3),
-  granite: plant('Banded Gneiss', 3, 2.2, [0.6, 2], { trunk: 0.8, sink: 0.25 }),
-  scree: plant('Alpine Scree', 6, 2.2, [0.7, 1.3], { sink: 0.05 }),
+  granite: rock('Banded Gneiss', 3, {}, 2.2, [0.6, 2], { trunk: 0.8, sink: 0.25 }),
+  scree: rock('Alpine Scree', 6, {}, 2.2, [0.7, 1.3], { sink: 0.05 }),
+  quartzvein: rock('Quartz Vein Schist', 5, { height: 1.2, width: 1.3, depth: 0.9 }, 1.7, [0.6, 1.6], { trunk: 0.6, sink: 0.2 }),
+  cottongrass: plant('Cotton Grass', 3, 0.4, [0.9, 1.5], light),
 
   // Hollow Heath
   rowan: tree('European Rowan', { seed: 6, height: 7.5 }, 5, [0.7, 1.1], 0.2),
@@ -69,12 +77,14 @@ export const SPECIES = {
   bellheather: plant('Bell Heather', 2, 0.6, [0.8, 1.3], light),
   gorse: plant('Western Gorse', 5, 1.2, [0.9, 1.7]),
   moorgrass: plant('Purple Moor Grass', 3, 0.9, [0.6, 1], light),
-  erratic: plant('Glacial Erratic', 6, 1.8, [0.7, 1.9], { trunk: 0.85, sink: 0.25 }),
+  erratic: rock('Glacial Erratic', 6, {}, 1.8, [0.7, 1.9], { trunk: 0.85, sink: 0.25 }),
+  standingstone: rock('Glacial Erratic', 14, { height: 2.4, width: 0.52, depth: 0.34 }, 1.4, [0.8, 1.4], { trunk: 0.5, sink: 0.35 }),
 
   // Candlefen
   alder: tree('Black Alder', { seed: 11, height: 12 }, 6, [0.75, 1.1], 0.3),
   willow: tree('Weeping Willow', { seed: 3, height: 10 }, 9, [0.8, 1.1], 0.5),
   cattail: plant('Broadleaf Cattail', 2, 0.4, [0.6, 0.95]),
+  bulrush: plant('Common Bulrush', 4, 0.5, [0.7, 1.1]),
   tussocksedge: plant('Tussock Sedge', 4, 1.1, [0.6, 1.1]),
   rush: plant('Soft Rush', 3, 0.6, [0.7, 1.1]),
   marigold: plant('Marsh Marigold', 5, 0.4, [0.9, 1.3], light),
@@ -84,7 +94,8 @@ export const SPECIES = {
   marram: plant('Marram Grass', 4, 0.8, [0.7, 1.1], light),
   seaholly: plant('Sea Holly', 3, 0.6, [0.8, 1.3], light),
   driftwood: plant('Bleached Driftwood', 6, 1.8, [0.8, 1.6], { sink: 0.04 }),
-  basalt: plant('Columnar Basalt', 5, 1.6, [0.6, 1.5], { trunk: 0.6, sink: 0.3 }),
+  basalt: rock('Columnar Basalt', 5, {}, 1.2, [0.6, 1.5], { trunk: 0.6, sink: 0.3 }),
+  shells: plant('Cockle Shells', 3, 0.8, [0.8, 1.4], light),
 
   // Sunward Terraces
   cypress: tree('Italian Cypress', { seed: 2, height: 12 }, 3, [0.7, 1.1], 0.35),
@@ -92,29 +103,29 @@ export const SPECIES = {
   lavender: plant('English Lavender', 3, 0.4, [0.95, 1.25], light),
   vine: plant('Grapevine', 5, 0.8, [0.8, 0.95]),
   rockrose: plant('Gum Rockrose', 4, 1.6, [0.5, 0.9]),
-  limestone: plant('Limestone Outcrop', 6, 1.8, [0.5, 1.2], { trunk: 0.75, sink: 0.25 }),
+  limestone: rock('Limestone Outcrop', 6, {}, 1.8, [0.5, 1.2], { trunk: 0.75, sink: 0.25 }),
 
   // The Withered March
   deadoak: tree('Turkey Oak', { seed: 17, height: 13, habit: 'dead' }, 8, [0.7, 1.1], 0.45),
   charred: tree('Black Locust', { seed: 6, height: 10, habit: 'charred' }, 5, [0.7, 1.1], 0.3),
   thorns: plant('Blackthorn', 8, 3, [0.4, 0.8], { trunk: 0.3 }),
   splintered: plant('Splintered Stump', 3, 1.5, [0.8, 1.5], { trunk: 0.4 }),
-  scoria: plant('Volcanic Scoria', 4, 1.2, [0.6, 2.4], { trunk: 0.4, sink: 0.12 }),
-  obsidian: plant('Obsidian Shard', 2, 0.5, [1.5, 4.5], { sink: 0.02 }),
+  scoria: rock('Volcanic Scoria', 4, {}, 1.2, [0.6, 2.4], { trunk: 0.4, sink: 0.12 }),
+  obsidian: rock('Obsidian Shard', 2, { height: 0.9, width: 0.7, depth: 0.45 }, 0.9, [0.4, 1.2], { trunk: 0.2, sink: 0.1 }),
 
   // Emberwood
   maple: tree('Sugar Maple', { seed: 5, height: 14, autumn: 0.9 }, 9, [0.75, 1.1], 0.4),
   redmaple: tree('Japanese Maple', { seed: 3, height: 5, autumn: 1 }, 5, [0.8, 1.2], 0.25),
   leaflitter: plant('Maple Leaf Litter', 4, 0.7, [1, 1.7], light),
   swordfern: plant('Western Sword Fern', 6, 1, [0.6, 1]),
-  quartz: plant('Rose Quartzite', 3, 1.6, [0.5, 1.3], { trunk: 0.6, sink: 0.2 }),
+  quartz: rock('Rose Quartzite', 3, { height: 0.9 }, 1.6, [0.5, 1.3], { trunk: 0.6, sink: 0.2 }),
 
   // Larkspur Downs
-  aspen: tree('Quaking Aspen', { seed: 7, height: 12, autumn: 0.7 }, 4.4, [0.7, 1.1], 0.2),
+  aspen: tree('Quaking Aspen', { seed: 7, height: 12 }, 4.4, [0.7, 1.1], 0.2),
   feathergrass: plant('Giant Feather Grass', 5, 1.4, [0.6, 1]),
   lupin: plant('Large-leaved Lupine', 3, 0.6, [0.7, 1.1], light),
   yarrow: plant('Common Yarrow', 4, 0.5, [0.8, 1.1], light),
-  chalk: plant('White Marble', 5, 1.5, [0.4, 1], { trunk: 0.6, sink: 0.25 }),
+  chalk: rock('White Marble', 5, { height: 1.1 }, 1.6, [0.4, 1.2], { trunk: 0.6, sink: 0.25 }),
 }
 
 const turf = (preset, seed, more) => ({ kind: 'grass', recipe: { preset, seed, ...more } })

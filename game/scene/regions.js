@@ -3,8 +3,9 @@
 //
 // `sites` are the middles, in metres from the centre of the map. East is +x, south is +z. Ground
 // belongs to the nearest one.
-// `land` gives the usual height above the water, the height of its hills and their width.
-// `open` is the share of bare and grassy ground between the trees.
+// `height` is the usual height above the sea and `form` the lie of the land, see landforms.js.
+// `open` is the share of ground under open sky and `woods` how the trees spread over the rest, see
+// openness.js.
 // `soil` lists ground layers, see ground.js: under open sky, then under trees.
 // `grass` names the turf for both, or null where nothing grows. `cover` thins it out.
 // `plants` follow the rules in planter.js: one try for `each` so many square metres.
@@ -13,8 +14,10 @@ export const REGIONS = {
   stillmere: {
     title: 'Stillmere',
     sites: [[-640, 60]],
-    land: { base: 3.2, relief: 2.4, width: 110 },
-    open: 0.35,
+    height: 11.5,
+    form: 'swells',
+    open: 0.4,
+    woods: 'glades',
     soil: [{ meadow: 1 }, { litter: 1 }],
     grass: { open: 'meadow', wood: 'woodland' },
     plants: [
@@ -33,8 +36,10 @@ export const REGIONS = {
   goldacre: {
     title: 'Goldacre',
     sites: [[480, 130], [760, 330]],
-    land: { base: 4.5, relief: 1.6, width: 190 },
-    open: 0.74,
+    height: 9.5,
+    form: 'plain',
+    open: 0.76,
+    woods: 'hedges',
     fields: ['wheat', 'barley', 'hay', 'rapeseed', 'ploughed', 'orchard', 'wheat', 'sunflowers', 'cabbages', 'hay'],
     soil: [{ meadow: 1 }, { meadow: 1 }],
     grass: { open: 'lawn', wood: 'lawn' },
@@ -55,12 +60,14 @@ export const REGIONS = {
   elderwood: {
     title: 'The Elderwood',
     sites: [[-1500, -260]],
-    land: { base: 9, relief: 5, width: 130 },
-    open: 0.12,
+    height: 19,
+    form: 'pits',
+    open: 0.32,
+    woods: 'glades',
     soil: [{ litter: 0.6, meadow: 0.4 }, { litter: 1 }],
     grass: { open: 'woodland', wood: 'woodland' },
     plants: [
-      { species: 'elderoak', where: 'wood', each: 16 },
+      { species: 'chestnut', where: 'wood', each: 16 },
       { species: 'yew', where: 'wood', each: 26 },
       { species: 'royalfern', where: 'wood', each: 5 },
       { species: 'ostrichfern', where: 'edge', each: 3 },
@@ -72,8 +79,10 @@ export const REGIONS = {
   bluebells: {
     title: 'Bluebell Hills',
     sites: [[-1380, 640]],
-    land: { base: 15, relief: 9, width: 170 },
-    open: 0.16,
+    height: 27,
+    form: 'dells',
+    open: 0.3,
+    woods: 'hilltops',
     soil: [{ meadow: 0.7, litter: 0.3 }, { litter: 1 }],
     grass: { open: 'meadow', wood: null },
     plants: [
@@ -87,8 +96,10 @@ export const REGIONS = {
   darkfir: {
     title: 'Darkfir Forest',
     sites: [[-960, -900]],
-    land: { base: 17, relief: 8, width: 150 },
-    open: 0.14,
+    height: 34,
+    form: 'gullies',
+    open: 0.3,
+    woods: 'spurs',
     soil: [{ litter: 0.5, alpine: 0.5 }, { litter: 0.85, mud: 0.15 }],
     grass: { open: 'woodland', wood: null },
     plants: [
@@ -97,15 +108,17 @@ export const REGIONS = {
       { species: 'bilberry', where: 'wood', each: 5, patch: 12 },
       { species: 'ladyfern', where: 'wood', each: 9 },
       { species: 'fireweed', where: 'open', each: 1.2, patch: 11 },
-      { species: 'stump', where: 'open', each: 30 },
+      { species: 'deadfall', where: 'open', each: 70 },
       { species: 'porcini', where: 'edge', each: 16, patch: 4 },
     ],
   },
   highlands: {
     title: 'The Greyback Highlands',
     sites: [[-300, -1650], [-1150, -1780], [620, -1760], [1350, -1850]],
-    land: { base: 40, relief: 24, width: 260, shape: 'ridges' },
-    open: 0.62,
+    height: 47,
+    form: 'crags',
+    open: 0.6,
+    woods: 'scattered',
     soil: [{ alpine: 1 }, { alpine: 0.6, litter: 0.4 }],
     grass: { open: 'alpine', wood: 'alpine' },
     plants: [
@@ -120,8 +133,10 @@ export const REGIONS = {
   heath: {
     title: 'Hollow Heath',
     sites: [[1400, -300], [1720, 120]],
-    land: { base: 19, relief: 6, width: 210 },
-    open: 0.86,
+    height: 28.5,
+    form: 'knolls',
+    open: 0.7,
+    woods: 'copses',
     soil: [{ alpine: 0.65, dry: 0.35 }, { alpine: 0.5, litter: 0.5 }],
     grass: { open: 'alpine', wood: 'alpine' },
     plants: [
@@ -136,8 +151,10 @@ export const REGIONS = {
   fen: {
     title: 'Candlefen',
     sites: [[330, 980], [-40, 1210]],
-    land: { base: 0.42, relief: 0.95, width: 42 },
+    height: 0.35, // above the ground water
+    form: 'bog',
     open: 0.6,
+    woods: 'scattered',
     soil: [{ mud: 0.55, meadow: 0.45 }, { mud: 0.7, litter: 0.3 }],
     grass: { open: 'sedge', wood: 'sedge' },
     plants: [
@@ -154,8 +171,10 @@ export const REGIONS = {
   coast: {
     title: 'Saltwind Coast',
     sites: [[-900, 1700], [-200, 1780], [700, 1800], [1500, 1820]],
-    land: { base: 4.2, relief: 3.4, width: 60, shape: 'dunes' },
-    open: 0.82,
+    height: 4.6,
+    form: 'dunes',
+    open: 0.68,
+    woods: 'hollows',
     cover: 0.35,
     soil: [{ sand: 1 }, { sand: 0.6, litter: 0.4 }],
     grass: { open: 'tussock', wood: 'tussock' },
@@ -170,8 +189,10 @@ export const REGIONS = {
   sunward: {
     title: 'Sunward Terraces',
     sites: [[1330, 980]],
-    land: { base: 14, relief: 8, width: 200, shape: 'terraces' },
-    open: 0.86,
+    height: 19,
+    form: 'steps',
+    open: 0.72,
+    woods: 'scarps',
     cover: 0.5,
     fields: ['lavender', 'olives', 'vines', 'fallow', 'lavender', 'vines', 'olives'],
     soil: [{ dry: 1 }, { dry: 1 }],
@@ -192,8 +213,10 @@ export const REGIONS = {
   blight: {
     title: 'The Withered March',
     sites: [[1480, -1150]],
-    land: { base: 11, relief: 7, width: 90, shape: 'ridges' },
-    open: 0.4,
+    height: 31,
+    form: 'cracks',
+    open: 0.5,
+    woods: 'scattered',
     soil: [{ mud: 0.6, gravel: 0.4 }, { mud: 0.85, litter: 0.15 }],
     grass: { open: null, wood: null },
     plants: [
@@ -202,14 +225,16 @@ export const REGIONS = {
       { species: 'thorns', where: 'edge', each: 14 },
       { species: 'splintered', where: 'anywhere', each: 45 },
       { species: 'scoria', where: 'anywhere', each: 22 },
-      { species: 'obsidian', where: 'open', each: 14, patch: 9 },
+      { species: 'obsidian', where: 'open', each: 26, patch: 9 },
     ],
   },
   emberwood: {
     title: 'Emberwood',
     sites: [[560, -800]],
-    land: { base: 10, relief: 5, width: 150 },
-    open: 0.33,
+    height: 19,
+    form: 'whalebacks',
+    open: 0.36,
+    woods: 'glades',
     soil: [{ meadow: 0.5, litter: 0.5 }, { litter: 1 }],
     grass: { open: 'prairie', wood: 'woodland' },
     plants: [
@@ -221,10 +246,12 @@ export const REGIONS = {
     ],
   },
   downs: {
-    title: 'Larkspur Downs',
+    title: 'Lupin Downs',
     sites: [[-560, 800]],
-    land: { base: 8, relief: 4.5, width: 180 },
-    open: 0.84,
+    height: 13,
+    form: 'downs',
+    open: 0.68,
+    woods: 'copses',
     soil: [{ meadow: 0.6, dry: 0.4 }, { meadow: 0.6, litter: 0.4 }],
     grass: { open: 'prairie', wood: 'prairie' },
     plants: [

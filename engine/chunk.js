@@ -16,19 +16,21 @@ export const MAX_INSTANCES = 4096 // per chunk
 export const MAX_PARTS = 6144 // per chunk
 
 // `corner` is the low corner in metres and `heightAt` the ground within the chunk.
-// `heights` and `soil` hold the texels of the terrain.
+// `heights` and `soil` hold the texels of the terrain: height of the ground and of the water, and the
+// shares of eight soils.
 // `plants` stand in this chunk, `around` in its neighbours, from where their crowns may reach over.
 // Both list { species, x, y, z, scale, heading, tint }, where `species` is a record of its brick and
 // its place on the GPU.
-export function packChunk({ corner, heightAt, heights, soil, waterLevel, plants, around }) {
+export function packChunk({ corner, heightAt, heights, soil, plants, around }) {
   const { instances, draws } = packInstances(plants)
   const grid = buildGrid(corner, heightAt, [...plants, ...around])
-  const lowest = heights.reduce((low, height) => Math.min(low, height), Infinity)
-  return {
-    ...{ heights, soil, instances, draws, ...grid, lowest },
-    steepest: steepestSlope(heights),
-    wet: lowest < waterLevel,
+  let lowest = Infinity
+  let wet = false
+  for (let i = 0; i < heights.length; i += 2) {
+    lowest = Math.min(lowest, heights[i])
+    wet ||= heights[i] < heights[i + 1]
   }
+  return { heights, soil, instances, draws, ...grid, lowest, wet, steepest: steepestSlope(heights) }
 }
 
 // Sorted by species, so that each one is a single run.
@@ -50,8 +52,8 @@ function steepestSlope(heights) {
   let most = 0
   for (let j = 0, i = 0; j < TEXELS; j++)
     for (let k = 0; k < TEXELS; k++, i++) {
-      if (k) most = Math.max(most, Math.abs(heights[i] - heights[i - 1]))
-      if (j) most = Math.max(most, Math.abs(heights[i] - heights[i - TEXELS]))
+      if (k) most = Math.max(most, Math.abs(heights[i * 2] - heights[i * 2 - 2]))
+      if (j) most = Math.max(most, Math.abs(heights[i * 2] - heights[(i - TEXELS) * 2]))
     }
   return (most * Math.SQRT2 * TEXELS) / CHUNK
 }
@@ -135,7 +137,7 @@ function packParts(parts) {
   parts.forEach(({ corner, cosine, sine, voxelMetres, low, high, place }, i) => {
     floats.set([...corner, cosine, sine, voxelMetres], i * PART_WORDS)
     words[i * PART_WORDS + 6] = pack(low, place.block)
-    words[i * PART_WORDS + 7] = pack(high.map((block) => block + 1), place.column)
+    words[i * PART_WORDS + 7] = pack(high.map((block) => block + 1), place.square)
   })
   return floats
 }

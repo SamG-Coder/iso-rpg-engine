@@ -139,8 +139,21 @@ fn bedLight(pixel: vec2i, spot: vec3f, ripples: Ripples) -> vec3f {
   return shown * lines * clear + world.waterTint * arriving * (1.0 - clear);
 }
 
+// Where the view ray of a pixel meets the water. The bed below says which water that is. Streams
+// slope a little, so the first guess is made once more from where it landed.
+fn waterPoint(pixel: vec2i) -> vec3f {
+  let depth = toDepth(textureLoad(normalBuffer, pixel, 0).a);
+  let bed = worldPosition(vec2f(pixel) + 0.5 + view.jitter, depth);
+  var spot = bed;
+  for (var i = 0; i < 2; i++) {
+    let level = waterLevel(spot.xz);
+    if (level > bed.y - 1.0) { spot = bed + view.toEye * ((level - bed.y) / view.toEye.y); }
+  }
+  return spot;
+}
+
 fn drawWater(pixel: vec2i) -> vec3f {
-  let spot = waterPoint(vec2f(pixel) + 0.5);
+  let spot = waterPoint(pixel);
   let water = textureLoad(waterBuffer, pixel, 0);
   let ripples = ripplesAt(spot.xz, water.y);
   let reflected = min(fresnel(dot(waterNormal(ripples.slope), view.toEye)) * world.reflectivity, 1.0);

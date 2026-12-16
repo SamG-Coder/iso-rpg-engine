@@ -9,11 +9,12 @@ export function smooth(low, high, value) {
   return t * t * (3 - 2 * t)
 }
 
-// The lower of two values, with the corner between them rounded over about `width`.
+// The lower or the higher of two values, with the corner between them rounded over about `width`.
 export function softMin(a, b, width) {
   const h = Math.max(width - Math.abs(a - b), 0) / width
   return Math.min(a, b) - (h * h * width) / 4
 }
+export const softMax = (a, b, width) => -softMin(-a, -b, width)
 
 // 0 to 1 for a whole-numbered place.
 export function hash(i, j, salt = 0) {
@@ -23,7 +24,7 @@ export function hash(i, j, salt = 0) {
   return ((h ^ (h >>> 15)) >>> 0) / 4294967296
 }
 
-// Smooth hills between -1 and 1, about one unit apart.
+// Smooth bumps between -1 and 1, about one unit apart.
 export function noise(x, z, salt = 0) {
   const [i, j] = [Math.floor(x), Math.floor(z)]
   const [u, v] = [x - i, z - j]
@@ -33,7 +34,7 @@ export function noise(x, z, salt = 0) {
   return mix(near, far, sv) * 2 - 1
 }
 
-// Hills on hills. Each octave is half as high and turned, so that no grid shows.
+// Bumps on bumps. Each octave is half as high and turned, so that no grid shows.
 export function hills(x, z, octaves, salt = 0) {
   let sum = 0
   let total = 0
@@ -46,10 +47,41 @@ export function hills(x, z, octaves, salt = 0) {
   return sum / total
 }
 
-// Long rounded crests near 1 and wide valleys near -1.
-export function ridges(x, z, octaves, salt) {
-  const h = hills(x, z, octaves, salt)
-  return 1.2 - 4.4 * Math.sqrt(h * h + 0.004) * smooth(0.9, 0, Math.abs(h))
+const CREASE = 0.075
+
+// Splits the plane into uneven cells, about one unit wide. Gives the distance to the nearest
+// border, the same without creases where two borders are equally near, the distance to the middle
+// of the cell, and numbers from 0 to 1 that belong to the cell and to that border.
+export function cellAt(x, z, salt = 0, unevenness = 0.7) {
+  const [i, j] = [Math.floor(x), Math.floor(z)]
+  const middles = []
+  let own = null
+  for (let dj = -2; dj <= 2; dj++)
+    for (let di = -2; di <= 2; di++) {
+      const [a, b] = [i + di, j + dj]
+      const mx = a + 0.5 + unevenness * (hash(a, b, salt) - 0.5)
+      const mz = b + 0.5 + unevenness * (hash(a, b, salt + 1) - 0.5)
+      const middle = { mx, mz, a, b, distance: Math.hypot(mx - x, mz - z) }
+      middles.push(middle)
+      if (!own || middle.distance < own.distance) own = middle
+    }
+  let border = Infinity
+  let beyond = own
+  let sum = 0
+  for (const other of middles) {
+    if (other === own) continue
+    const apart = Math.hypot(other.mx - own.mx, other.mz - own.mz)
+    const distance = (other.distance ** 2 - own.distance ** 2) / (2 * apart)
+    sum += Math.exp(-distance / CREASE)
+    if (distance < border) [border, beyond] = [distance, other]
+  }
+  return {
+    border,
+    smoothed: -CREASE * Math.log(sum),
+    middle: own.distance,
+    luck: hash(own.a, own.b, salt + 2),
+    borderLuck: hash(own.a + beyond.a, own.b + beyond.b, salt + 3),
+  }
 }
 
 // A stream of random numbers from a seed.

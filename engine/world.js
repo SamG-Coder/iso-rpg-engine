@@ -14,7 +14,7 @@ const MAX_SPECIES = 256
 const SPECIES_FLOATS = 8
 const INFO_FLOATS = 16
 const TALL = 2.2 // metres of card that can hide a person
-const DRY = { level: -1000, absorption: [0, 0, 0], tint: [0, 0, 0], reflectivity: 0, ripple: 0 }
+const DRY = { absorption: [0, 0, 0], tint: [0, 0, 0], reflectivity: 0, ripple: 0 }
 
 const wrap = (value) => ((value % WINDOW_CHUNKS) + WINDOW_CHUNKS) % WINDOW_CHUNKS
 const slotOf = (i, j) => wrap(j) * WINDOW_CHUNKS + wrap(i)
@@ -25,10 +25,11 @@ export class World {
   origin = [0, 0] // the first chunk of the window, counted in chunks
   version = 0 // goes up with every change to what stands in the world
   #names = new Map()
-  #heights = new Float32Array(SIDE_TEXELS ** 2)
+  #heights = new Float32Array(SIDE_TEXELS ** 2 * 2) // of the ground and of the water
   #cells = new Float32Array(SIDE_CELLS ** 2 * 4)
 
-  // `ground` lists up to eight soils. `water` fills everything below its `level`.
+  // `ground` lists up to eight soils, `water` says how all water looks. Where it is and how high it
+  // stands comes with the chunks.
   constructor(device, { ground, water, brickDepth = 640 }) {
     this.device = device
     this.water = water
@@ -49,7 +50,7 @@ export class World {
       })
     // Without filtering of full floats, high ground loses a little precision.
     this.fullHeights = device.features.has('float32-filterable')
-    this.heights = texture(this.fullHeights ? 'r32float' : 'r16float', 1)
+    this.heights = texture(this.fullHeights ? 'rg32float' : 'rg16float', 1)
     this.soil = texture('rgba8unorm', 2)
     const { size } = ground[0]
     const image = { width: size, height: size }
@@ -59,11 +60,11 @@ export class World {
 
   // --- Species ------------------------------------------------------------
 
-  // Returns what chunk.js has to know about a species in order to place it.
-  addSpecies(name, { card, brick, followsGround }) {
+  // Returns what chunk.js has to know about a species in order to plant it. `place` is where its
+  // brick stands in the atlas.
+  addSpecies(name, { card, brick, place, followsGround }) {
     if (!this.#names.has(name)) this.#names.set(name, this.#names.size)
     const index = this.#names.get(name)
-    const place = brick && this.bricks.add(brick)
     this.species[index] = { name, card, place, solid: !!brick }
     const { rect, depthRadius, texelsPerMetre, mipLevelCount } = card
     const row = new Float32Array([...rect, depthRadius, texelsPerMetre, mipLevelCount, followsGround ? 1 : 0])
@@ -100,10 +101,10 @@ export class World {
     this.#writeCells()
     const loaded = this.chunks.filter(Boolean)
     const most = (key) => loaded.reduce((found, chunk) => Math.max(found, chunk[key]), 0)
-    const { level, absorption, tint, reflectivity, ripple } = this.water ?? DRY
+    const { absorption, tint, reflectivity, ripple } = this.water ?? DRY
     const info = new Float32Array(INFO_FLOATS)
     info.set([origin[0] * CHUNK, origin[1] * CHUNK, most('top'), most('steepest')])
-    info.set([...absorption, level, ...tint, reflectivity, ripple], 4)
+    info.set([...absorption, ripple, ...tint, reflectivity], 4)
     this.device.queue.writeBuffer(this.info, 0, info)
     this.version++
   }
@@ -115,9 +116,9 @@ export class World {
     const [column, row] = [wrap(i) * TEXELS, wrap(j) * TEXELS]
     const size = [TEXELS, TEXELS]
     for (let line = 0; line < TEXELS; line++)
-      this.#heights.set(heights.subarray(line * TEXELS, (line + 1) * TEXELS), (row + line) * SIDE_TEXELS + column)
+      this.#heights.set(heights.subarray(line * TEXELS * 2, (line + 1) * TEXELS * 2), ((row + line) * SIDE_TEXELS + column) * 2)
     const texels = this.fullHeights ? heights : new Float16Array(heights)
-    queue.writeTexture({ texture: this.heights, origin: [column, row] }, texels, { bytesPerRow: TEXELS * texels.BYTES_PER_ELEMENT }, size)
+    queue.writeTexture({ texture: this.heights, origin: [column, row] }, texels, { bytesPerRow: TEXELS * 2 * texels.BYTES_PER_ELEMENT }, size)
     queue.writeTexture({ texture: this.soil, origin: [column, row] }, soil, { bytesPerRow: TEXELS * 4, rowsPerImage: TEXELS }, [...size, 2])
     queue.writeBuffer(this.instances, slot * MAX_INSTANCES * INSTANCE_FLOATS * 4, instances)
     queue.writeBuffer(this.brickParts, slot * MAX_PARTS * PART_WORDS * 4, parts)
@@ -155,19 +156,23 @@ export class World {
 
   // Height of the solid ground, just as the GPU sees it.
   groundHeight(x, z) {
+    return this.#read(x, z, 0)
+  }
+
+  // The same, or the water above it.
+  height(x, z) {
+    return Math.max(this.#read(x, z, 1), this.#read(x, z, 0))
+  }
+
+  #read(x, z, channel) {
     const [u, v] = [(x / WINDOW) * SIDE_TEXELS - 0.5, (z / WINDOW) * SIDE_TEXELS - 0.5]
     const [i, j] = [Math.floor(u), Math.floor(v)]
     const [s, t] = [u - i, v - j]
     const at = (a, b) => {
       const [column, row] = [a, b].map((index) => ((index % SIDE_TEXELS) + SIDE_TEXELS) % SIDE_TEXELS)
-      return this.#heights[row * SIDE_TEXELS + column]
+      return this.#heights[(row * SIDE_TEXELS + column) * 2 + channel]
     }
     return (at(i, j) * (1 - s) + at(i + 1, j) * s) * (1 - t) + (at(i, j + 1) * (1 - s) + at(i + 1, j + 1) * s) * t
-  }
-
-  // The same, or the water above it.
-  height(x, z) {
-    return Math.max(this.water?.level ?? -Infinity, this.groundHeight(x, z))
   }
 
   // Tall plants within about a chunk of a spot.

@@ -1,6 +1,5 @@
 // Builds chunks of the world off the main thread.
 import { CHUNK, packChunk } from '../../engine/chunk.js'
-import { WATER_LEVEL } from './map.js'
 import { Planter } from './planter.js'
 import { SPECIES } from './species.js'
 
@@ -15,7 +14,6 @@ function build(i, j) {
     ...patch.texels(),
     corner: [i * CHUNK, j * CHUNK],
     heightAt: (x, z) => patch.heightAt(x, z),
-    waterLevel: WATER_LEVEL,
     plants: grown(own),
     around: grown(planter.around(i, j)),
   })
@@ -25,7 +23,7 @@ function build(i, j) {
 }
 
 onmessage = ({ data: { species, i, j } }) => {
-  if (species) return known.set(species.name, species)
+  if (species) return species.record ? known.set(species.name, species.record) : known.delete(species.name)
   const chunk = build(i, j)
   postMessage(chunk, [chunk.heights, chunk.soil, chunk.instances, chunk.parts, chunk.cells, chunk.obstacles].map(({ buffer }) => buffer))
 }

@@ -15,7 +15,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let surface = loadSurface(pixel);
   let direction = sunTarget(hash);
   var visible = 0.0;
-  if (surface.position.y < world.waterLevel) {
+  if (surface.position.y < waterLevel(surface.position.xz)) {
     visible = visibility(leaveWater(surface.position, direction), direction, FAR);
   } else {
     visible = reaches(surface, pixel, direction, FAR);

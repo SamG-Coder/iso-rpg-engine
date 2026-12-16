@@ -6,9 +6,8 @@
 struct World {
   corner: vec2f, // of the window, in metres
   top: f32, steepest: f32, // highest point of any tree, and the slope of the land
-  waterAbsorption: vec3f, waterLevel: f32, // absorption is per metre
+  waterAbsorption: vec3f, ripple: f32, // absorption is per metre, ripple is how steep the waves are
   waterTint: vec3f, reflectivity: f32,
-  ripple: f32, // steepness of the waves
 }
 
 // Keep in step with chunk.js
@@ -43,9 +42,3 @@ const REFRACTION = 1.333;
 const GROUND_LAYERS = 8u;
 const GROUND_METRES = 4.0; // one repeat of the ground textures
 const GROUND_TEXELS = 256.0; // per metre
-
-// Where the view ray of a pixel meets the water.
-fn waterPoint(pixel: vec2f) -> vec3f {
-  let p = worldPosition(pixel + view.jitter, 0.5);
-  return p + view.toEye * ((world.waterLevel - p.y) / view.toEye.y);
-}

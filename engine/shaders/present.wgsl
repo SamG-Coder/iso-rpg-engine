@@ -11,6 +11,8 @@
 @group(0) @binding(8) var bedBuffer: texture_2d<f32>; // these three come from water.wgsl
 @group(0) @binding(9) var mirrorBuffer: texture_2d<f32>;
 @group(0) @binding(10) var waterBuffer: texture_2d<f32>;
+@group(0) @binding(16) var heights: texture_2d<f32>;
+@group(0) @binding(17) var linearRepeat: sampler;
 
 override GUARD: f32 = 0.0; // pixels traced beyond each screen edge
 

@@ -4,17 +4,17 @@ import { makeGround } from '../../content/treegen.js'
 import { Flora } from './flora.js'
 import { GROUND } from './ground.js'
 import { Land } from './land.js'
-import { WATER_LEVEL, regionsAt } from './map.js'
+import { regionsAt } from './map.js'
+import { placesNear } from './places.js'
 import { REGIONS, REGION_NAMES } from './regions.js'
 import { FIELD_TURF } from './species.js'
 
 const WORKERS = Math.max(1, Math.min(3, navigator.hardwareConcurrency - 2))
 const SLACK = 20 // metres the hero may stray from the middle of the window
 const GROW_AHEAD = 110 // metres beyond the window at which species start to grow
-const LET_GO = 260 // metres beyond the window at which they are freed
+const KEEP = 220 // metres beyond the window up to which they stay, if there is room
 
 const WATER = {
-  level: WATER_LEVEL,
   // Brown woodland water: red and blue fade first. Tint is the colour of what floats in it.
   absorption: [1, 0.7, 1.05],
   tint: [0.012, 0.02, 0.01],
@@ -81,11 +81,12 @@ export class Realm {
       .finally(() => (this.#moving = null))
   }
 
-  // Grows what lies ahead and frees what was left behind.
+  // Grows what lies ahead and frees what was left behind. The window may still lag behind the hero,
+  // so whatever grows in it counts as needed too.
   #tend(x, z) {
-    const around = (metres) => this.#speciesOf(windowAt(originFor(x, z), Math.ceil(metres / CHUNK)))
-    this.flora.need(around(GROW_AHEAD), nextFrame)
-    this.flora.keepOnly(around(LET_GO))
+    const around = (metres) => windowAt(originFor(x, z), Math.ceil(metres / CHUNK))
+    const needed = this.#speciesOf([...around(GROW_AHEAD), ...windowAt(this.engine.world.origin, 1)])
+    this.flora.tend(needed, this.#speciesOf(around(KEEP)), nextFrame).catch(() => {}) // already reported
   }
 
   // The window moves only once all its new chunks are there, so nothing half-built is ever seen.
@@ -122,7 +123,9 @@ export class Realm {
 
   #speciesOf(chunks) {
     const regions = new Set(chunks.flatMap(([i, j]) => this.#regionsOf(i, j)))
-    return new Set([...regions].flatMap((index) => SPECIES_OF[index]))
+    const places = new Set(chunks.flatMap(([i, j]) => placesNear([i * CHUNK, j * CHUNK], CHUNK)))
+    const features = [...places].flatMap((place) => place.features.map(({ species }) => species))
+    return new Set([...[...regions].flatMap((index) => SPECIES_OF[index]), ...features])
   }
 
   #regionsOf(i, j) {

@@ -70,7 +70,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
   seed = scramble(pixelHash(pixel) ^ scramble(u32(view.frame) + 0x9e3779b9u));
   let surface = loadSurface(pixel);
-  let depth = world.waterLevel - surface.position.y;
+  let depth = waterLevel(surface.position.xz) - surface.position.y;
   let now = textureLoad(lightNow, pixel, 0);
   if (depth > 0.0 && now.a > 0.0) {
     // The light pass only keeps a mean. Undoing its last step gives back this frame's sample.

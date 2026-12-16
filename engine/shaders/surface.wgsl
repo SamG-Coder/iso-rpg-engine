@@ -45,10 +45,11 @@ fn nearHit(pixel: vec2i, height: f32, direction: vec3f, reach: f32) -> vec2i {
 // Light bends as it enters water. A ray from the bed therefore starts where its light came in,
 // a little below the surface so that floating leaves still block it.
 fn leaveWater(p: vec3f, direction: vec3f) -> vec3f {
-  let depth = world.waterLevel - p.y;
+  let level = waterLevel(p.xz);
+  let depth = level - p.y;
   let across = direction.xz / REFRACTION;
   let shift = across / sqrt(1.0 - dot(across, across)) * depth;
-  return vec3f(p.x + shift.x, world.waterLevel, p.z + shift.y) - direction * min(depth, 0.12);
+  return vec3f(p.x + shift.x, level, p.z + shift.y) - direction * min(depth, 0.12);
 }
 
 fn reaches(s: Surface, pixel: vec2i, direction: vec3f, distance: f32) -> f32 {

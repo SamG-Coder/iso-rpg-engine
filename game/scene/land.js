@@ -2,13 +2,12 @@
 // get around it.
 import { CHUNK, WINDOW_CHUNKS } from '../../engine/chunk.js'
 import { HALF } from './map.js'
+import { STEEPEST, WADE } from './walking.js'
 
 const CELL = 8 // metres, for looking up obstacles. Chunks are whole cells
 const BORDER = 60 // metres at the edge of the map that nobody can enter
 const STEP = 0.75 // metres between the points a path is searched on
 const BODY = 0.28 // metres, radius of a person
-const WADE = 0.35 // metres of water a person walks into
-const STEEPEST = 0.95 // rise per metre that can still be climbed
 const SEARCH_LIMIT = 12000 // points looked at before a path is given up
 
 const key = (i, j) => i * 73856093 + j
@@ -87,9 +86,10 @@ export class Land {
     return null
   }
 
-  // Whether the way up from one spot to another is not too steep.
+  // Whether the step from one spot to another is not too steep, up or down. Nobody who cannot
+  // climb back walks off a cliff, so there is no place to get stuck in.
   #canClimb(x, z, toX, toZ) {
-    return this.height(toX, toZ) - this.height(x, z) < STEEPEST * Math.hypot(toX - x, toZ - z) + 0.02
+    return Math.abs(this.height(toX, toZ) - this.height(x, z)) < STEEPEST * Math.hypot(toX - x, toZ - z) + 0.02
   }
 
   #clearLine([ax, az], [bx, bz]) {

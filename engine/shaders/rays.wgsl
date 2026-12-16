@@ -40,12 +40,12 @@ fn unpackBlocks(bits: u32) -> vec3i {
   return vec3i((vec3u(bits) >> vec3u(0u, 8u, 16u)) & vec3u(255u)) * 8;
 }
 
-// Bricks stand in four columns. Keep in step with bricks.js
-const ATLAS_COLUMN = 168;
+// Bricks stand on squares, four by four. Keep in step with bricks.js
+const ATLAS_SQUARE = 84;
 
 fn atlasPlace(part: BrickPart) -> vec3i {
-  let column = vec2i(vec2u(part.high >> 24u, part.high >> 25u) & vec2u(1u));
-  return vec3i(column * ATLAS_COLUMN, i32(part.low >> 24u) * 8);
+  let square = vec2i((vec2u(part.high) >> vec2u(24u, 26u)) & vec2u(3u));
+  return vec3i(square * ATLAS_SQUARE, i32(part.low >> 24u) * 8);
 }
 
 // Voxels a ray may jump over, from three bits stored in an empty voxel: 1, 2, 3, 4, 6, 8, 12 or 16.
@@ -128,7 +128,7 @@ fn groundMatter(p: vec2f) -> Matter {
     total += blend[layer];
   }
   // Water darkens the bed below it on the way in and out.
-  let depth = max(0.0, world.waterLevel - groundHeight(p));
+  let depth = max(0.0, waterLevel(p) - groundHeight(p));
   return Matter(albedo / max(total, 0.01) * exp(-2.4 * depth * world.waterAbsorption), groundNormal(p));
 }
 

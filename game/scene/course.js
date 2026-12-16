@@ -1,4 +1,5 @@
-// A river or a road: a smooth curve through a few points that knows how far away it is.
+// A river or a road: a smooth curve through a few points that knows how far away it is. Points are
+// [x, z], and may carry more numbers, such as a height, which then run evenly from one to the next.
 
 const STEP = 10 // metres between points on the curve
 const CELL = 128 // metres, for looking up pieces of the curve
@@ -28,19 +29,21 @@ export class Course {
       }
   }
 
-  // Metres to the curve, and how far along it the nearest point lies, from 0 to 1.
+  // Metres to the curve and the numbers its points carry, as they are at the nearest spot on it.
   near(x, z) {
     const { points } = this
     let distance = this.reach
-    let along = 0
+    let carried = null
     for (const i of this.#cells.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL)) ?? []) {
-      const [[ax, az], [bx, bz]] = [points[i], points[i + 1]]
-      const [dx, dz] = [bx - ax, bz - az]
-      const t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)))
-      const d = Math.hypot(ax + dx * t - x, az + dz * t - z)
-      if (d < distance) [distance, along] = [d, (i + t) / (points.length - 1)]
+      const [a, b] = [points[i], points[i + 1]]
+      const [dx, dz] = [b[0] - a[0], b[1] - a[1]]
+      const t = Math.min(1, Math.max(0, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz)))
+      const d = Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z)
+      if (d < distance) [distance, carried] = [d, { i, t }]
     }
-    return { distance, along }
+    if (!carried) return { distance: Infinity, values: [] }
+    const [a, b] = [points[carried.i], points[carried.i + 1]]
+    return { distance, values: a.slice(2).map((value, k) => value + (b[k + 2] - value) * carried.t) }
   }
 }
 
@@ -53,14 +56,11 @@ function curveThrough(points) {
     for (let s = 1; s <= steps; s++) {
       const t = s / steps
       curve.push(
-        [0, 1].map(
-          (axis) =>
-            0.5 *
-            (2 * b[axis] +
-              (c[axis] - a[axis]) * t +
-              (2 * a[axis] - 5 * b[axis] + 4 * c[axis] - d[axis]) * t * t +
-              (3 * b[axis] - a[axis] - 3 * c[axis] + d[axis]) * t * t * t),
-        ),
+        b.map((value, k) => {
+          if (k > 1) return value + (c[k] - value) * t
+          const [p, q, r] = [c[k] - a[k], 2 * a[k] - 5 * value + 4 * c[k] - d[k], 3 * value - a[k] - 3 * c[k] + d[k]]
+          return value + 0.5 * t * (p + t * (q + t * r))
+        }),
       )
     }
   }

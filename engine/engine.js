@@ -51,10 +51,13 @@ export class Engine {
   }
 
   // `model` holds mesh parts, the frame of its card and an optional voxel brick. Without a brick,
-  // rays pass through. `pause` is awaited between pieces of work. Returns the record that chunk.js needs for planting.
+  // rays pass through. `pause` is awaited between pieces of work. Returns the record that chunk.js
+  // needs for planting, or null if there is no room for another brick.
   async addSpecies(name, { parts, frame, brick }, { followsGround = false, pause } = {}) {
+    const place = brick && this.world.bricks.add(brick)
+    if (brick && !place) return null
     const card = await this.baker.bake(parts, frame, pause)
-    return this.world.addSpecies(name, { card, brick, followsGround })
+    return this.world.addSpecies(name, { card, brick, place, followsGround })
   }
 
   // No chunk in the window may hold the species any more.

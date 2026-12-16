@@ -2,15 +2,15 @@
 // plants keep their distance across the borders: chunks take turns in a pattern of two by two, and
 // each one makes room for the neighbours whose turn came before.
 import { CHUNK } from '../../engine/chunk.js'
-import { WATER_LEVEL } from './map.js'
+import { FIELD_TURN } from './map.js'
 import { clamp, hash, noise, randomiser, smooth } from './noise.js'
 import { Patch } from './patch.js'
+import { placesNear } from './places.js'
 import { REGIONS, REGION_NAMES } from './regions.js'
 import { FIELD_TURF, SPECIES } from './species.js'
 
 const REMEMBERED = 160 // chunks
 const ROADSIDE = 2.4 // metres from the middle of a road that plants leave free
-const FIELD_TURN = 0.35 // radians, the direction of rows
 const TURF_STEP = 1.45 // metres between tufts, which are three metres wide
 const DRY = 0.25 // metres above the water
 
@@ -104,18 +104,21 @@ export class Planter {
       for (let di = -1; di <= 1; di++)
         if (turn(i + di, j + dj) < turn(i, j)) for (const plant of this.plants(i + di, j + dj)) if (SPECIES[plant.species]) occupy(plant)
 
-    const place = (species, x, z) => {
-      const { kind, spacing, trunk = 0, scale: [low, high], sink = 0, floats } = SPECIES[species]
-      const scale = low + (high - low) * random()
+    const place = (species, x, z, [low, high] = SPECIES[species].scale, luck = random, forced = false) => {
+      const { kind, spacing, trunk = 0, sink = 0, floats } = SPECIES[species]
+      const scale = low + (high - low) * luck()
       const radius = (spacing * scale) / 2
-      if (kind === 'tree' ? !crowns.fits({ x, z, radius }) || !floor.fits({ x, z, radius: trunk * scale }) : !floor.fits({ x, z, radius })) return
-      const y = floats ? WATER_LEVEL : patch.heightAt(x, z) - sink * scale
-      const plant = { species, x, y, z, scale, heading: Math.floor(random() * 8), tint: random() }
+      const isTree = kind === 'tree'
+      const fits = isTree ? crowns.fits({ x, z, radius }) && floor.fits({ x, z, radius: trunk * scale }) : floor.fits({ x, z, radius })
+      if (!fits && !forced) return
+      const y = floats ? patch.spotAt(x, z).level : patch.heightAt(x, z) - sink * scale
+      const plant = { species, x, y, z, scale, heading: Math.floor(luck() * 8), tint: luck() }
       plants.push(plant)
       occupy(plant)
     }
 
     const [x0, z0] = patch.corner
+    this.#setFeatures(patch, place)
     const rules = patch.regions.flatMap((region) => REGIONS[REGION_NAMES[region]].plants.map((rule) => ({ ...rule, region })))
     // Trees choose their places first.
     rules.sort((a, b) => (SPECIES[a.species].kind === 'tree' ? 0 : 1) - (SPECIES[b.species].kind === 'tree' ? 0 : 1))
@@ -134,6 +137,26 @@ export class Planter {
     }
     this.#layTurf(patch, plants)
     return plants
+  }
+
+  // What a named place is known for comes before everything else. All chunks that it touches draw
+  // the same spots and keep their own.
+  #setFeatures(patch, place) {
+    const [x0, z0] = patch.corner
+    for (const { at, features } of placesNear(patch.corner, CHUNK)) {
+      features.forEach(({ species, count, from, to, scale, ring }, index) => {
+        const luck = randomiser(Math.floor(hash(at[0], at[1], 200 + index) * 2 ** 31))
+        for (let k = 0; k < count; k++) {
+          const turn = 2 * Math.PI * (ring ? (k + 0.3 * luck()) / count : luck())
+          const far = Math.sqrt(from ** 2 + (to ** 2 - from ** 2) * luck())
+          const own = randomiser(Math.floor(luck() * 2 ** 31))
+          const [x, z] = [at[0] + Math.sin(turn) * far, at[1] + Math.cos(turn) * far]
+          if (x < x0 || z < z0 || x >= x0 + CHUNK || z >= z0 + CHUNK) continue
+          const { road, above } = patch.spotAt(x, z)
+          if (above > -0.1 && road > ROADSIDE + (SPECIES[species].trunk ?? 0)) place(species, x, z, scale, own, ring)
+        }
+      })
+    }
   }
 
   // Overlapping turned tiles hide the seams. Tiles shrink toward bare ground.

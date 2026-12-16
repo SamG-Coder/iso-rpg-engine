@@ -6,6 +6,7 @@ import { GPUTimer, bindGroup, computePipeline } from './gpu.js'
 import viewCode from './shaders/view.wgsl?raw'
 import worldCode from './shaders/world.wgsl?raw'
 import terrainCode from './shaders/terrain.wgsl?raw'
+import soilCode from './shaders/soil.wgsl?raw'
 import gbufferCode from './shaders/gbuffer.wgsl?raw'
 import raysCode from './shaders/rays.wgsl?raw'
 import radianceCode from './shaders/radiance.wgsl?raw'
@@ -70,7 +71,7 @@ export class Renderer {
 
   createPipelines() {
     const { device } = this
-    const raster = device.createShaderModule({ code: viewCode + worldCode + terrainCode + gbufferCode })
+    const raster = device.createShaderModule({ code: viewCode + worldCode + terrainCode + soilCode + gbufferCode })
     const surfacePipeline = (name, topology) =>
       device.createRenderPipeline({
         layout: 'auto',
@@ -86,7 +87,7 @@ export class Renderer {
     this.terrainPipeline = surfacePipeline('terrain', 'triangle-list')
     this.cardPipeline = surfacePipeline('card', 'triangle-strip')
 
-    const rays = viewCode + worldCode + terrainCode + raysCode
+    const rays = viewCode + worldCode + terrainCode + soilCode + raysCode
     this.bridgePipeline = computePipeline(device, viewCode + bridgeCode)
     this.cachePipeline = computePipeline(device, rays + radianceCode + cacheCode, { STOP_ABOVE: 1 })
     this.sunPipeline = computePipeline(device, rays + surfaceCode + sunCode, { STOP_ABOVE: 1 })
@@ -97,7 +98,7 @@ export class Renderer {
     )
     const actorLight = computePipeline(device, rays + radianceCode + materialCode + actorsCode + actorLightCode, { STOP_ABOVE: 1 })
     this.actors = new ActorLayer(device, createActorPipelines(device, viewCode + actorsCode + actorDrawCode, actorLight))
-    const present = device.createShaderModule({ code: viewCode + worldCode + actorsCode + presentCode + ripplesCode + presenceCode })
+    const present = device.createShaderModule({ code: viewCode + worldCode + terrainCode + actorsCode + presentCode + ripplesCode + presenceCode })
     this.presentPipeline = device.createRenderPipeline({
       layout: 'auto',
       vertex: { module: present },
@@ -115,7 +116,7 @@ export class Renderer {
     this.cache = buffer(CACHE_SIDE ** 2 * CACHE_LAYERS * CACHE_CELL_BYTES, GPUBufferUsage.STORAGE)
 
     const filtering = { magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' }
-    const repeat = device.createSampler({ ...filtering, addressModeU: 'repeat', addressModeV: 'repeat' })
+    const repeat = (this.repeat = device.createSampler({ ...filtering, addressModeU: 'repeat', addressModeV: 'repeat' }))
     const { info, heights, soil, groundAlbedo, groundNormal, instances, speciesTable } = world
     const shared = [this.view, info, heights, repeat, soil, groundAlbedo]
 
@@ -199,6 +200,7 @@ export class Renderer {
           ...[this.view, light[now], meanAlbedo[now], irradiance[0], normal, sunlight, this.world.info],
           ...[carried[now], bed[now], mirror[now], water[now]],
           ...[this.actors.info, this.actors.colour, this.actors.height, this.actors.sunDepth, depth],
+          ...[this.world.heights, this.repeat],
         ]),
       }
     })

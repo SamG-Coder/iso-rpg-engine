@@ -2,13 +2,13 @@
 // on a grid shared by all chunks, so neighbours agree along their border.
 import { CHUNK, TEXELS } from '../../engine/chunk.js'
 import { LAYERS } from './ground.js'
-import { WATER_LEVEL, cropAt, heightAt, soilAt, spotAt } from './map.js'
+import { cropAt, heightAt, soilAt, spotAt } from './map.js'
 
 const NODES = CHUNK + 4 // heights, one per metre, from one metre before the chunk to two behind it
 const BROAD = 2 // metres between samples of everything that changes slowly
 const BROAD_NODES = CHUNK / BROAD + 1
 const FAR = 1000 // metres, instead of infinity
-const FIELDS = ['edge', 'sea', 'road', 'open', 'slope']
+const FIELDS = ['edge', 'sea', 'road', 'open', 'slope', 'level']
 
 // Weights of a curve that passes through four values and bends smoothly.
 const cubic = (t) => [
@@ -33,7 +33,7 @@ export class Patch {
     for (const name of FIELDS) this.#broad[name] = new Float32Array(BROAD_NODES ** 2)
     for (let k = 0; k < BROAD_NODES ** 2; k++) {
       const [dx, dz] = [(k % BROAD_NODES) * BROAD, Math.floor(k / BROAD_NODES) * BROAD]
-      const spot = spotAt(x0 + dx, z0 + dz, 0, this.#slope(dx + 1, dz + 1))
+      const spot = spotAt(x0 + dx, z0 + dz, this.#slope(dx + 1, dz + 1))
       for (const name of FIELDS) this.#broad[name][k] = Math.min(spot[name], FAR)
       for (const [index, weight] of spot.regions) {
         if (!this.#regions.has(index)) this.#regions.set(index, new Float32Array(BROAD_NODES ** 2))
@@ -81,23 +81,24 @@ export class Patch {
     spot.x = x
     spot.z = z
     spot.height = this.heightAt(x, z)
-    spot.above = spot.height - WATER_LEVEL
-    spot.field = spot.edge > 9 && spot.road > 5 ? cropAt(x, z, spot.regions) : null
+    spot.above = spot.height - spot.level
+    spot.field = spot.edge > 9 && spot.road > 5 ? cropAt(x, z, spot.regions, spot.open) : null
     return spot
   }
 
-  // The texels of the terrain: heights, then two images with four soils each.
+  // The texels of the terrain: heights of ground and water, and two images with four soils each.
   texels() {
-    const heights = new Float32Array(TEXELS ** 2)
-    const soil = new Uint8Array(TEXELS ** 2 * 4 * 2)
+    const count = TEXELS ** 2
+    const heights = new Float32Array(count * 2)
+    const soil = new Uint8Array(count * 4 * 2)
     const weights = new Float64Array(LAYERS.length)
-    for (let k = 0; k < heights.length; k++) {
+    for (let k = 0; k < count; k++) {
       const [x, z] = [k % TEXELS, Math.floor(k / TEXELS)].map((texel, axis) => this.corner[axis] + ((texel + 0.5) / TEXELS) * CHUNK)
       const spot = this.spotAt(x, z)
-      heights[k] = spot.height
+      heights.set([spot.height, spot.level], k * 2)
       soilAt(spot, weights)
       for (let layer = 0; layer < weights.length; layer++)
-        soil[(layer >> 2) * heights.length * 4 + k * 4 + (layer & 3)] = Math.round(weights[layer] * 255)
+        soil[(layer >> 2) * count * 4 + k * 4 + (layer & 3)] = Math.round(weights[layer] * 255)
     }
     return { heights, soil }
   }

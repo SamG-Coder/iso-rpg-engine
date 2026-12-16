@@ -64,7 +64,7 @@ fn terrainFragment(in: Ground) -> Pixel {
   }
   detail = normalize(detail);
   // Soaked ground along the water is darker.
-  let height = groundHeight(in.point) - world.waterLevel;
+  let height = groundHeight(in.point) - waterLevel(in.point);
   albedo *= mix(0.5, 1.0, smoothstep(0.03, 0.16, height));
   let normal = normalize(groundNormal(in.point) + vec3f(detail.x, 0.0, -detail.y));
   return Pixel(vec4f(sqrt(albedo / max(total, 1e-5)), 0.0), vec4f(normal, fromDepth(in.clip.z)));
