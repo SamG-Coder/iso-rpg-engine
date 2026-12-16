@@ -134,6 +134,22 @@ def tailored(block, style):
     return item
 
 
+def taper_underarm(arms, sleeve):
+    """Tuck the inside of the upper arm under a high cuff during backswing."""
+    inward = Vector((ARM.z, 0, -ARM.x))
+    for vertex in arms.data.vertices:
+        p = vertex.co
+        offset = Vector((abs(p.x), p.y, p.z)) - SHOULDER
+        distance = offset.dot(ARM)
+        under = max(0, min(1, offset.dot(inward) / 0.028))
+        cuff = max(0, min(1, (sleeve + 0.038 - distance) / 0.048))
+        if under and cuff:
+            centre = SHOULDER + ARM * distance
+            centre.x = math.copysign(centre.x, p.x)
+            vertex.co = p.lerp(centre, 0.34 * under * cuff)
+    arms.data.update()
+
+
 def variants(block, armature, body, arms):
     for era, styles in STYLES.items():
         style = styles[body]
@@ -147,6 +163,8 @@ def variants(block, armature, body, arms):
             # normals and weights from the same body's full arm mesh.
             exposed = copy_of(arms, item.name + '-arms')
             keep_faces(exposed, lambda p: along_arm(p) >= sleeve - 0.018)
+            if era == 'greek':
+                taper_underarm(exposed, sleeve)
             parts.append(exposed)
             info['arms'] = exposed.name
         yield era, parts, info
