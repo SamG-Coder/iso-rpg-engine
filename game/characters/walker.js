@@ -17,8 +17,8 @@ export class Walker {
   #stride = 0 // phase of walk and run, 0 to 1
   #breath = 0
 
-  constructor(actor, motions, land) {
-    Object.assign(this, { actor, motions, land })
+  constructor(actor, motions, land, walkClip = 'walk') {
+    Object.assign(this, { actor, motions, land, walkClip })
   }
 
   get moving() {
@@ -62,7 +62,8 @@ export class Walker {
 
   // Walk and run share one phase, so that both put down the same foot while they are mixed.
   #animate(seconds) {
-    const { walk, run, idle } = this.motions
+    const { run, idle } = this.motions
+    const walk = this.motions[this.walkClip]
     const running = Math.min(1, Math.max(0, (this.speed - WALK_SPEED) / (RUN_SPEED - WALK_SPEED)))
     const going = Math.min(1, this.speed / 0.9)
     const stride = (walk.speed * walk.seconds) * (1 - running) + (run.speed * run.seconds) * running // metres per cycle
@@ -70,7 +71,7 @@ export class Walker {
     this.#breath = (this.#breath + seconds / idle.seconds) % 1
     this.actor.motion = [
       { clip: 'idle', phase: this.#breath, weight: 1 - going },
-      { clip: 'walk', phase: this.#stride, weight: going * (1 - running) },
+      { clip: this.walkClip, phase: this.#stride, weight: going * (1 - running) },
       { clip: 'run', phase: this.#stride, weight: going * running },
     ]
   }

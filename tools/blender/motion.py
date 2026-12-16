@@ -104,7 +104,7 @@ def place_leg(pose, side, pelvis, offset, target, pitch, toe):
     pose[f'toe.{side}'] = {'bend': toe}
 
 
-def walking(phase):
+def walking(phase, *, female=False):
     weight = wave(phase - 0.25)
     twist = wave(phase - 0.025)
     # Load the new leg during double support, then rise over it as the trailing toes release.
@@ -116,13 +116,27 @@ def walking(phase):
             'spine': {'bend': -2, 'turn': 5 * twist, 'roll': 1.2 * weight},
             'chest': {'bend': -2, 'turn': 6 * twist, 'roll': 1.5 * weight},
             'head': {'bend': 3 + 0.7 * wave(2 * phase), 'turn': -4 * twist, 'roll': -0.7 * weight}}
+    if not female:
+        pose['chest']['roll'] += 1.8 * weight
+        pose['head']['roll'] -= 1.8 * weight
     for side, sign in (('L', 1), ('R', -1)):
         p = phase if sign == 1 else (phase + 0.5) % 1
         place_leg(pose, side, pelvis, offset, *step(p, sign))
         swing = wave(p - 0.035)
-        pose[f'upperarm.{side}'] = {'roll': sign * (ARMS_DOWN - 1.5 * swing), 'bend': -17 * swing - 8}
-        pose[f'forearm.{side}'] = {'twist': sign * PALMS_IN, 'bend': 22 - 13 * wave(p - 0.085)}
-        pose[f'hand.{side}'] = {'bend': -6 + 5 * wave(p - 0.12)}
+        if female:
+            pose[f'upperarm.{side}'] = {'roll': sign * (ARMS_DOWN - 1.5 * swing), 'bend': -17 * swing - 8}
+            pose[f'forearm.{side}'] = {'twist': sign * PALMS_IN, 'bend': 22 - 13 * wave(p - 0.085)}
+            pose[f'hand.{side}'] = {'bend': -6 + 5 * wave(p - 0.12)}
+        else:
+            # Lead with the elbow, then bring the hand inward and up at the front of its arc.
+            reach = bump(p, 0.56, 0.14)
+            pose[f'shoulder.{side}'] = {'roll': -sign * (1 + 3 * reach)}
+            pose[f'upperarm.{side}'] = {'roll': sign * (ARMS_DOWN - 6 + 9 * reach), 'bend': -12.5 * swing - 7}
+            pose[f'forearm.{side}'] = {'twist': sign * 12, 'roll': sign * (5 + 7 * reach),
+                                      'bend': 17 - 9 * wave(p - 0.08) + 5 * reach}
+            pose[f'hand.{side}'] = {'roll': sign * (2 + 4 * reach), 'bend': -2 + 1.5 * wave(p - 0.12)}
+            pose[f'fingers.{side}'] = {'roll': sign * 20}
+            pose[f'tips.{side}'] = {'roll': sign * 32}
     return pose
 
 
@@ -133,7 +147,12 @@ def running(phase):
 
 
 # name: (pose function, seconds per cycle, how far both feet leave the ground, when the left foot stands)
-CLIPS = {'idle': (standing, 4.0, 0, None), 'walk': (walking, 1.0, 0, (0.11, HEEL_RISE)), 'run': (running, 0.7, 0.05, (0.08, 0.28))}
+CLIPS = {
+    'idle': (standing, 4.0, 0, None),
+    'walk': (walking, 1.0, 0, (0.11, HEEL_RISE)),
+    'walk-female': (lambda phase: walking(phase, female=True), 1.0, 0, (0.11, HEEL_RISE)),
+    'run': (running, 0.7, 0.05, (0.08, 0.28)),
+}
 
 
 def apply(armature, pose):
@@ -177,12 +196,13 @@ def animate(armature):
         standing_foot = []
         for frame in range(frames + 1):
             phase = frame / frames
-            apply(armature, pose_at(phase % 1))
+            pose = pose_at(phase % 1)
+            apply(armature, pose)
             feet = soles(armature)
             lowest = min(point.z for side in feet.values() for point in side[:2])
             lift = flight * max(0.0, -math.cos(phase * 2 * math.tau + 0.9)) if flight else 0
             hips = armature.pose.bones['hips']
-            if name != 'walk':
+            if 'offset' not in pose:
                 hips.location = hips.bone.matrix_local.to_quaternion().inverted() @ Vector((0, 0, lift - lowest))
             for bone in armature.pose.bones:
                 bone.keyframe_insert('rotation_quaternion', frame=frame)

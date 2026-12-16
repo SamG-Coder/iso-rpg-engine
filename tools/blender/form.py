@@ -9,7 +9,7 @@ import numpy as np
 from bl_shape import make_mesh
 from bl_shape.implicit import surface_nets
 
-from figure import ELBOW, FINGERTIPS, KNUCKLES, SHOULDER, WRIST
+from figure import ALONG_HAND, ELBOW, KNUCKLES, SHOULDER, THUMBWARD, WRIST
 
 # Height, middle (x, y), half width, reach to the front and to the back. Metres.
 TORSO = [
@@ -160,10 +160,7 @@ def foot():
 
 
 def hand():
-    ahead = (FINGERTIPS - WRIST).normalized()
-    thumbward = ahead.cross(ahead.cross(-KNUCKLES.__class__((0.1, -1, 0.12)))).normalized()
-    if thumbward.y > 0:
-        thumbward = -thumbward
+    ahead, thumbward = ALONG_HAND, THUMBWARD
     inward = KNUCKLES.__class__((-0.28, 0, -0.1))
     palm, fingers = [sweep(WRIST - ahead * 0.03, WRIST + ahead * 0.02, 0.0265, 0.027)], []
     for i, length in enumerate((0.072, 0.08, 0.075, 0.058)):

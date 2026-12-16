@@ -63,6 +63,10 @@
       "seconds": 1.0,
       "speed": 1.36
     },
+    "walk-female": {
+      "seconds": 1.0,
+      "speed": 1.36
+    },
     "run": {
       "seconds": 0.7,
       "speed": 2.835
