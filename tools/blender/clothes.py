@@ -1,4 +1,4 @@
-"""Medieval clothes, each garment its own mesh, grown from the figure by the thickness of the cloth.
+"""Medieval clothes, each garment its own mesh fitted to the figure.
 
 `hides` lists the parts nobody can see while a garment is worn, so nothing can poke through.
 """
@@ -7,10 +7,11 @@ import math
 import bmesh
 import bpy
 import numpy as np
+from bl_shape import make_mesh
 from mathutils import Vector, noise
 
 import form
-from figure import ELBOW, KNUCKLES, WRIST
+from figure import ELBOW, WRIST, weights_at
 from human import copy_of, join, paint, simplify
 
 LINEN = (0.56, 0.50, 0.39)
@@ -19,7 +20,8 @@ TRIM = (0.36, 0.21, 0.055)
 HOSE = (0.052, 0.045, 0.036)
 LEATHER = (0.085, 0.040, 0.018)
 WORN_LEATHER = (0.15, 0.078, 0.036)
-CLOAK = (0.038, 0.055, 0.047)
+CLOAK = (0.023, 0.085, 0.081)
+FACING = (0.011, 0.034, 0.038)
 IRON = (0.32, 0.31, 0.30)
 BRASS = (0.48, 0.32, 0.10)
 
@@ -100,14 +102,17 @@ def tunic():
         fall = (waist - p.z) / (waist - hem)
         angle = math.atan2(p.x, -p.y)
         wave = math.sin(angle * 11 + 0.8 * math.sin(angle * 3)) * 0.6 + math.sin(angle * 19 + 2) * 0.3
-        return Vector((p.x * (1 + 0.1 * fall * wave), (p.y - 0.005) * (1 + 0.1 * fall * wave) + 0.005, p.z))
+        return Vector((p.x * (1 + 0.1 * fall * wave), (p.y - 0.005) * (1 + 0.10 * fall * (1 + wave)) + 0.005, p.z))
     shape(body, pleated)
 
     def cloth(p, _):
-        at_hem = p.z < hem + 0.035 and abs(p.x) < 0.4 and in_sleeve(p) < 0.5
+        at_hem = p.z < hem + 0.029
         at_cuff = abs(p.x) > 0.3 and in_sleeve(p) > 0.8
         at_neck = p.z > neck(p) - 0.03 and abs(p.x) < 0.118
-        return worn(TRIM, p, 220, 0.9) if at_hem or at_cuff or at_neck else worn(WOOL, p, 55, 0.35)
+        placket = p.y < -0.1 and abs(p.x) < 0.019 and p.z > 1.19 + abs(p.x)
+        if at_hem or at_cuff or at_neck or placket:
+            return worn(TRIM, p, 90, 0.45)
+        return worn(WOOL, p, 55, 0.35)
     return finish(body, 10000, cloth, 0.88)
 
 
@@ -134,11 +139,12 @@ def boots():
     return join('boots', [boot, cuff, strap])
 
 
-def belt():
+def belt(female=False):
     """Belt with a buckle, a pouch and a sheathed knife."""
     # It lies around the tunic, so it is grown from the same waist.
     waist = form.column([(0.98, 0, 0.004, 0.196, 0.142, 0.143), (1.04, 0, 0.004, 0.190, 0.138, 0.133), (1.09, 0, 0.004, 0.186, 0.135, 0.122)])
-    strap = form.solid('belt', waist, LOW, HIGH, 0.007)
+    name = 'belt-female' if female else 'belt'
+    strap = form.solid(name, waist, LOW, HIGH, 0.007)
     open_up(strap, lambda p: not 1.018 < p.z < 1.056)
     finish(strap, 900, lambda p, n: worn(LEATHER, p, 60, 0.5), 0.45, 0.007)
     front = -0.141
@@ -161,7 +167,13 @@ def belt():
     for part in parts:
         simplify(part, 1500)
         part.data.shade_smooth()
-    return join('belt', parts)
+    # Keep the pouch attached after shaping the waist. Slide the hanging pieces
+    # around the waist to clear the narrower arm swing.
+    pouch.location += Vector((0.032, -0.034, 0.018))
+    if female:
+        sheath.location += Vector((-0.039, -0.081, 0))
+    bpy.context.view_layer.update()
+    return join(name, parts)
 
 
 def gloves():
@@ -184,46 +196,120 @@ def gloves():
     return join('gloves', [left, right])
 
 
+def woven(name, rows, sample, closed=False):
+    """Align the grid with the weave so narrow bands keep their width across the pleats."""
+    points, colours, faces = [], [], []
+    columns = 80 if closed else 81
+    for row in range(rows + 1):
+        for col in range(columns):
+            point, colour = sample(row, col)
+            points.append(point)
+            colours.append(worn(colour, point, 65, 0.24))
+            if row and (col or closed):
+                i = row * columns + col
+                prev = row * columns + (col - 1) % columns
+                faces.append((prev - columns, i - columns, i, prev))
+    cloth = make_mesh(name, points, faces)
+    layer = cloth.data.color_attributes.new('Col', 'FLOAT_COLOR', 'POINT')
+    for item, colour in zip(layer.data, colours):
+        item.color = (*colour, 0.88)
+    thicken(cloth, 0.006)
+    cloth.data.shade_smooth()
+    return cloth
+
+
+def mantle(row, col):
+    """From the gathered neckline over the shoulders to a dipped, bound front edge."""
+    angle = -math.tau * col / 80
+    side, front = math.sin(angle), math.cos(angle)
+    t = row / 16
+    spread = math.sin(t * math.pi / 2)
+    fold = math.cos(12 * angle + 2 * t) * math.sin(0.78 * math.pi * t)
+    x = side * (0.087 + 0.255 * spread + 0.006 * fold)
+    y = 0.014 - front * (0.095 + 0.079 * spread + 0.006 * fold + 0.044 * side ** 4 * t)
+    z = 1.538 - t ** 1.8 * (0.17 + 0.065 * side ** 2) - 0.064 * front ** 6 * t
+    z -= 0.055 * max(front, 0) ** 4 * (1 - t) + 0.009 * fold
+    # Clear the broadest shoulders and ease the hem forward below the clasp.
+    z += 0.021 * side ** 2 * spread
+    y -= 0.028 * max(front, 0) ** 3 * max(0, (t - 0.55) / 0.45)
+    colour = CLOAK
+    if row in (0, 1, 14, 16):
+        colour = FACING
+    if row in (2, 15):
+        colour = TRIM
+    return (x, y, z), colour
+
+
+def train(row, col):
+    """Long radiating folds, a scalloped hem and a double border around the open sides."""
+    t, u = row / 48, col / 40 - 1
+    angle = u * 1.38
+    fold = math.cos(5 * math.pi * u + t) + 0.35 * math.cos(9 * math.pi * u - 2 * t)
+    x = math.sin(angle) * (0.17 + 0.147 * t ** 1.25)
+    # Sweep the edges back at elbow height to leave room for the returning hand.
+    gather = math.sin(math.pi * min(1, t * 1.1)) ** 2
+    # Fall over the seat, then hang almost vertically to the ankle.
+    drop = math.sin(min(1, t / 0.52) * math.pi / 2)
+    y = 0.031 + 0.153 * drop + math.cos(angle) * (0.118 + 0.034 * drop)
+    y += (0.012 + 0.135 * u ** 2) * gather + (0.006 + 0.021 * t) * fold
+    z = 1.41 - t * (1.15 - 0.056 * u ** 2 + 0.012 * fold)
+    edge = min(col, 80 - col, 48 - row)
+    colour = CLOAK
+    if edge < 4:
+        colour = TRIM if edge == 1 else FACING
+    elif edge == 4 and col % 4 == 0:
+        colour = BRASS
+    return (x, y, z), colour
+
+
 def cloak():
-    """Long wool cloak with the hood down, closed by a brooch."""
-    hem = 0.16
-    fall = form.column([(1.44, 0, 0.045, 0.20, 0.15, 0.115), (1.30, 0, 0.05, 0.262, 0.16, 0.125), (1.0, 0, 0.06, 0.30, 0.2, 0.145),
-                        (0.6, 0, 0.07, 0.345, 0.2, 0.19), (0.1, 0, 0.085, 0.40, 0.2, 0.26)], 2.6)
-    mantle = form.grown(form.union(form.trunk(), form.arm(), smooth=0.08), 0.032)
-    above = lambda p: np.maximum(mantle(p), (1.24 - p[:, 2]) + np.maximum(0, np.abs(p[:, 0]) - 0.25) * 0.5)
-    cape = form.solid('cloak', form.union(above, fall, smooth=0.05), LOW, (0.5, 0.42, 1.6), 0.013)
-    open_up(cape, lambda p: p.z < hem or p.z > 1.515 - max(0.0, -p.y) * 0.55 and abs(p.x) < 0.1
-            or p.y < -0.01 - max(0.0, p.z - 1.28) * 0.9 and p.z < 1.4)
-
-    def draped(p):
-        low = max(0.0, (1.3 - p.z) / 1.15)
-        angle = math.atan2(p.x, p.y - 0.02)
-        wave = math.sin(angle * 8 + 0.5) * 0.65 + math.sin(angle * 13 + p.z * 1.5) * 0.35
-        reach = 1 + 0.12 * low * wave
-        return Vector((p.x * reach, 0.06 + (p.y - 0.06) * reach, p.z))
-    shape(cape, draped)
-    folded = form.union(form.ball((0, 0.105, 1.485), (0.125, 0.07, 0.07)), form.ball((0, 0.135, 1.42), (0.1, 0.05, 0.095)),
-                        form.sweep((0.09, 0.08, 1.5), (0.125, -0.02, 1.48), 0.038, 0.022), smooth=0.035)
-    hood = form.solid('hood', folded, (0, -0.1, 1.28), (0.2, 0.25, 1.62), 0.009)
-    shape(hood, lambda p: p + Vector((0, 0.008 * math.sin(p.x * 55), 0.006 * math.sin(p.x * 70 + p.y * 30))))
-    cloth = lambda p, n: worn(CLOAK if p.z > hem + 0.03 else [c * 0.55 for c in CLOAK], p, 26, 0.45)
-    finish(cape, 5500, cloth, 0.95, 0.008)
-    finish(hood, 1800, cloth, 0.95, 0)
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, radius=0.02, location=(0.0, -0.168, 1.412), scale=(1, 0.45, 1))
-    brooch = bpy.context.object
-    bpy.ops.object.transform_apply()
-    paint(brooch, lambda p, n: BRASS, 0.25)
-    return join('cloak', [cape, hood, brooch])
+    """Layered travelling cloak with a folded hood and a brass-set stone."""
+    cape = woven('cloak', 48, train)
+    shoulders = woven('mantle', 16, mantle, closed=True)
+    folded = form.union(form.ball((0, 0.132, 1.414), (0.136, 0.059, 0.067)),
+                        form.ball((0, 0.165, 1.337), (0.111, 0.045, 0.109)),
+                        form.sweep((0.09, 0.08, 1.475), (0.099, -0.02, 1.5), 0.041, 0.026), smooth=0.035)
+    hood = form.solid('hood', folded, (0, -0.1, 1.24), (0.2, 0.27, 1.62), 0.009)
+    shape(hood, lambda p: p + Vector((0, 0.012 * math.sin(p.x * 63 + p.z * 15), 0.006 * math.sin(p.x * 70 + p.y * 30))))
+    finish(hood, 1800, lambda p, n: worn(CLOAK, p, 26, 0.45), 0.95, 0)
+    parts = [cape, shoulders, hood]
+    for depth, radius, colour in ((-0.161, 0.034, BRASS), (-0.173, 0.024, FACING), (-0.18, 0.016, (0.02, 0.31, 0.23))):
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=6, radius=radius,
+                                             location=(0, depth, 1.385), scale=(1, 0.45, 1))
+        brooch = bpy.context.object
+        bpy.ops.object.transform_apply()
+        paint(brooch, lambda p, n: colour, 0.24)
+        parts.append(brooch)
+    return join('cloak', parts)
 
 
-# Garment, the parts it hides, and the kinds of bones that may move it.
 TRUNK = {'hips', 'spine', 'chest', 'shoulder', 'neck'}
+
+
+def tunic_weights(p):
+    """Ease across the centre pleat instead of pinning its two sides to opposite knees."""
+    if p.z >= 0.96 or abs(p.x) > 0.34:
+        return weights_at(p, TRUNK | {'upperarm', 'forearm', 'thigh'})
+    left = min(1, max(0, 0.5 + p.x / 0.22))
+    follow = min(0.87, (0.96 - p.z) * 5)
+    return [('hips', 1 - follow), ('thigh.L', follow * left), ('thigh.R', follow * (1 - left))]
+
+
+def boot_weights(p):
+    """Keep the sole rigid under the heel, flexing only at the ball of the foot."""
+    side = 'L' if p.x > 0 else 'R'
+    shin = min(1, max(0, (p.z - 0.052) / 0.082))
+    toe = min(1, max(0, (-p.y - 0.091) / 0.048)) * (1 - shin)
+    return [('shin.' + side, shin), ('foot.' + side, 1 - toe - shin), ('toe.' + side, toe)]
+
+
+# Garment, the parts it hides, and its bone selection or weight function.
 WARDROBE = [
     (linen, [], {'hips', 'spine', 'thigh', 'shin'}),
     (hose, ['legs', 'linen'], {'hips', 'spine', 'thigh', 'shin'}),
-    (tunic, ['torso', 'arms'], TRUNK | {'upperarm', 'forearm', 'thigh'}),
-    (boots, ['feet'], {'shin', 'foot', 'toe'}),
+    (tunic, ['torso', 'arms'], tunic_weights),
+    (boots, ['feet'], boot_weights),
     (belt, [], {'hips', 'spine'}),
     (gloves, ['hands'], {'forearm', 'hand'}),
-    (cloak, [], TRUNK | {'upperarm', 'thigh'}),
+    (cloak, [], {'spine', 'chest'}),
 ]

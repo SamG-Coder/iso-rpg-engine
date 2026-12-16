@@ -17,8 +17,8 @@ export class Walker {
   #stride = 0 // phase of walk and run, 0 to 1
   #breath = 0
 
-  constructor(actor, motions, land) {
-    Object.assign(this, { actor, motions, land })
+  constructor(actor, motions, land, walkClip = 'walk') {
+    Object.assign(this, { actor, motions, land, walkClip })
   }
 
   get moving() {
@@ -30,12 +30,18 @@ export class Walker {
     this.steer = null
   }
 
+  setWalkClip(clip) {
+    if (this.walkClip === clip) return
+    this.walkClip = clip
+    this.#animate(0)
+  }
+
   update(seconds) {
     const { actor, land } = this
     const [x, , z] = actor.position
     const { way, pace } = this.#direction(x, z)
     this.speed = approach(this.speed, pace, PICK_UP, seconds)
-    if (way) {
+    if (way !== null) {
       const turn = Math.atan2(Math.sin(way - actor.heading), Math.cos(way - actor.heading))
       actor.heading += turn * (1 - Math.exp(-TURN * seconds))
       const step = this.speed * seconds
@@ -62,16 +68,21 @@ export class Walker {
 
   // Walk and run share one phase, so that both put down the same foot while they are mixed.
   #animate(seconds) {
-    const { walk, run, idle } = this.motions
+    const female = this.walkClip === 'walk-female'
+    const idleClip = female && this.motions['idle-female'] ? 'idle-female' : 'idle'
+    const runClip = female && this.motions['run-female'] ? 'run-female' : 'run'
+    const idle = this.motions[idleClip]
+    const run = this.motions[runClip]
+    const walk = this.motions[this.walkClip]
     const running = Math.min(1, Math.max(0, (this.speed - WALK_SPEED) / (RUN_SPEED - WALK_SPEED)))
     const going = Math.min(1, this.speed / 0.9)
     const stride = (walk.speed * walk.seconds) * (1 - running) + (run.speed * run.seconds) * running // metres per cycle
     this.#stride = (this.#stride + (this.speed / stride) * seconds) % 1
     this.#breath = (this.#breath + seconds / idle.seconds) % 1
     this.actor.motion = [
-      { clip: 'idle', phase: this.#breath, weight: 1 - going },
-      { clip: 'walk', phase: this.#stride, weight: going * (1 - running) },
-      { clip: 'run', phase: this.#stride, weight: going * running },
+      { clip: idleClip, phase: this.#breath, weight: 1 - going },
+      { clip: this.walkClip, phase: this.#stride, weight: going * (1 - running) },
+      { clip: runClip, phase: this.#stride, weight: going * running },
     ]
   }
 }

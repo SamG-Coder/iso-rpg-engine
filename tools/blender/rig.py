@@ -101,7 +101,7 @@ def main(target):
     human.hair.hairstyles = human.hair.beards = lambda head: {}
     parts, _ = human.build_human()
     for part in parts:
-        bind(part, armature, {'head', 'neck'} if part.name == 'eyes' else None)
+        bind(part, armature, {'head', 'neck'} if part.name in ('eyes', 'head') else None)
     trousers = linen()
     bind(trousers, armature, {'hips', 'spine', 'thigh', 'shin'})
     for bone, shares in followers(armature, parts).items():

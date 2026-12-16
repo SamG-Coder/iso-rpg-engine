@@ -23,14 +23,15 @@ NECK_AXIS = 0.005
 FAULTS = ('boundary_edges', 'overfull_edges', 'wire_edges', 'inconsistent_edges', 'degenerate_triangles', 'unused_vertices', 'overlap_pairs')
 SAME_ANGLE = 2e-3  # radians, closer corners count as one
 
-# Zones from the top down. The first rule that fits a face wins.
+# Put the joins inside both cuffs so a tunic can be worn without gloves,
+# and trousers without boots. The first rule that fits a face wins.
 ZONES = [
     ('head', lambda p: p.z > 1.53 and p.x < 0.12),
     ('neck', lambda p: p.z > 1.40 and p.x < 0.115),
-    ('hands', lambda p: (p - WRIST).dot(WRIST - ELBOW) > -0.002 and p.x > 0.3),
+    ('hands', lambda p: (p - ELBOW).dot(WRIST - ELBOW) > 0.72 * (WRIST - ELBOW).length_squared and p.x > 0.3),
     ('arms', lambda p: p.x > 0.2 and p.z > 1.0),
     ('torso', lambda p: p.z > 0.9),
-    ('legs', lambda p: p.z > 0.13),
+    ('legs', lambda p: p.z > 0.29),
     ('feet', lambda p: True),
 ]
 
@@ -107,6 +108,42 @@ def complexion(p, _):
     hand = 0.5 * min(1, max(0, (abs(p.x) - 0.5) / 0.08))
     flush = min(1.0, lips + cheek + hand + 0.45 * (p.z < 0.05))
     return 1, 1 - 0.3 * flush, 1 - 0.28 * flush
+
+
+def tint_face(skin):
+    """Accent the lip line and upper lids after fitting the face."""
+    colours = skin.data.color_attributes['Col'].data
+    for vertex in skin.data.vertices:
+        x, y, z = vertex.co
+        if y < -0.08 and 1.593 < z < 1.62:
+            lip = max(0, 1 - (x / 0.029) ** 2 - ((z - 1.604) / 0.010) ** 2)
+            colours[vertex.index].color = (1 - 0.22 * lip, 1 - 0.78 * lip, 1 - 0.53 * lip, 0.45)
+        if y < -0.083 and 1.671 < z < 1.68:
+            # Pigment at the upper lid helps keep the eye shape at game scale.
+            u = (abs(x) - form.EYE_CENTRE) / (0.01328 * form.EYE_WIDTH_SCALE)
+            if abs(u) < 1:
+                rim = 1.67106 + 0.00087 * u + (0.0053 - 0.00067 * u) * math.sqrt(1 - u * u) * (1 - 0.33 * u * u)
+                shade = 1 - 0.86 * math.exp(-((z - rim) / 0.0012) ** 2)
+                colours[vertex.index].color = (shade, shade, shade, 0.5)
+
+
+def fit_eyes(eyes):
+    """Seat the globes in the recessed sockets and darken the upper lid shadow."""
+    colours = eyes.data.color_attributes['Col'].data
+    for vertex in eyes.data.vertices:
+        point = vertex.co
+        point.y += form.EYE_INSET
+        point.x += (1 if point.x > 0 else -1) * form.eye_offset(abs(point.x))
+        radius = math.hypot(abs(point.x) - form.EYE_CENTRE, point.z - HEAD_AT.z)
+        shade = 1 - 0.55 * min(1, max(0, (point.z - HEAD_AT.z + 0.002) / 0.006))
+        if radius < 0.0038:
+            colour = (0.008, 0.006, 0.004)
+        elif radius < 0.007:
+            colour = (0.056, 0.104, 0.099)
+        else:
+            colour = (0.52, 0.49, 0.45)
+        colours[vertex.index].color = (*(c * shade for c in colour), 0.12)
+    eyes.data.update()
 
 
 def build_body():
@@ -242,8 +279,8 @@ def simplest_clean(mesh_object, budgets):
     raise ValueError('no simplified skin is free of faults')
 
 
-def build_human():
-    """Returns the parts every character has, then the hair and beards as {name: object}."""
+def build_template():
+    """Build the continuous skin once so both fits share the same topology."""
     body = build_body()
     head, eyes = build_head()
     styles = {**hair.hairstyles(head), **hair.beards(head)}
@@ -252,4 +289,10 @@ def build_human():
     paint(skin, complexion, 0.52)
     joints = measure_joints(BVHTree.FromObject(skin, bpy.context.evaluated_depsgraph_get()))
     print('joints (mm off centre, mm deep, inside):', joints)
+    return skin, eyes, styles
+
+
+def build_human():
+    skin, eyes, styles = build_template()
+    form.fit(skin, female=False)
     return [*split_into_zones(skin), eyes], styles

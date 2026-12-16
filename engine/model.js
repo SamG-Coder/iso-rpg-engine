@@ -98,6 +98,16 @@ export class Skeleton {
         times: read(samplers[sampler].input),
         values: read(samplers[sampler].output),
       }))
+    // q and -q represent the same orientation. Keep adjacent keys in the same hemisphere
+    // so linear sampling takes the short arc and never passes through a zero quaternion.
+    for (const { path, values } of tracks) {
+      if (path !== 'rotation') continue
+      for (let i = 4; i < values.length; i += 4) {
+        let likeness = 0
+        for (let k = 0; k < 4; k++) likeness += values[i - 4 + k] * values[i + k]
+        if (likeness < 0) for (let k = 0; k < 4; k++) values[i + k] = -values[i + k]
+      }
+    }
     return { seconds: Math.max(...tracks.map(({ times }) => times.at(-1))), tracks }
   }
 

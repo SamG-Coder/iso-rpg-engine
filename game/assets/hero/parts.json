@@ -1,4 +1,63 @@
 {
+  "bodies": {
+    "male": {
+      "model": "human",
+      "walk": "walk",
+      "fitted": {},
+      "outfits": {
+        "greek": {
+          "model": "chiton",
+          "edge": 0.64,
+          "arms": "chiton-arms"
+        },
+        "roman": {
+          "model": "tunica",
+          "edge": 0.56,
+          "arms": "tunica-arms"
+        },
+        "medieval": {
+          "model": "cote",
+          "edge": 0.65
+        }
+      }
+    },
+    "female": {
+      "model": "human-female",
+      "walk": "walk-female",
+      "fitted": {
+        "hair-tied": "hair-knot",
+        "hair-cropped": "hair-crown",
+        "hair-long": "hair-plait",
+        "hair-curly": "hair-waves",
+        "brows": "brows-female",
+        "beard-full": "beard-full-female",
+        "beard-short": "beard-short-female",
+        "beard-goatee": "beard-goatee-female",
+        "beard-moustache": "beard-moustache-female",
+        "linen": "linen-female",
+        "hose": "hose-female",
+        "tunic": "tunic-female",
+        "belt": "belt-female",
+        "cloak": "cloak-female"
+      },
+      "outfits": {
+        "greek": {
+          "model": "peplos",
+          "edge": 0.46,
+          "arms": "peplos-arms"
+        },
+        "roman": {
+          "model": "stola",
+          "edge": 0.43,
+          "arms": "stola-arms"
+        },
+        "medieval": {
+          "model": "kirtle",
+          "edge": 0.4
+        }
+      }
+    }
+  },
   "body": {
     "head": "skin",
     "neck": "skin",
@@ -59,13 +118,25 @@
       "seconds": 4.0,
       "speed": 0
     },
+    "idle-female": {
+      "seconds": 4.0,
+      "speed": 0
+    },
     "walk": {
       "seconds": 1.0,
-      "speed": 1.435
+      "speed": 1.36
+    },
+    "walk-female": {
+      "seconds": 1.0,
+      "speed": 1.36
     },
     "run": {
-      "seconds": 0.7,
-      "speed": 2.835
+      "seconds": 0.6666666666666666,
+      "speed": 4.6
+    },
+    "run-female": {
+      "seconds": 0.6666666666666666,
+      "speed": 4.6
     }
   }
 }

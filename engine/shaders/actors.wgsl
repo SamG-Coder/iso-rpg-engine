@@ -3,7 +3,18 @@
 const TILE_METRES = 3.0; // keep in step with actors.js
 const SUPERSAMPLE = 2;
 
-struct ActorTile { middle: vec3f, layer: f32, pad: vec4f }
+// The alpha channel of the RGB10A2 normal tile carries the surface type.
+const SKIN = 1u;
+const CLOTH = 2u;
+const LEATHER = 3u;
+
+struct ActorTile {
+  middle: vec3f, layer: f32,
+  cloak: vec4f, // upper and lower bend (sideways, back)
+  hem: vec2f, // sway and flare
+  hair: vec2f, // lateral swing and trailing ends
+  mantle: vec4f, // left and right sleeve displacement in chest space (out, forward)
+}
 
 struct ActorList {
   count: u32,

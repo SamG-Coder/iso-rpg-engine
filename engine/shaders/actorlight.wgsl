@@ -14,6 +14,9 @@
 
 const SUN_RAYS = 12;
 const LANTERN_RAYS = 4;
+// Decoded only in lighting. Hair shares normal type zero with metal and
+// uses the upper half of albedo alpha for its strand direction.
+const HAIR = 4u;
 
 // The share of the sun that the character itself leaves over at a point.
 fn ownShadow(tile: ActorTile, p: vec3f) -> f32 {
@@ -66,6 +69,31 @@ fn openness(texel: vec2i, layer: i32, height: f32, turn: f32) -> f32 {
   return 1.0 - 0.75 * closed / 12.0;
 }
 
+// Soften the terminator on skin, with red light travelling furthest.
+// Wool picks up a broad grazing sheen from the ends of its fibres.
+fn actorReflection(albedo: vec4f, material: u32, normal: vec3f, tangent: vec3f, direction: vec3f) -> vec3f {
+  let cosine = dot(normal, direction);
+  if (material == HAIR) {
+    // Hair reflects in a band across the strand, strongest when the
+    // half-vector is perpendicular to the shaft (Kajiya-Kay).
+    let alignment = dot(tangent, normalize(direction + view.toEye));
+    let sheen = pow(max(0.0, 1.0 - alignment * alignment), 32.0);
+    let glint = (0.045 + 0.30 * sqrt(albedo.rgb)) * sheen;
+    return (albedo.rgb + glint) * max(cosine, 0.0) / PI;
+  }
+  if (material == SKIN) {
+    let wrap = vec3f(0.38, 0.17, 0.10);
+    let diffuse = max(vec3f(0.0), cosine + wrap) / (1.0 + wrap);
+    return albedo.rgb * diffuse / PI + 0.55 * specular(normal, direction, albedo.a);
+  }
+  if (material == CLOTH) {
+    let edge = 1.0 - clamp(dot(normal, view.toEye), 0.0, 1.0);
+    let fibres = sqrt(albedo.rgb) * (0.48 * edge * edge);
+    return (albedo.rgb + fibres) * max(cosine, 0.0) / PI;
+  }
+  return reflected(albedo.rgb, albedo.a, normal, direction);
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.z >= actors.count || any(vec2f(id.xy) >= vec2f(actors.tilePixels))) { return; }
@@ -73,14 +101,28 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let layer = i32(id.z);
   var albedo = vec4f(0.0);
   var normal = vec3f(0.0);
+  var material = 0u;
+  var tangent = vec3f(0.0);
   var height = 0.0;
   var covered = 0.0;
   for (var i = 0; i < SUPERSAMPLE * SUPERSAMPLE; i++) {
     let texel = vec2i(id.xy) * SUPERSAMPLE + vec2i(i % SUPERSAMPLE, i / SUPERSAMPLE);
     if (textureLoad(depthTiles, texel, layer, 0) >= 1.0) { continue; }
     let colour = textureLoad(albedoTiles, texel, layer, 0);
-    albedo += vec4f(colour.rgb * colour.rgb, colour.a);
-    normal += textureLoad(normalTiles, texel, layer, 0).xyz * 2.0 - 1.0;
+    let surface = textureLoad(normalTiles, texel, layer, 0);
+    let n = surface.xyz * 2.0 - 1.0;
+    normal += n;
+    let kind = u32(round(surface.a * 3.0));
+    let hair = kind == 0u && colour.a > 0.5;
+    let roughness = select(colour.a, colour.a * (255.0 / 127.0), kind == 0u);
+    albedo += vec4f(colour.rgb * colour.rgb, select(roughness, 0.5, hair));
+    if (covered == 0.0) {
+      material = select(kind, HAIR, hair);
+      if (hair) {
+        let angle = (colour.a * 255.0 - 128.0) * (PI / 127.0);
+        tangent = basisAround(normalize(n)) * vec3f(cos(angle), sin(angle), 0.0);
+      }
+    }
     height += heightAt(texel, layer);
     covered += 1.0;
   }
@@ -102,20 +144,20 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let open = openness(vec2i(id.xy) * SUPERSAMPLE, layer, height - heightToEye(tile.middle), turn);
   var light = albedo.rgb * max(bounced, around.mean * 0.15) * open;
 
-  if (dot(normal, view.sunDirection) > 0.0) {
+  if (dot(normal, view.sunDirection) > select(0.0, -0.38, material == SKIN)) {
     var lit = ownShadow(tile, p);
     if (lit > 0.0) {
       var through = 0.0;
       for (var i = 0; i < SUN_RAYS; i++) { through += visibility(p, sunSample(random2()), FAR); }
       lit *= through / f32(SUN_RAYS);
     }
-    light += reflected(albedo.rgb, albedo.a, normal, view.sunDirection) * view.sunColour * lit;
+    light += actorReflection(albedo, material, normal, tangent, view.sunDirection) * view.sunColour * lit;
   }
   if (lanternOdds(p) > 0.0) {
     var lamp = vec3f(0.0);
     for (var i = 0; i < LANTERN_RAYS; i++) {
       let ray = sampleLantern(p);
-      lamp += reflected(albedo.rgb, albedo.a, normal, ray.direction) * ray.irradiance * visibility(p, ray.direction, ray.distance);
+      lamp += actorReflection(albedo, material, normal, tangent, ray.direction) * ray.irradiance * visibility(p, ray.direction, ray.distance);
     }
     light += lamp / f32(LANTERN_RAYS);
   }

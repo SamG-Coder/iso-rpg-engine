@@ -58,13 +58,25 @@ export class Engine {
     return this.world.addSpecies(name, { card, brick, followsGround })
   }
 
-  // Puts a skinned model into the world. `parts` lists { mesh, tint, hair }. See Actor for the rest.
+  // Each part pairs a mesh with its tint, material and optional hair or drape settings.
   addActor(skeleton, parts) {
-    const { actors } = this.renderer
     const actor = new Actor(skeleton)
-    actor.parts = parts.map(({ mesh, ...look }) => actors.createPart(mesh, look))
-    actors.actors.push(actor)
+    this.setActorParts(actor, parts)
+    this.renderer.actors.actors.push(actor)
     return actor
+  }
+
+  // Keep the current appearance until the replacement is ready to draw.
+  setActorParts(actor, parts) {
+    const next = []
+    try {
+      for (const { mesh, ...look } of parts) next.push(this.renderer.actors.createPart(mesh, look))
+    } catch (error) {
+      for (const part of next) part.destroy()
+      throw error
+    }
+    for (const part of actor.parts) part.destroy()
+    actor.parts = next
   }
 
   // Draws one frame. Returns false once the image is finished. From then on only water and

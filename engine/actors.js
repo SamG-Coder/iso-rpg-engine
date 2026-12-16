@@ -1,6 +1,7 @@
 // Characters as live impostors. Every frame each one is drawn into a small tile of its own, lit
 // there, and laid over the finished world. The world never has to relight because someone moves.
 import { VERTEX_BYTES, compose } from './model.js'
+import { Cloth } from './cloth.js'
 import { bindGroup, createBuffer } from './gpu.js'
 
 export const MAX_ACTORS = 8
@@ -10,7 +11,8 @@ const TILE_PIXELS = 448 // screen pixels a tile can cover
 const SUN_PIXELS = 1024
 const MAX_JOINTS = 32 // keep these in step with actors.wgsl
 const MIDDLE = 0.95 // metres above the feet
-const ACTOR_FLOATS = 8
+const ACTOR_FLOATS = 16 // ActorTile in actors.wgsl
+const MATERIAL = { skin: 1, cloth: 2, leather: 3 } // two spare bits in the normal tile
 
 const VERTEX_LAYOUT = {
   arrayStride: VERTEX_BYTES,
@@ -60,36 +62,56 @@ export class ActorLayer {
   }
 
   // Uploads a mesh. `tint` multiplies its colours, `hair` draws single hairs on its cards.
-  createPart({ vertices, indices }, { tint = [1, 1, 1], hair = false } = {}) {
+  createPart({ vertices, indices }, { tint = [1, 1, 1], hair = false, drape, material, hood } = {}) {
     const { device } = this
-    const look = createBuffer(device, new Float32Array([...tint, hair ? 1 : 0]), GPUBufferUsage.UNIFORM)
-    return {
-      look,
+    const part = {
       count: indices.length,
-      vertices: createBuffer(device, new Uint8Array(vertices), GPUBufferUsage.VERTEX),
-      indices: createBuffer(device, indices, GPUBufferUsage.INDEX),
-      setTint: (colour) => device.queue.writeBuffer(look, 0, new Float32Array(colour)),
+      drape,
+      setTint: (colour) => device.queue.writeBuffer(part.look, 0, new Float32Array(colour)),
       destroy() {
-        for (const buffer of [look, this.vertices, this.indices]) buffer.destroy()
+        for (const buffer of [this.look, this.vertices, this.indices]) buffer?.destroy()
       },
+    }
+    try {
+      const fit = drape ? [drape.pin, 1 / (drape.pin - drape.edge), drape.train ? 1 : 0] : [0, 0, 0]
+      const hairMode = hair ? (hood ? 2 : 1) : 0
+      const look = new Float32Array([...tint, hairMode, ...fit, MATERIAL[material] ?? 0])
+      part.look = createBuffer(device, look, GPUBufferUsage.UNIFORM)
+      part.vertices = createBuffer(device, new Uint8Array(vertices), GPUBufferUsage.VERTEX)
+      part.indices = createBuffer(device, indices, GPUBufferUsage.INDEX)
+      return part
+    } catch (error) {
+      part.destroy()
+      throw error
     }
   }
 
   // Poses everyone and tells the GPU where their tiles lie.
-  update(camera) {
+  update(camera, time) {
     this.shown = this.actors.slice(0, MAX_ACTORS)
     const { infoData: info, place } = this
     new Uint32Array(info.buffer, 0, 1)[0] = this.shown.length
     this.tilePixels = Math.min(TILE_PIXELS, 2 * Math.ceil((TILE_METRES * camera.pixelsPerMetre) / 2))
     info[1] = this.tilePixels
-    this.shown.forEach(({ position, heading, skeleton, motion }, i) => {
-      info.set(position, 4 + i * ACTOR_FLOATS)
-      info[4 + i * ACTOR_FLOATS + 1] += MIDDLE
-      info[4 + i * ACTOR_FLOATS + 3] = i
+    this.shown.forEach((actor, i) => {
+      const { position, heading, skeleton, motion } = actor
+      const start = 4 + i * ACTOR_FLOATS
+      info.fill(0, start, start + ACTOR_FLOATS)
+      info.set(position, start)
+      info[start + 1] += MIDDLE
+      info[start + 3] = i
       this.turn[1] = Math.sin(heading / 2)
       this.turn[3] = Math.cos(heading / 2)
       compose(place, 0, position, 0, this.turn, 0)
-      this.device.queue.writeBuffer(this.joints, i * MAX_JOINTS * 64, skeleton.pose(motion, place))
+      const pose = skeleton.pose(motion, place)
+      if (actor.parts.some((part) => part.drape)) {
+        actor.cloth ??= new Cloth()
+        actor.cloth.update(actor, time, pose)
+        actor.cloth.write(info, start + 4)
+      } else {
+        actor.cloth = null
+      }
+      this.device.queue.writeBuffer(this.joints, i * MAX_JOINTS * 64, pose)
     })
     this.device.queue.writeBuffer(this.info, 0, info)
   }

@@ -1,5 +1,5 @@
 import { Engine } from '../../engine/engine.js'
-import { loadCharacter } from '../characters/character.js'
+import { DEFAULT_LOOK, loadCharacter } from '../characters/character.js'
 import { Walker } from '../characters/walker.js'
 import { START } from '../scene/map.js'
 import { Realm } from '../scene/realm.js'
@@ -39,7 +39,22 @@ async function start() {
   const hero = engine.addActor(person.skeleton, person.parts)
   const [sx, sz] = land.nearestFree(x, z) ?? [x, z]
   hero.position = [sx, land.height(sx, sz), sz]
-  const walker = new Walker(hero, person.motions, land)
+  const walker = new Walker(hero, person.motions, land, person.walkClip)
+  let look = DEFAULT_LOOK
+  let pending = Promise.resolve()
+  // Apply partial changes in order, even when several new pieces need to load.
+  function setLook(changes) {
+    const update = pending.then(async () => {
+      const next = { ...look, ...changes }
+      if (Object.hasOwn(changes, 'era') && !Object.hasOwn(changes, 'clothes')) delete next.clothes
+      const { parts, walkClip } = await loadCharacter(next)
+      engine.setActorParts(hero, parts)
+      walker.setWalkClip(walkClip)
+      look = next
+    })
+    pending = update.catch(() => {})
+    return update
+  }
   const { camera } = engine
   engine.sun = sunAt(HOUR)
   camera.target = [...hero.position]
@@ -71,7 +86,7 @@ async function start() {
     }
     engine.render()
   }
-  Object.assign(window, { engine, hero, walker, land, realm, advance }) // for the console
+  Object.assign(window, { engine, hero, walker, land, realm, advance, setLook }) // for the console
 
   let last = performance.now()
   requestAnimationFrame(function frame(now) {

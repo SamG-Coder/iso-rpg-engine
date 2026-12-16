@@ -1,7 +1,7 @@
 """The figure every character shares: its joints, and how any mesh around it follows them.
 
-Metres, Z up, facing -Y, standing in an A-pose. Body and clothes get their weights from the same
-function, so a garment always moves with the skin below it without knowing that skin.
+Metres, Z up, facing -Y, standing in an A-pose. Fitted clothes share the body's proximity
+weights. Garments can supply their own weights for loose fabric and rigid soles.
 """
 import math
 
@@ -14,6 +14,9 @@ ELBOW = SHOULDER + ARM * 0.29
 WRIST = ELBOW + (ARM + Vector((0, -0.12, 0))).normalized() * 0.26
 KNUCKLES = WRIST + (ARM + Vector((0, -0.12, 0))).normalized() * 0.1
 FINGERTIPS = WRIST + (ARM + Vector((0, -0.14, 0))).normalized() * 0.185
+FINGER_BEND = KNUCKLES.lerp(FINGERTIPS, 0.45)
+ALONG_HAND = (FINGERTIPS - WRIST).normalized()
+THUMBWARD = ALONG_HAND.cross(ALONG_HAND.cross(Vector((-0.1, 1, -0.12)))).normalized()
 
 # The upper arm turns about the ball of its bone, 4 cm below the top of the shoulder. The spine runs
 # near the back, and the head nods on a point between the ear lobes.
@@ -33,7 +36,9 @@ for side, sign in (('L', 1), ('R', -1)):
         f'shoulder.{side}': ('chest', flip((0.025, -0.005, 1.452)), flip(ARM_JOINT), 0.07),
         f'upperarm.{side}': (f'shoulder.{side}', flip(ARM_JOINT), flip(ELBOW), 0.055),
         f'forearm.{side}': (f'upperarm.{side}', flip(ELBOW), flip(WRIST), 0.045),
-        f'hand.{side}': (f'forearm.{side}', flip(WRIST), flip(FINGERTIPS), 0.04),
+        f'hand.{side}': (f'forearm.{side}', flip(WRIST), flip(KNUCKLES), 0.04),
+        f'fingers.{side}': (f'hand.{side}', flip(KNUCKLES), flip(FINGER_BEND), 0.025),
+        f'tips.{side}': (f'fingers.{side}', flip(FINGER_BEND), flip(FINGERTIPS), 0.025),
         f'thigh.{side}': ('hips', flip((0.089, 0.006, 0.925)), flip((0.098, 0.003, 0.49)), 0.085),
         f'shin.{side}': (f'thigh.{side}', flip((0.098, 0.003, 0.49)), flip((0.105, 0.019, 0.085)), 0.055),
         f'foot.{side}': (f'shin.{side}', flip((0.105, 0.019, 0.085)), flip((0.114, -0.115, 0.022)), 0.045),
@@ -66,22 +71,63 @@ def weights_at(point, allowed=None):
     """Up to four joints and their shares. Closeness counts in multiples of a bone's reach."""
     found = {}
     for bone, (_, head, tail, reach) in BONES.items():
+        if bone.startswith(('fingers.', 'tips.')):
+            continue  # The four fingers share a bend across the palm.
         if allowed and bone.split('.')[0] not in allowed:
             continue
         if bone.endswith('.L') and point.x < -0.035 or bone.endswith('.R') and point.x > 0.035:
             continue
         found[bone] = (distance_to(point, Vector(head), Vector(tail)) / reach + 0.08) ** -6
+    return strongest(found)
+
+
+def strongest(found):
     best = sorted(found.items(), key=lambda item: -item[1])[:4]
     total = sum(share for _, share in best)
     return [(bone, share / total) for bone, share in best if share / total > 0.01]
 
 
+def neck_weights(point):
+    """Share the torso weights at the collar and the head weights at the jaw."""
+    blend = min(1, max(0, (point.z - 1.45) / 0.065))
+    # The neck zone also extends sideways over the clavicles.
+    blend *= min(1, max(0, (0.085 - abs(point.x)) / 0.02))
+    if blend == 0:
+        return weights_at(point)
+    if blend == 1:
+        return weights_at(point, {'head', 'neck'})
+    shoulders = dict(weights_at(point))
+    head = dict(weights_at(point, {'head', 'neck'}))
+    return strongest({bone: (1 - blend) * shoulders.get(bone, 0) + blend * head.get(bone, 0)
+                      for bone in shoulders | head})
+
+
+def finger_weights(point):
+    """Blend across two rows of knuckles on the bare hand and the fitted glove."""
+    local = Vector((abs(point.x), point.y, point.z)) - KNUCKLES
+    along = local.dot(ALONG_HAND)
+    if along < -0.012 or local.dot(THUMBWARD) > 0.049:  # keep the thumb with the palm
+        return None
+    side = 'L' if point.x > 0 else 'R'
+    curl = min(1, (along + 0.012) / 0.024)
+    past_bend = along - (FINGER_BEND - KNUCKLES).length
+    tip = max(0, min(1, (past_bend + 0.012) / 0.024))
+    return [(f'hand.{side}', 1 - curl), (f'fingers.{side}', curl - tip), (f'tips.{side}', tip)]
+
+
 def bind(mesh_object, armature, allowed=None):
-    """Attaches a mesh to the figure. `allowed` limits which kinds of bones may move it."""
+    """Bind by proximity to the allowed bones, or use a garment's own weight function."""
     groups = {bone: mesh_object.vertex_groups.new(name=bone) for bone in BONES}
+    if mesh_object.name == 'neck':
+        allowed = neck_weights
     for vertex in mesh_object.data.vertices:
-        for bone, share in weights_at(mesh_object.matrix_world @ vertex.co, allowed):
-            groups[bone].add([vertex.index], share, 'REPLACE')
+        point = mesh_object.matrix_world @ vertex.co
+        weights = finger_weights(point) if mesh_object.name in ('hands', 'gloves') else None
+        if weights is None:
+            weights = allowed(point) if callable(allowed) else weights_at(point, allowed)
+        for bone, share in weights:
+            if share > 0:
+                groups[bone].add([vertex.index], share, 'REPLACE')
     mesh_object.parent = armature
     mesh_object.modifiers.new('figure', 'ARMATURE').object = armature
 
