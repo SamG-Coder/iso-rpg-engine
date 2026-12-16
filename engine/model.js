@@ -52,20 +52,6 @@ function packMesh({ attributes, indices }, read, jointOf) {
   return { vertices, indices: Uint32Array.from(read(indices)) }
 }
 
-// A copy of a mesh with its points moved. `move` gets each one as [x, y, z] and changes it.
-export function reshape({ vertices, indices }, move) {
-  const copy = vertices.slice(0)
-  const floats = new Float32Array(copy)
-  const step = VERTEX_BYTES / 4
-  const point = [0, 0, 0]
-  for (let at = 0; at < floats.length; at += step) {
-    for (let k = 0; k < 3; k++) point[k] = floats[at + k]
-    move(point)
-    floats.set(point, at)
-  }
-  return { vertices: copy, indices }
-}
-
 // Returns { skeleton, meshes: {name: mesh} }. Clothes are read with the skeleton of their wearer.
 export async function loadModel(url, skeleton) {
   const { json, read } = await readGLB(url)

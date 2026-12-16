@@ -59,13 +59,6 @@ fn onDisc(i: i32, count: i32, turn: f32) -> vec2f {
   return vec2f(cos(angle), sin(angle)) * sqrt((f32(i) + 0.5) / f32(count));
 }
 
-// For places that the cache does not know: sky above and the ground that mirrors a little of it.
-fn underOpenSky() -> CacheCell {
-  let mean = mix(view.horizon, view.zenith, 0.5) * 0.6;
-  let up = vec3f(0.0, 0.3, 0.0);
-  return CacheCell(mean, 1.0, mean.r * up, 1u, mean.g * up, 0.0, mean.b * up, 0.0);
-}
-
 // All eight cache cells around a point, blended. Characters get no second frame to average over.
 fn lightAround(p: vec3f) -> CacheCell {
   let place = p / CACHE_CELL - 0.5;
@@ -85,8 +78,7 @@ fn lightAround(p: vec3f) -> CacheCell {
     sum.blue += cell.blue * weight;
     total += weight;
   }
-  if (total == 0.0) { return underOpenSky(); }
-  let scale = 1.0 / total;
+  let scale = 1.0 / max(total, 1e-3);
   return CacheCell(sum.mean * scale, 0.0, sum.red * scale, 1u, sum.green * scale, 0.0, sum.blue * scale, 0.0);
 }
 

@@ -3,8 +3,7 @@
 import { Actor } from './actors.js'
 import { IsoCamera } from './camera.js'
 import { requestGPU } from './gpu.js'
-import { ImpostorBaker } from './impostor.js'
-import { Portrait } from './portrait.js'
+import { ImpostorBaker, TEXELS_PER_METRE } from './impostor.js'
 import { Renderer } from './renderer.js'
 import { CACHE_SLICES } from './sizes.js'
 import { skyFor } from './sky.js'
@@ -26,6 +25,7 @@ export class Engine {
   sun = { elevation: 0.75, azimuth: 2.4 }
   lantern = null // { position, radius, colour }
   cut = null // { position, radius, strength }: a circle in which plants in front of it open up
+  softness = 0 // how far everything but the characters is blurred, as a share of the image height
   debugView = 0
   #lighting = ''
   #picture = ''
@@ -34,14 +34,14 @@ export class Engine {
   #sinceCut = 0
   #sincePicture = 0
 
-  static async create(canvas, options) {
-    return new Engine(await requestGPU(), canvas, options)
+  static async create(canvas) {
+    return new Engine(await requestGPU(), canvas)
   }
 
-  constructor(device, canvas, options) {
+  constructor(device, canvas) {
     this.device = device
     this.canvas = canvas
-    this.baker = new ImpostorBaker(device, options)
+    this.baker = new ImpostorBaker(device)
   }
 
   // `ground` lists the soils, `water` is { level, absorption, tint, reflectivity, ripple }.
@@ -52,11 +52,12 @@ export class Engine {
   }
 
   // `model` holds mesh parts, the frame of its card and an optional voxel brick. Without a brick,
-  // rays pass through. `pause` is awaited between pieces of work. Returns the record that chunk.js
-  // needs for planting.
-  async addSpecies(name, { parts, frame, brick }, { followsGround = false, pause } = {}) {
-    const card = await this.baker.bake(parts, frame, pause)
-    return this.world.addSpecies(name, { card, brick, followsGround })
+  // rays pass through. `closeDensity`, in texels per metre, adds a finer card for when the camera is
+  // near. `pause` is awaited between pieces of work. Returns the record that chunk.js needs for planting.
+  async addSpecies(name, { parts, frame, brick }, { followsGround = false, closeDensity, pause } = {}) {
+    const densities = closeDensity ? [TEXELS_PER_METRE, closeDensity] : [TEXELS_PER_METRE]
+    const [card, closeCard] = await this.baker.bake(parts, frame, densities, pause)
+    return this.world.addSpecies(name, { card, closeCard, brick, followsGround })
   }
 
   // Each part pairs a mesh with its tint, material and optional hair or drape settings.
@@ -65,11 +66,6 @@ export class Engine {
     this.setActorParts(actor, parts)
     this.renderer.actors.actors.push(actor)
     return actor
-  }
-
-  // Shows an actor large and from the front on another canvas. See portrait.js
-  createPortrait(canvas, actor) {
-    return Portrait.create(this.renderer, canvas, actor)
   }
 
   // Keep the current appearance until the replacement is ready to draw.
@@ -106,6 +102,7 @@ export class Engine {
       lantern: this.lantern ?? DARK,
       cut: { ...this.#cutOnScreen(), moved: this.#sinceCut < CUT_FRAMES },
       debugView: this.debugView,
+      softness: this.softness * height,
       // A plain average would hold on to light from before a change. This weighs fresh samples
       // twice as much, so old light fades with the square of time.
       historyLimit: Math.min(STILL_FRAMES, Math.max(MOVING_FRAMES, this.#sinceLight / 2)),
@@ -173,7 +170,10 @@ export class Engine {
       cards: renderer.culling.total,
       waterInView: renderer.waterInView,
       species: this.world.species.length,
-      cardBytes: this.world.species.reduce((total, { card }) => total + card.bytes, 0),
+      cardBytes: this.world.species.reduce(
+        (total, { card, closeCard }) => total + card.bytes + (closeCard?.bytes ?? 0),
+        0,
+      ),
       brickBytes: this.world.bricks.bytes,
     }
   }

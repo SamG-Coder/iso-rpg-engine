@@ -3,14 +3,38 @@
 //
 // `features` are set before anything else is planted, in this order: `count` of a species between two distances
 // from the middle, in metres. `scale` is the size range. With `ring` they stand at even spaces and
-// nothing may take their place.
+// nothing may take their place. With `spot` they grow in a clump around a point: so many metres to the
+// right and away from the camera, in the view the game starts with.
 
 import { noise, smooth } from './noise.js'
 
 // One of great size, set up the screen from the middle so that it does not hide the hero.
 const giant = (species, scale, behind = 8) => ({ species, count: 1, behind, scale: [scale, scale], ring: true })
 
+// A clump of plants that belong together.
+const clump = (species, count, spot, reach, scale) => ({ species, count, spot, reach, scale, ring: true })
+
 export const PLACES = {
+  // Where the game starts. The hero is seen from close by here, so it is worth a careful look.
+  garden: {
+    title: 'The Apple Garden',
+    at: [-560, 135],
+    features: [
+      clump('appletree', 1, [1.9, 2.5], 0, [0.95, 0.95]),
+      clump('boulder', 1, [-2.5, 2.3], 0, [0.85, 0.85]),
+      clump('mossrock', 2, [-1.6, 1.5], 0.35, [0.4, 0.55]),
+      clump('mossrock', 2, [3.1, 1.3], 0.5, [0.35, 0.6]),
+      clump('riverstone', 9, [-1.9, 1.0], 0.9, [0.4, 1]),
+      clump('riverstone', 7, [2.5, 0.8], 0.8, [0.4, 0.9]),
+      clump('ladyfern', 4, [-3.1, 1.2], 0.6, [0.6, 0.9]),
+      clump('ladyfern', 3, [3.2, 2.3], 0.5, [0.6, 0.9]),
+      clump('lavender', 9, [-1.2, 2.3], 0.6, [0.9, 1.2]),
+      clump('daisy', 11, [1.4, 1.2], 0.9, [0.65, 0.95]),
+      clump('daisy', 7, [-2.7, -0.4], 0.9, [0.65, 0.95]),
+      clump('cornflower', 8, [2.7, -0.5], 0.8, [0.6, 0.85]),
+      clump('poppy', 6, [-2.1, -1.1], 0.9, [0.5, 0.7]),
+    ],
+  },
   shore: {
     title: 'Stillmere Shore',
     at: [-556, 118],

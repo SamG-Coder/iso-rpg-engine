@@ -1,10 +1,19 @@
 // A person assembled from the parts that tools/blender builds: a body, clothes, hair and a beard.
-import { loadModel, reshape } from '../../engine/model.js'
-import { RACES, buildOf } from './races.js'
+import { loadModel } from '../../engine/model.js'
+import { RACES } from './races.js'
 
 // Vite lists the files and gives each its address, in development and in the published build.
 const found = import.meta.glob('../assets/hero/*', { query: '?url', import: 'default', eager: true })
 const addressOf = (file) => found[`../assets/hero/${file}`]
+
+export const SKIN = {
+  pale: [0.7, 0.49, 0.4],
+  fair: [0.62, 0.39, 0.29],
+  tan: [0.5, 0.29, 0.19],
+  olive: [0.39, 0.24, 0.145],
+  brown: [0.27, 0.14, 0.085],
+  dark: [0.12, 0.062, 0.04],
+}
 
 export const HAIR = {
   black: [0.03, 0.022, 0.018],
@@ -15,14 +24,13 @@ export const HAIR = {
   white: [0.72, 0.7, 0.66],
 }
 
-// Dyes multiply the colour a garment was painted with. They keep cloth readable in deep shade.
+// Multiplies the colour a garment was painted with.
 const DYES = {
-  cloak: [2.1, 2.2, 2.1],
-  hose: [2, 2, 2],
-  tunic: [1.6, 1.35, 1.35],
-  boots: [1.7, 1.7, 1.7],
-  gloves: [1.7, 1.7, 1.7],
-  belt: [1.6, 1.6, 1.6],
+  hose: [1.5, 1.5, 1.5],
+  tunic: [1.12, 1.06, 1.04],
+  boots: [1.25, 1.25, 1.25],
+  gloves: [1.25, 1.25, 1.25],
+  belt: [1.2, 1.2, 1.2],
 }
 
 // Rest heights in metres. The shoulder panels move independently of the train.
@@ -36,23 +44,14 @@ const DRAPE = {
 }
 
 export const DEFAULT_LOOK = {
-  race: 'human',
+  race: 'greek',
   body: 'male',
   height: 1,
   weight: 1,
-  era: null,
   skin: 'tan',
   hair: 'brown',
-  hairstyle: 'hair-tied',
+  hairstyle: 'hair-cropped',
   beard: 'beard-short',
-  clothes: ['linen', 'hose', 'tunic', 'boots', 'belt', 'gloves', 'cloak'],
-}
-
-// Each era fills the same tunic slot. Individual layers can still be swapped.
-const OUTFITS = {
-  greek: ['tunic'],
-  roman: ['tunic', 'belt'],
-  medieval: ['hose', 'tunic', 'belt', 'boots'],
 }
 
 // Files are fetched once, however many people wear them.
@@ -82,49 +81,32 @@ function readModel(name) {
   })
 }
 
-// The head of a race, shaped once from the one that Blender built.
-const heads = new Map()
-function headOf(race, model, mesh) {
-  const { head } = RACES[race]
-  if (!head) return mesh
-  const key = `${race} ${model}`
-  if (!heads.has(key)) heads.set(key, reshape(mesh, head))
-  return heads.get(key)
-}
-
-// Resolve each visible part and its surface and movement settings.
-export async function assemble({
-  race = DEFAULT_LOOK.race,
-  body = DEFAULT_LOOK.body,
-  skin = DEFAULT_LOOK.skin,
-  hair = DEFAULT_LOOK.hair,
-  hairstyle,
-  beard,
-  era,
-  clothes = OUTFITS[era] ?? DEFAULT_LOOK.clothes,
-}) {
+// Finds the parts of a look, each with its surface and the way it moves. `clothes` replaces the
+// layers that people of this race usually wear.
+export async function assemble(look) {
+  const { race, body, skin, hair, hairstyle, beard, ...rest } = { ...DEFAULT_LOOK, ...look }
   const list = await readParts()
+  if (!Object.hasOwn(RACES, race)) throw Error(`Unknown race: ${race}`)
   if (!Object.hasOwn(list.bodies, body)) throw Error(`Unknown body: ${body}`)
-  const { model, fitted, outfits } = list.bodies[body]
-  if (era != null && !Object.hasOwn(OUTFITS, era)) throw Error(`Unknown era: ${era}`)
-  const cut = era != null && clothes.includes('tunic') ? outfits[era] : null
+  if (!Object.hasOwn(SKIN, skin) || !Object.hasOwn(HAIR, hair)) throw Error('Unknown skin or hair colour')
   if (hairstyle && !list.hair.includes(hairstyle)) throw Error(`Unknown hairstyle: ${hairstyle}`)
   if (beard && !list.beards.includes(beard)) throw Error(`Unknown beard: ${beard}`)
-  if (!Object.hasOwn(RACES, race)) throw Error(`Unknown race: ${race}`)
-  if (!Object.hasOwn(RACES[race].skin, skin) || !Object.hasOwn(HAIR, hair)) throw Error('Unknown skin or hair colour')
+  const { clothes = RACES[race].clothes } = rest
   for (const name of clothes) {
     if (!Object.hasOwn(list.garments, name)) throw Error(`Unknown garment: ${name}`)
   }
+  const { model, fitted, outfits } = list.bodies[body]
+  const cut = clothes.includes('tunic') ? outfits[race] : null
   const readPart = async (name) => Object.values((await readModel(fitted[name] ?? name)).meshes)[0]
   const hidden = new Set(clothes.flatMap((name) => list.garments[name].hides))
-  const outfit = cut && readModel(cut.model)
+  const tailored = cut && readModel(cut.model)
   if (cut?.arms) hidden.delete('arms')
   const worn = clothes
     .filter((name) => !hidden.has(name))
     .map(async (name) => {
       const garment = name === 'tunic' ? cut : null
       return {
-        mesh: garment ? (await outfit).meshes[garment.model] : await readPart(name),
+        mesh: garment ? (await tailored).meshes[garment.model] : await readPart(name),
         tint: DYES[name],
         drape: garment ? { ...DRAPE.tunic, edge: garment.edge } : DRAPE[name],
         material: ['boots', 'belt', 'gloves'].includes(name) ? 'leather' : 'cloth',
@@ -137,30 +119,35 @@ export async function assemble({
     drape: DRAPE[fitted[name] ?? name],
     hood: clothes.includes('cloak'),
   }))
-  const [{ meshes }, parts, fittedOutfit] = await Promise.all([
-    readModel(model),
-    Promise.all([...worn, ...grown]),
-    outfit,
-  ])
-  const bodyParts = { ...meshes, head: headOf(race, model, meshes.head) }
-  if (cut?.arms) bodyParts.arms = fittedOutfit.meshes[cut.arms]
+  const [{ meshes }, parts, own] = await Promise.all([readModel(model), Promise.all([...worn, ...grown]), tailored])
+  const bare = cut?.arms ? { ...meshes, arms: own.meshes[cut.arms] } : meshes
   const exposed = Object.entries(list.body)
     .filter(([name]) => !hidden.has(name))
     .map(([name, tint]) => ({
-      mesh: bodyParts[name],
-      tint: tint === 'skin' ? RACES[race].skin[skin] : undefined,
+      mesh: bare[name],
+      tint: tint === 'skin' ? SKIN[skin] : undefined,
       material: tint,
     }))
   return [...exposed, ...parts]
 }
 
+// The measures of a hero for Skeleton.sizesFor: taller or shorter, leaner or heavier.
+export function buildOf({ height, weight }) {
+  const [long, wide] = [height, height * weight]
+  return {
+    ...{ legs: long, torso: long, arms: long, head: Math.sqrt(height) },
+    ...{ shoulders: height * Math.sqrt(weight), girth: wide, limbs: wide },
+  }
+}
+
 // Everything it takes to put a person into the world: see Engine.addActor and Walker.
-export async function loadCharacter(look = DEFAULT_LOOK) {
+export async function loadCharacter(look) {
+  const whole = { ...DEFAULT_LOOK, ...look }
   const [{ motions, bodies }, { skeleton }, parts] = await Promise.all([
     readParts(),
     readModel('human'),
-    assemble(look),
+    assemble(whole),
   ])
-  const sizes = skeleton.sizesFor(buildOf({ ...DEFAULT_LOOK, ...look }))
-  return { motions, skeleton, parts, sizes, walkClip: bodies[look.body ?? DEFAULT_LOOK.body].walk }
+  const { walk } = bodies[whole.body]
+  return { motions, skeleton, parts, sizes: skeleton.sizesFor(buildOf(whole)), walkClip: walk }
 }

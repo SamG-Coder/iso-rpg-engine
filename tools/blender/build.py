@@ -83,9 +83,9 @@ def build(folder):
     outfits = {'male': {}, 'female': {}}
 
     def cut_outfits(block, body_type, arms):
-        for era, parts, info in period.variants(block, armature, body_type, arms):
+        for race, parts, info in period.variants(block, armature, body_type, arms):
             export(folder / f"{info['model']}.glb", armature, parts, False)
-            outfits[body_type][era] = info
+            outfits[body_type][race] = info
             for item in parts:
                 bpy.data.objects.remove(item)
 

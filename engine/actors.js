@@ -7,7 +7,10 @@ import { bindGroup, createBuffer } from './gpu.js'
 export const MAX_ACTORS = 8
 export const TILE_METRES = 3 // shown by a tile in each direction
 const SUPERSAMPLE = 2
-const TILE_PIXELS = 448 // screen pixels a tile can cover, unless asked for otherwise
+// How many screen pixels a tile can cover. The closer the camera, the larger the tiles and the fewer
+// characters fit on screen, so all sizes share about the same memory.
+const TILE_PIXELS = [448, 896, 1264]
+const ALL_PIXELS = MAX_ACTORS * TILE_PIXELS[0] ** 2
 const SUN_PIXELS = 1024
 const MAX_JOINTS = 32 // keep these in step with actors.wgsl
 const MIDDLE = 0.95 // metres above the feet
@@ -40,29 +43,37 @@ export class Actor {
 
 export class ActorLayer {
   actors = []
+  version = 0 // goes up when the tiles are replaced by others
 
-  // `seats` is how many characters can be shown at once, `pixels` how large their tiles may get.
-  constructor(device, pipelines, { seats = MAX_ACTORS, pixels = TILE_PIXELS } = {}) {
+  constructor(device, pipelines) {
     this.device = device
-    this.seats = seats
-    this.mostPixels = pixels
     this.joints = createBuffer(device, new Float32Array(MAX_ACTORS * MAX_JOINTS * 16), GPUBufferUsage.STORAGE)
     this.infoData = new Float32Array(4 + MAX_ACTORS * ACTOR_FLOATS)
     this.info = createBuffer(device, this.infoData, GPUBufferUsage.STORAGE)
     this.place = new Float32Array(16) // matrix and turn of the actor being posed
     this.turn = new Float32Array(4)
-    const { TEXTURE_BINDING, RENDER_ATTACHMENT, STORAGE_BINDING } = GPUTextureUsage
-    const layers = (size, format, usage) =>
-      device.createTexture({ size: [size, size, seats], format, usage: usage | TEXTURE_BINDING })
-    const fine = pixels * SUPERSAMPLE
-    this.albedo = layers(fine, 'rgba8unorm', RENDER_ATTACHMENT) // square-root encoded, roughness in alpha
-    this.normal = layers(fine, 'rgb10a2unorm', RENDER_ATTACHMENT)
-    this.depth = layers(fine, 'depth32float', RENDER_ATTACHMENT)
-    this.sunDepth = layers(SUN_PIXELS, 'depth32float', RENDER_ATTACHMENT)
-    this.colour = layers(pixels, 'rgba16float', STORAGE_BINDING) // covered share in alpha
-    this.height = layers(pixels, 'r32float', STORAGE_BINDING)
     this.pipelines = pipelines
     this.shown = []
+    this.#makeTiles(TILE_PIXELS[0])
+  }
+
+  #makeTiles(pixels) {
+    for (const texture of Object.values(this.tiles ?? {})) texture.destroy()
+    this.mostPixels = pixels
+    this.seats = Math.max(1, Math.floor(ALL_PIXELS / pixels ** 2))
+    const { TEXTURE_BINDING, RENDER_ATTACHMENT, STORAGE_BINDING } = GPUTextureUsage
+    const layers = (size, format, usage) =>
+      this.device.createTexture({ size: [size, size, this.seats], format, usage: usage | TEXTURE_BINDING })
+    const fine = pixels * SUPERSAMPLE
+    this.tiles = {
+      albedo: layers(fine, 'rgba8unorm', RENDER_ATTACHMENT), // square-root encoded, roughness in alpha
+      normal: layers(fine, 'rgb10a2unorm', RENDER_ATTACHMENT),
+      depth: layers(fine, 'depth32float', RENDER_ATTACHMENT),
+      sunDepth: layers(SUN_PIXELS, 'depth32float', RENDER_ATTACHMENT),
+      colour: layers(pixels, 'rgba16float', STORAGE_BINDING), // covered share in alpha
+      height: layers(pixels, 'r32float', STORAGE_BINDING),
+    }
+    this.version++
   }
 
   // Uploads a mesh. `tint` multiplies its colours, `hair` draws single hairs on its cards.
@@ -92,10 +103,13 @@ export class ActorLayer {
 
   // Poses everyone and tells the GPU where their tiles lie.
   update(camera, time) {
+    const wanted = 2 * Math.ceil((TILE_METRES * camera.pixelsPerMetre) / 2)
+    const pixels = TILE_PIXELS.find((size) => size >= wanted) ?? TILE_PIXELS.at(-1)
+    if (pixels !== this.mostPixels) this.#makeTiles(pixels)
+    this.tilePixels = Math.min(pixels, wanted)
     this.shown = this.actors.slice(0, this.seats)
     const { infoData: info, place } = this
     new Uint32Array(info.buffer, 0, 1)[0] = this.shown.length
-    this.tilePixels = Math.min(this.mostPixels, 2 * Math.ceil((TILE_METRES * camera.pixelsPerMetre) / 2))
     info[1] = this.tilePixels
     this.shown.forEach((actor, i) => {
       const { position, heading, skeleton, motion, sizes } = actor
@@ -122,7 +136,7 @@ export class ActorLayer {
 
   // Draws each actor twice: as the camera sees it, and as the sun does for its shadow.
   draw(encoder, view, timestampWrites) {
-    const { device, pipelines } = this
+    const { device, pipelines, tiles } = this
     this.shown.forEach((actor, layer) => {
       const face = (texture) => texture.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1 })
       const depth = (texture) => ({
@@ -135,9 +149,12 @@ export class ActorLayer {
       const passes = [
         [
           pipelines.view,
-          { colorAttachments: [colour(this.albedo), colour(this.normal)], depthStencilAttachment: depth(this.depth) },
+          {
+            colorAttachments: [colour(tiles.albedo), colour(tiles.normal)],
+            depthStencilAttachment: depth(tiles.depth),
+          },
         ],
-        [pipelines.sun, { colorAttachments: [], depthStencilAttachment: depth(this.sunDepth) }],
+        [pipelines.sun, { colorAttachments: [], depthStencilAttachment: depth(tiles.sunDepth) }],
       ]
       for (const [pipeline, target] of passes) {
         const pass = encoder.beginRenderPass({
@@ -173,15 +190,19 @@ export class ActorLayer {
   }
 
   lightBindings() {
-    const tiles = [this.albedo, this.normal, this.depth, this.sunDepth, this.colour, this.height]
-    return [this.info, ...tiles.map((texture) => texture.createView({ dimension: '2d-array' }))]
+    const { albedo, normal, depth, sunDepth, colour, height } = this.tiles
+    return [this.info, ...[albedo, normal, depth, sunDepth, colour, height].map(allLayers)]
   }
 
-  destroy() {
-    const { joints, info, albedo, normal, depth, sunDepth, colour, height } = this
-    for (const resource of [joints, info, albedo, normal, depth, sunDepth, colour, height]) resource.destroy()
+  // What present.wgsl needs to lay the characters over the image.
+  presentBindings() {
+    const { colour, height, sunDepth } = this.tiles
+    return [this.info, ...[colour, height, sunDepth].map(allLayers)]
   }
 }
+
+// A single tile must still be seen as a list of them.
+const allLayers = (texture) => texture.createView({ dimension: '2d-array' })
 
 // `light` is the pipeline that lights the tiles, or a promise of it.
 export async function createActorPipelines(device, code, light) {

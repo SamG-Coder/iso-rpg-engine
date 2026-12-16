@@ -1,7 +1,6 @@
 // Changes how a hero looks. Changes may come faster than new clothes can be fetched, so they wait in
 // line, and the hero keeps the old look until the new one is complete.
-import { loadCharacter } from './character.js'
-import { buildOf } from './races.js'
+import { buildOf, loadCharacter } from './character.js'
 
 const SIZES = ['height', 'weight']
 
@@ -13,7 +12,7 @@ export class Wardrobe {
     Object.assign(this, { engine, walker, look })
   }
 
-  // `changes` holds any part of a look. A new era brings its usual clothes.
+  // `changes` holds any part of a look. Another race brings its own clothes.
   wear(changes) {
     const done = this.#pending.then(() => this.#change(changes))
     this.#pending = done.catch(() => {})
@@ -23,7 +22,7 @@ export class Wardrobe {
   async #change(changes) {
     const { actor } = this.walker
     const next = { ...this.look, ...changes }
-    if ('era' in changes && !('clothes' in changes)) delete next.clothes
+    if ('race' in changes && !('clothes' in changes)) delete next.clothes
     if (Object.keys(changes).every((key) => SIZES.includes(key))) {
       actor.sizes = actor.skeleton.sizesFor(buildOf(next))
     } else {

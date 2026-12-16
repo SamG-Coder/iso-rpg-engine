@@ -3,7 +3,7 @@
 // met for the first time takes more memory.
 import { BrickStore } from './bricks.js'
 import { CELLS, CHUNK, INSTANCE_FLOATS, MAX_INSTANCES, MAX_PARTS, PART_WORDS, TEXELS, WINDOW_CHUNKS } from './chunk.js'
-import { uploadImage } from './impostor.js'
+import { TEXELS_PER_METRE, uploadImage } from './impostor.js'
 
 const WINDOW = CHUNK * WINDOW_CHUNKS // metres
 const SLOTS = WINDOW_CHUNKS ** 2
@@ -13,6 +13,7 @@ export const MAX_SPECIES = 256
 const SPECIES_FLOATS = 8
 const INFO_FLOATS = 16
 const TALL = 2.2 // metres of card that can hide a person
+const CLOSE = 1.4 // screen pixels per texel of a usual card, from where on finer ones are used
 const DRY = { absorption: [0, 0, 0], tint: [0, 0, 0], reflectivity: 0, ripple: 0 }
 
 const wrap = (value) => ((value % WINDOW_CHUNKS) + WINDOW_CHUNKS) % WINDOW_CHUNKS
@@ -26,6 +27,7 @@ export class World {
   version = 0 // goes up with every change to what stands in the world
   #heights = new Float32Array(SIDE_TEXELS ** 2 * 2) // of the ground and of the water
   #cells = new Float32Array(SIDE_CELLS ** 2 * 4)
+  #isClose = false
 
   // `ground` lists up to eight soils, `water` says how all water looks. Where it is and how high it
   // stands comes with the chunks.
@@ -69,15 +71,34 @@ export class World {
 
   // --- Species ------------------------------------------------------------
 
-  // Returns what chunk.js has to know about a species in order to plant it.
-  addSpecies(name, { card, brick, followsGround }) {
-    const index = this.species.push({ name, card, solid: !!brick }) - 1
-    const { rect, depthRadius, texelsPerMetre } = card
-    const row = new Float32Array([...rect, depthRadius, texelsPerMetre, followsGround ? 1 : 0, 0])
-    this.device.queue.writeBuffer(this.speciesTable, index * row.byteLength, row)
+  // Returns what chunk.js has to know about a species in order to plant it. `closeCard` is a finer
+  // picture of it for when the camera is near.
+  addSpecies(name, { card, closeCard, brick, followsGround }) {
+    const index = this.species.push({ name, card, closeCard, followsGround, solid: !!brick }) - 1
+    this.#describe(index)
     if (!brick) return { index }
     const { min, voxel, size, filled } = brick
     return { index, brick: { min, voxel, size, filled, directory: this.bricks.add(brick) } }
+  }
+
+  // The card that a species shows at the present zoom.
+  cardOf(index) {
+    const { card, closeCard } = this.species[index]
+    return (this.#isClose && closeCard) || card
+  }
+
+  useCardsFor(pixelsPerMetre) {
+    const isClose = pixelsPerMetre > CLOSE * TEXELS_PER_METRE
+    if (isClose === this.#isClose) return
+    this.#isClose = isClose
+    this.species.forEach(({ closeCard }, index) => closeCard && this.#describe(index))
+  }
+
+  #describe(index) {
+    const { rect, depthRadius, texelsPerMetre } = this.cardOf(index)
+    const { followsGround } = this.species[index]
+    const row = new Float32Array([...rect, depthRadius, texelsPerMetre, followsGround ? 1 : 0, 0])
+    this.device.queue.writeBuffer(this.speciesTable, index * row.byteLength, row)
   }
 
   // --- Chunks -------------------------------------------------------------

@@ -23,6 +23,7 @@ export class Land {
 
   // `obstacles` holds x, z and radius of everything solid in a chunk, one after the other.
   add(i, j, obstacles) {
+    for (const [cell, owner] of this.#cells) if (owner.i === i && owner.j === j) this.#cells.delete(cell)
     for (let k = 0; k < obstacles.length; k += 3) {
       const [x, z, radius] = obstacles.subarray(k, k + 3)
       const cell = key(Math.floor(x / CELL), Math.floor(z / CELL))

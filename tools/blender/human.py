@@ -27,7 +27,7 @@ SAME_ANGLE = 2e-3  # radians, closer corners count as one
 # and trousers without boots. The first rule that fits a face wins.
 ZONES = [
     ('head', lambda p: p.z > 1.53 and p.x < 0.12),
-    ('neck', lambda p: p.z > 1.40 and p.x < 0.115),
+    ('neck', lambda p: p.z > 1.36 and p.x < 0.16),  # wide enough for any neckline
     ('hands', lambda p: (p - ELBOW).dot(WRIST - ELBOW) > 0.72 * (WRIST - ELBOW).length_squared and p.x > 0.3),
     ('arms', lambda p: p.x > 0.2 and p.z > 1.0),
     ('torso', lambda p: p.z > 0.9),

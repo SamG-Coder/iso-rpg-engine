@@ -57,9 +57,10 @@ fn shadeWorld(pixel: vec2i, colour: vec3f) -> vec3f {
 
 // How much of the world around a pixel stands in front of a height. Single leaves come out soft.
 fn inFront(pixel: vec2i, height: f32) -> f32 {
+  let spacing = 1 + i32(view.softness); // what is blurred has no sharp edge either
   var count = 0.0;
   for (var i = 0; i < 9; i++) {
-    count += select(0.0, 1.0, fromDepth(textureLoad(depthBuffer, pixel + vec2i(i % 3, i / 3) - 1, 0)) > height + 0.05);
+    count += select(0.0, 1.0, fromDepth(textureLoad(depthBuffer, pixel + (vec2i(i % 3, i / 3) - 1) * spacing, 0)) > height + 0.05);
   }
   return count / 9.0;
 }

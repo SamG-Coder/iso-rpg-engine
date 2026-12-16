@@ -13,11 +13,12 @@ const TILE = 8 // texels. Both keep in step with tile.wgsl
 const MOST_TILE_WORDS = 48
 const { TEXTURE_BINDING, RENDER_ATTACHMENT, COPY_DST } = GPUTextureUsage
 
+export const TEXELS_PER_METRE = 96 // of a usual card
+const MAX_CARD_SIZE = 2048 // texels
+
 export class ImpostorBaker {
-  constructor(device, { texelsPerMetre = 96, maxCardSize = 2048 } = {}) {
+  constructor(device) {
     this.device = device
-    this.texelsPerMetre = texelsPerMetre
-    this.maxCardSize = maxCardSize
     this.sampler = device.createSampler({
       addressModeU: 'repeat',
       addressModeV: 'repeat',
@@ -47,14 +48,24 @@ export class ImpostorBaker {
   }
 
   // `frame` comes from cardframe.js. `pause` is awaited between pieces of work, so that a game can
-  // go on drawing frames. Returns the card: its tiles, see tile.wgsl, and its measures.
-  async bake(parts, frame, pause = () => {}) {
+  // go on drawing frames. Returns a card for each of the wanted densities in texels per metre: its
+  // tiles, see tile.wgsl, and its measures.
+  async bake(parts, frame, densities = [TEXELS_PER_METRE], pause = () => {}) {
     await this.ready
+    const meshes = []
+    for (const part of parts) meshes.push(await this.upload(part, pause))
+    const cards = []
+    for (const density of densities) cards.push(await this.#bakeCard(meshes, frame, density, pause))
+    for (const mesh of meshes) mesh.destroy()
+    return cards
+  }
+
+  async #bakeCard(meshes, frame, density, pause) {
     const { device } = this
     const { depthRadius } = frame
     const rect = [...frame.rect]
     const extent = [rect[2] - rect[0], rect[3] - rect[1]]
-    const texelsPerMetre = Math.min(this.texelsPerMetre, this.maxCardSize / Math.max(...extent))
+    const texelsPerMetre = Math.min(density, MAX_CARD_SIZE / Math.max(...extent))
     const across = extent.map((metres) => Math.ceil((metres * texelsPerMetre) / TILE)) // whole tiles
     rect[2] = rect[0] + (across[0] * TILE) / texelsPerMetre
     rect[3] = rect[1] + (across[1] * TILE) / texelsPerMetre
@@ -72,8 +83,6 @@ export class ImpostorBaker {
     const directory = buffer(directoryWords * 4, STORAGE | COPY_SRC)
     const tiles = buffer(4 + directoryWords * MOST_TILE_WORDS * 4, STORAGE | COPY_SRC)
     const used = buffer(4, MAP_READ | COPY_DST)
-    const meshes = []
-    for (const part of parts) meshes.push(await this.upload(part, pause))
 
     for (let heading = 0; heading < HEADINGS; heading++) {
       const encoder = device.createCommandEncoder()
@@ -101,7 +110,7 @@ export class ImpostorBaker {
     encoder.copyBufferToBuffer(directory, 0, packed, 0, directory.size)
     encoder.copyBufferToBuffer(tiles, 4, packed, directory.size, tileBytes)
     device.queue.submit([encoder.finish()])
-    for (const resource of [colour, surface, depth, directory, tiles, used, ...meshes]) resource.destroy()
+    for (const resource of [colour, surface, depth, directory, tiles, used]) resource.destroy()
     return { tiles: packed, rect, depthRadius, texelsPerMetre, bytes }
   }
 

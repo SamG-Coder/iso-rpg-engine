@@ -47,7 +47,7 @@ Open http://localhost:5180.
 
 ![The map: thirteen regions, a river from the mountains to the sea, and the roads](docs/map.png)
 
-Nothing of the map is stored. Heights, water, soils, woods and fields are formulas of the position, and `node tools/map.mjs` draws them and checks that every place can be walked to. Thirteen regions have their own trees, plants, turf and lie of the land, and thirty places are known for something natural that is found nowhere else in such a form.
+Nothing of the map is stored. Heights, water, soils, woods and fields are formulas of the position, and `node tools/map.mjs` draws them and checks that every place can be walked to. Thirteen regions have their own trees, plants, turf and lie of the land, and thirty-one places are known for something natural that is found nowhere else in such a form.
 
 A window of 8 x 8 chunks follows the hero. Terrain, plants, the ray grid and the radiance cache all wrap around it: a spot lives at its position modulo the window, so moving on replaces one strip and never allocates. The cache stays at 25 MB however large the map is, and every cell remembers which place it holds, so old light cannot show up in a new place. Chunks are planted in workers and come in only when the whole strip is ready.
 
@@ -62,7 +62,7 @@ Seen without perspective, a flat leaf is an exact plane: its depth changes by th
 - There are no smaller copies for zooming out. Every pixel already averages 256 samples that are shifted by parts of a pixel, so it sees all the texels it covers.
 - The encoder (`encode.wgsl`) runs on the GPU while a species is baked. The decoder is a few lines in the card shader, and drawing takes as long as it did without compression.
 
-All 99 species of the map take 361 MB together, instead of about 3.6 GB. So none is ever thrown away or grown twice.
+All species of the map take 361 MB together, instead of about 3.6 GB. So none is ever thrown away or grown twice.
 
 ## Water
 
@@ -86,13 +86,13 @@ The edge of a shadow that a character throws on itself widens with the distance 
 
 ### Creating a hero
 
-![The first screen: race and gender on the left, the hero in the middle, looks on the right](docs/creation.jpg)
+![A Greek hero in the apple garden, with race and gender on the left and looks on the right](docs/creation.jpg)
 
-The game starts with the choice of race, gender, skin, hair, beard, outfit, height and build. The hero is remembered in the browser. With `?at=x,z` in the address the game skips this screen and starts at that place.
+The game starts in the world itself, seen through its own isometric camera. The hero stands in the Apple Garden by Stillmere, and the camera draws back when the game begins. The player chooses race, gender, skin, hair, beard, height and build. The hero is remembered in the browser. With `?at=x,z` in the address the game skips this and starts at that place.
 
-Humans, elves, dwarves and orcs share all models and motions. A race in `races.js` is a list of proportions, skin colours and a change to the shape of the head. `Skeleton.sizesFor` turns the proportions into lengths and widths of bones, and the hips follow the legs, so feet stay on the ground and strides fit.
+Greeks, Romans and the English each have clothes of their own for men and for women: chiton and peplos, tunica and stola, cote and kirtle. `races.js` lists them.
 
-`Engine.createPortrait` draws a character large on a canvas of its own with the same passes as in the world. The land loads behind this screen, and shader programs compile in the background, so the hero shows up after about two seconds.
+The garden grows first and shows up after about seven seconds, the rest of the land a few seconds later. Meanwhile the choices can already be made. While the menu is open, `Engine.softness` blurs the world a little and leaves the hero sharp. Plants of the garden have a second, finer card. The renderer changes to it when the camera is near, so leaves and blades of grass stay sharp. Characters are drawn into larger tiles the nearer the camera is, and fewer of them, so the memory stays the same.
 
 `tools/blender` builds the template with [BlenderCLI](https://github.com/SamG-Coder/BlenderCLI):
 
@@ -102,7 +102,7 @@ blender.exe tools/blender/rig.py docs/rig             # shows and tests the skel
 blender.exe tools/blender/sheet.py docs/walk          # the walk as a sheet of 60 frames
 ```
 
-The body is described by measured cross-sections in `form.py`. Clothes are that same shape, grown by the thickness of the cloth. Body, garments, hairstyles and beards are separate files on one skeleton, and skin and hair take any colour.
+The body is described by measured cross-sections in `form.py`. Clothes are that same shape, grown by the thickness of the cloth. Body, garments, hairstyles and beards are separate files on one skeleton, and skin and hair take any colour. Every dyed band of a garment is a formula of the position. The cloth is cut along it, so colours meet in clean lines.
 
 ## Controls
 

@@ -10,7 +10,7 @@ import { ROAD_WIDTH, roadDistance } from './roads.js'
 import { DRY, SHORE, fenLevel, waterAt } from './water.js'
 
 export const HALF = 2048 // metres from the centre of the map to its edge
-export const START = PLACES.shore.at
+export const START = PLACES.garden.at
 
 const BORDER = 190 // metres over which the height of one region turns into that of the next
 const BLEND = 60 // metres over which soil and the lie of the land do

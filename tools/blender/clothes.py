@@ -26,6 +26,7 @@ IRON = (0.32, 0.31, 0.30)
 BRASS = (0.48, 0.32, 0.10)
 
 DOWN_ARM = (WRIST - ELBOW).normalized()
+FOREARM = (WRIST - ELBOW).length
 LOW, HIGH = (0, -0.32, -0.02), (0.76, 0.34, 1.6)
 
 grain = lambda p, scale: 0.5 + 0.5 * noise.noise(Vector(p) * scale)
@@ -34,7 +35,7 @@ worn = lambda colour, p, scale=40, depth=0.3: [c * (1 - depth / 2 + depth * grai
 
 def in_sleeve(p):
     """How far along the lower arm a point is: 0 at the elbow, 1 at the wrist."""
-    return (Vector((abs(p.x), p.y, p.z)) - ELBOW).dot(DOWN_ARM) / (WRIST - ELBOW).length
+    return (Vector((abs(p.x), p.y, p.z)) - ELBOW).dot(DOWN_ARM) / FOREARM
 
 
 def open_up(mesh_object, removed):
@@ -51,6 +52,83 @@ def open_up(mesh_object, removed):
     mesh.free()
 
 
+def cut_along(mesh_object, areas, seam=0.0015):
+    """Splits faces along the edges of dyed areas, so that a dye ends in a clean line.
+
+    An area is a function of the place, above zero inside and measured roughly in metres. It gets an
+    edge loop on either side of its border.
+    """
+    mesh = bmesh.new()
+    mesh.from_mesh(mesh_object.data)
+    bmesh.ops.triangulate(mesh, faces=mesh.faces)
+    for area in areas:
+        for level in (-seam, seam):
+            cut_at(mesh, lambda p: area(p) - level)
+    mesh.to_mesh(mesh_object.data)
+    mesh.free()
+
+
+def cut_at(mesh, field, probe=0.006):
+    """Splits triangles where a function of the place is zero."""
+    value = {v: field(v.co) for v in mesh.verts}
+    ends = lambda edge: (value[edge.verts[0]], value[edge.verts[1]])
+    whole = lambda: bmesh.ops.triangulate(mesh, faces=[f for f in mesh.faces if len(f.verts) > 3])
+
+    # An edge may lead over a narrow area with both ends outside. It gets a point within.
+    edges = list(mesh.edges)
+    while edges:
+        added = []
+        for edge in edges:
+            first, last = ends(edge)
+            steps = int(edge.calc_length() / probe)
+            if first * last <= 0 or steps < 2:
+                continue
+            start, end = edge.verts
+            for step in range(1, steps):
+                inside = field(start.co.lerp(end.co, step / steps))
+                if inside * first < 0:
+                    point = bmesh.utils.edge_split(edge, start, step / steps)[1]
+                    value[point] = inside
+                    added.append(point)
+                    break
+        whole()
+        edges = list({edge for point in added for edge in point.link_edges})
+
+    def crossing(edge):
+        """The share of the way from the first point at which an edge meets the line."""
+        start, end = edge.verts
+        low, high = 0.0, 1.0
+        for _ in range(14):
+            middle = (low + high) / 2
+            same = field(start.co.lerp(end.co, middle)) * value[start] > 0
+            low, high = (middle, high) if same else (low, middle)
+        return low
+
+    # Points that are nearly on the line move there first. Cuts beside them would leave slivers.
+    for edge in mesh.edges:
+        first, last = ends(edge)
+        if first * last >= 0:
+            continue
+        at = crossing(edge)
+        if at < 0.06 or at > 0.94:
+            start, end = edge.verts
+            near = start if at < 0.5 else end
+            near.co = start.co.lerp(end.co, at)
+            value[near] = 0
+    border = [v for v in mesh.verts if value[v] == 0]
+    for edge in list(mesh.edges):
+        first, last = ends(edge)
+        if first * last < 0:
+            border.append(bmesh.utils.edge_split(edge, edge.verts[0], crossing(edge))[1])
+    bmesh.ops.connect_verts(mesh, verts=border)
+    whole()
+
+
+def dye_at(dyes, cloth, p):
+    """The colour of the first area that holds a point, or else that of the cloth."""
+    return next((colour for area, colour in dyes if area(p) > 0), cloth)
+
+
 def shape(mesh_object, moved):
     for vertex in mesh_object.data.vertices:
         vertex.co = moved(vertex.co.copy())
@@ -63,10 +141,11 @@ def thicken(mesh_object, thickness):
     bpy.ops.object.modifier_apply(modifier='thick')
 
 
-def finish(mesh_object, triangles, colour_at, roughness, thickness=0.005):
+def finish(mesh_object, triangles, colour_at, roughness, thickness=0.005, dyes=()):
     simplify(mesh_object, triangles)
     if thickness:
         thicken(mesh_object, thickness)
+    cut_along(mesh_object, [area for area, _ in dyes])
     paint(mesh_object, colour_at, roughness)
     mesh_object.data.shade_smooth()
     return mesh_object
@@ -105,15 +184,18 @@ def tunic():
         return Vector((p.x * (1 + 0.1 * fall * wave), (p.y - 0.005) * (1 + 0.10 * fall * (1 + wave)) + 0.005, p.z))
     shape(body, pleated)
 
+    side = lambda p: abs(p.x)
+    trim = [
+        (lambda p: hem + 0.029 - p.z, TRIM),
+        (lambda p: min(side(p) - 0.3, (in_sleeve(p) - 0.8) * FOREARM), TRIM),
+        (lambda p: min(p.z - neck(p) + 0.03, 0.118 - side(p)), TRIM),
+        (lambda p: min(-p.y - 0.1, 0.019 - side(p), p.z - 1.19 - side(p)), TRIM),
+    ]
+
     def cloth(p, _):
-        at_hem = p.z < hem + 0.029
-        at_cuff = abs(p.x) > 0.3 and in_sleeve(p) > 0.8
-        at_neck = p.z > neck(p) - 0.03 and abs(p.x) < 0.118
-        placket = p.y < -0.1 and abs(p.x) < 0.019 and p.z > 1.19 + abs(p.x)
-        if at_hem or at_cuff or at_neck or placket:
-            return worn(TRIM, p, 90, 0.45)
-        return worn(WOOL, p, 55, 0.35)
-    return finish(body, 10000, cloth, 0.88)
+        dye = dye_at(trim, WOOL, p)
+        return worn(dye, p, 90, 0.45) if dye == TRIM else worn(dye, p, 55, 0.35)
+    return finish(body, 10000, cloth, 0.88, dyes=trim)
 
 
 def hose():
@@ -187,7 +269,8 @@ def gloves():
     cuff = small('cuff', form.sweep(WRIST + DOWN_ARM * 0.02, ELBOW.lerp(WRIST, 0.4), 0.038, 0.066), ELBOW.lerp(WRIST, 0.7), (0.16, 0.12, 0.16), 0.007)
     open_up(cuff, lambda p: in_sleeve(p) < 0.5 or in_sleeve(p) > 1.04)
     finish(hands, 3000, lambda p, n: worn(LEATHER, p, 60, 0.5), 0.5, thickness=0)
-    finish(cuff, 600, lambda p, n: worn(WORN_LEATHER if in_sleeve(p) > 0.6 else TRIM, p, 50, 0.5), 0.55)
+    rim = [(lambda p: (0.6 - in_sleeve(p)) * FOREARM, TRIM)]
+    finish(cuff, 600, lambda p, n: worn(dye_at(rim, WORN_LEATHER, p), p, 50, 0.5), 0.55, dyes=rim)
     left = join('gloves', [hands, cuff])
     right = copy_of(left, 'right')
     for vertex in right.data.vertices:

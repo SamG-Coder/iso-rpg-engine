@@ -17,6 +17,7 @@ struct View {
   cutFeet: f32, cutMoved: f32, // ground height of who stands behind the cut, and whether it moves
   cut: vec4f, // a see-through circle: middle and radius in pixels, and how open it is
   cacheCorner: vec2f, // of the light cache, in whole cells
+  softness: f32, // radius in pixels by which everything but the characters is blurred
 }
 
 const WATER_NONE = 0.0; // no water on screen

@@ -158,13 +158,16 @@ export class Planter {
   #setFeatures(patch, place) {
     const [x0, z0] = patch.corner
     for (const { at, features } of placesNear(patch.corner, CHUNK)) {
-      features.forEach(({ species, count, scale, ring, ...where }, index) => {
+      features.forEach(({ species, scale, ring, ...where }, index) => {
+        const { count } = where
         const margin = ROADSIDE + (SPECIES[species].trunk ?? 0)
         const luck = randomiser(Math.floor(hash(at[0], at[1], 200 + index) * 2 ** 31))
         for (let k = 0; k < count; k++) {
-          const [x, z] = where.behind
-            ? behind(at, where.behind, margin)
-            : around(at, where, ring ? k / count : luck(), luck)
+          const [x, z] = where.spot
+            ? inClump(at, where, k, luck)
+            : where.behind
+              ? behind(at, where.behind, margin)
+              : around(at, where, ring ? k / count : luck(), luck)
           const own = randomiser(Math.floor(luck() * 2 ** 31))
           if (x < x0 || z < z0 || x >= x0 + CHUNK || z >= z0 + CHUNK) continue
           const { road, above } = patch.spotAt(x, z)
@@ -228,6 +231,14 @@ function around([x, z], { from, to }, direction, luck) {
   const turn = 2 * Math.PI * direction
   const far = Math.sqrt(from ** 2 + (to ** 2 - from ** 2) * luck())
   return [x + Math.sin(turn) * far, z + Math.cos(turn) * far]
+}
+
+// Plants of a clump fill its circle evenly, a little shaken.
+function inClump([x, z], { spot: [right, back], reach, count }, index, luck) {
+  const turn = 2.4 * index + luck()
+  const far = reach * Math.sqrt((index + luck()) / count)
+  const [u, v] = [right + Math.sin(turn) * far, back + Math.cos(turn) * far]
+  return [x + (u - v) * Math.SQRT1_2, z - (u + v) * Math.SQRT1_2]
 }
 
 // The nearest to straight up the screen that no road runs through.

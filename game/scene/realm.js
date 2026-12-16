@@ -1,13 +1,13 @@
 // Keeps the world around the hero loaded: first the species that grow there, then the chunks.
 import { CHUNK, WINDOW_CHUNKS } from '../../engine/chunk.js'
 import { makeGround } from '../../content/treegen.js'
-import { Flora } from './flora.js'
+import { Flora, SEEN_CLOSE } from './flora.js'
 import { GROUND } from './ground.js'
 import { Land } from './land.js'
 import { regionsAt } from './map.js'
 import { placesNear } from './places.js'
 import { REGIONS, REGION_NAMES } from './regions.js'
-import { FIELD_TURF } from './species.js'
+import { FIELD_TURF, SPECIES } from './species.js'
 
 const WORKERS = Math.max(1, Math.min(3, navigator.hardwareConcurrency - 2))
 const SLACK = 20 // metres the hero may stray from the middle of the window
@@ -51,21 +51,36 @@ export class Realm {
     this.flora = new Flora(engine, (species) => this.#workers.forEach((worker) => worker.postMessage({ species })))
   }
 
-  // Makes the soils and an empty world. Characters can be shown from here on.
-  async prepare() {
-    const ground = await Promise.all(Object.values(GROUND).map((recipe) => makeGround(recipe)))
-    await this.engine.setWorld({ ground, water: WATER })
+  // Makes the soils and an empty world for a place that will be entered next. What grows there starts
+  // to grow meanwhile, trees first because they take longest.
+  async prepare([x, z]) {
+    const names = [...this.#speciesOf(fourAround(x, z))].filter((name) => SEEN_CLOSE.has(name))
+    const isTree = (name) => SPECIES[name]?.kind === 'tree'
+    this.flora.sow(names.filter(isTree))
+    const ground = Promise.all(Object.values(GROUND).map((recipe) => makeGround(recipe)))
+    this.flora.sow(names)
+    await this.engine.setWorld({ ground: await ground, water: WATER })
   }
 
-  // Loads everything around a place from nothing. Leaves the screen free to draw meanwhile.
-  async enter([x, z], onProgress) {
+  // Loads everything around a place from nothing and leaves the screen free to draw meanwhile. With
+  // `onGlimpse`, what grows right there comes first, and the place can be shown long before the rest.
+  async enter([x, z], onProgress, onGlimpse) {
     const origin = originFor(x, z)
-    const names = this.#speciesOf(windowAt(origin, 1))
-    const steps = names.size + WINDOW_CHUNKS ** 2
+    const names = [...this.#speciesOf(windowAt(origin, 1))]
+    const first = onGlimpse ? names.filter((name) => SEEN_CLOSE.has(name)) : []
+    first.sort((a, b) => (SPECIES[a]?.kind === 'tree') - (SPECIES[b]?.kind === 'tree')) // they take longest
+    const steps = names.length + WINDOW_CHUNKS ** 2
     let done = 0
-    const advance = (label) => onProgress(++done / steps, label)
-    await Promise.all([...names].map((name) => this.flora.need([name], nextFrame).then(() => advance(name))))
-    await this.#moveTo(origin, () => advance('land'))
+    const advance = () => onProgress(++done / steps)
+    const grow = (list) => Promise.all(list.map((name) => this.flora.need([name], nextFrame).then(advance)))
+    const [near, rest] = [first, names.filter((name) => !first.includes(name))].map(grow)
+    if (onGlimpse) {
+      await near
+      await this.#bring(origin, fourAround(x, z))
+      onGlimpse()
+    }
+    await Promise.all([near, rest])
+    await this.#bring(origin, windowAt(origin, 0), advance)
   }
 
   // Call this every frame with the place of the hero.
@@ -92,12 +107,15 @@ export class Realm {
   }
 
   // The window moves only once all its new chunks are there, so nothing half-built is ever seen.
-  async #moveTo(origin, onChunk = () => {}) {
-    const { world } = this.engine
-    const missing = windowAt(origin, 0).filter(([i, j]) => !world.holds(i, j))
+  async #moveTo(origin) {
+    const missing = windowAt(origin, 0).filter(([i, j]) => !this.engine.world.holds(i, j))
     await this.flora.need(this.#speciesOf(missing.flatMap(([i, j]) => windowAround(i, j))), nextFrame)
+    await this.#bring(origin, missing)
+  }
+
+  async #bring(origin, chunks, onChunk = () => {}) {
     const arrivals = await Promise.all(
-      missing.map(async ([i, j]) => {
+      chunks.map(async ([i, j]) => {
         const chunk = await this.#build(i, j)
         onChunk()
         return chunk
@@ -105,7 +123,7 @@ export class Realm {
     )
     this.land.forget(origin)
     for (const { i, j, obstacles } of arrivals) this.land.add(i, j, obstacles)
-    world.show(origin, arrivals)
+    this.engine.world.show(origin, arrivals)
   }
 
   // Neighbours go to the same worker, because they share much of their planting.
@@ -157,6 +175,12 @@ const originFor = (...place) => place.map((metres) => Math.round(metres / CHUNK)
 function windowAt([left, back], border) {
   const side = WINDOW_CHUNKS + 2 * border
   return Array.from({ length: side ** 2 }, (_, k) => [left - border + (k % side), back - border + Math.floor(k / side)])
+}
+
+// The four chunks that meet closest to a place.
+const fourAround = (...place) => {
+  const [i, j] = place.map((metres) => Math.round(metres / CHUNK))
+  return [i - 1, i].flatMap((column) => [j - 1, j].map((row) => [column, row]))
 }
 
 const windowAround = (i, j) => Array.from({ length: 9 }, (_, k) => [i - 1 + (k % 3), j - 1 + Math.floor(k / 3)])

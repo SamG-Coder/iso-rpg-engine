@@ -1,18 +1,13 @@
-// The first screen: choose a race, a gender and a look, and give the hero a name.
+// The first screen: choose a race, a gender and a look, and give the hero a name. The hero stands in
+// the world behind it, see closeup.js.
 //
 // Every choice is a row that can be reached with the mouse, the keyboard, a controller or a finger.
 // Rows know how to step to the next value, so all devices end up in the same place.
-import { DEFAULT_LOOK, HAIR } from '../../characters/character.js'
+import { DEFAULT_LOOK, HAIR, SKIN } from '../../characters/character.js'
 import { RACES } from '../../characters/races.js'
 import './creation.css'
 
 const SAVED = 'hero' // where the last hero is kept in this browser
-const NAMES = {
-  human: { male: ['Aldric', 'Tobin', 'Edric', 'Rowan'], female: ['Rowena', 'Maren', 'Isolde', 'Elswyth'] },
-  elf: { male: ['Faelar', 'Thalion', 'Sorrel', 'Elandor'], female: ['Ilyndra', 'Nimue', 'Caelis', 'Saelith'] },
-  dwarf: { male: ['Brannoc', 'Durgan', 'Orrin', 'Balder'], female: ['Hilda', 'Magda', 'Sigrun', 'Dagna'] },
-  orc: { male: ['Gorrak', 'Throg', 'Brakka', 'Urzog'], female: ['Ushka', 'Morgha', 'Yazra', 'Grisha'] },
-}
 const GENDERS = { male: 'Male', female: 'Female' }
 const HAIRSTYLES = {
   male: {
@@ -37,12 +32,14 @@ const BEARDS = {
   'beard-goatee': 'Goatee',
   'beard-moustache': 'Moustache',
 }
-const OUTFITS = { none: 'Traveller', greek: 'Greek', roman: 'Roman', medieval: 'Medieval' }
 const SLIDERS = { height: { low: 0.93, high: 1.07 }, weight: { low: 0.88, high: 1.16 } }
 const STEP = 0.1 // of a slider, for keys and buttons
+const ON_THE_FACE = ['skin', 'hairstyle', 'hair', 'beard'] // rows for which the camera comes nearer
+const ZOOM = { min: 0.58, max: 1.8 }
+const FADE = 900 // milliseconds in which the screen gives way to the game
 
 const pick = (list) => list[Math.floor(Math.random() * list.length)]
-const nameFor = ({ race, body }) => pick(NAMES[race][body])
+const nameFor = ({ race, body }) => pick(RACES[race].names[body])
 const orNull = (value) => (value === 'none' ? null : value)
 const colour = (rgb) => `rgb(${rgb.map((share) => Math.round(255 * Math.min(1, share * 1.25) ** 0.4545)).join(' ')})`
 
@@ -60,7 +57,7 @@ function element(tag, props = {}, ...children) {
 export function savedHero() {
   try {
     const { name, look } = JSON.parse(localStorage.getItem(SAVED))
-    const known = look.skin in RACES[look.race].skin && look.hair in HAIR && look.body in GENDERS
+    const known = look.race in RACES && look.body in GENDERS && look.skin in SKIN && look.hair in HAIR
     return known ? { name: String(name), look } : {}
   } catch {
     return {} // nothing saved, or storage is switched off
@@ -68,17 +65,16 @@ export function savedHero() {
 }
 
 export class CreationScreen {
+  heading = 0.3 // how far the hero is turned from the camera, in radians
+  zoom = 1 // of the view, as the player wishes
+  freeArea = null // the part of the window that nothing covers
+  onChange = () => {} // gets the parts of the look that changed
   #rows = []
   #done
-  #figure = null
-  #held = null
-
-  onChange = () => {} // gets the parts of the look that changed
 
   constructor() {
     const { name, look } = savedHero()
     this.look = { ...DEFAULT_LOOK, ...look }
-    this.canvas = element('canvas', { className: 'figure' })
     this.name = element('input', {
       className: 'name',
       maxLength: 16,
@@ -89,40 +85,41 @@ export class CreationScreen {
     })
     this.story = element('p', { className: 'story' })
     this.progress = element('i')
-    this.status = element('span', { role: 'status' })
+    this.status = element('span', { role: 'status' }, 'Growing the garden')
     this.begin = element('button', { className: 'begin', disabled: true, onclick: () => this.#finish() }, 'Begin')
-    const random = element('button', { className: 'quiet', onclick: () => this.#shuffle() }, 'Randomise')
-    const turn = (way, label, glyph) =>
-      element('button', { className: 'turn', ariaLabel: label, onclick: () => this.#turn(way * 0.6) }, glyph)
+    const button = (className, label, onclick, ...content) =>
+      element('button', { className, ariaLabel: label, title: label, onclick }, ...content)
 
-    this.options = element('section', { className: 'panel options' })
-    this.races = element('section', { className: 'panel races' })
+    this.stage = element('div', { className: 'stage' })
+    this.people = element('section', { className: 'people' })
+    this.options = element('section', { className: 'options' })
     this.root = element(
       'main',
       { className: 'creation' },
-      element('header', {}, element('h1', {}, 'Create your hero')),
-      this.races,
-      element(
-        'section',
-        { className: 'stage' },
-        this.canvas,
-        element('div', { className: 'plinth' }, turn(-1, 'Turn left', '↺'), this.name, turn(1, 'Turn right', '↻')),
-      ),
-      this.options,
+      this.stage,
+      element('div', { className: 'choices' }, this.people, this.options),
       element(
         'footer',
         {},
-        random,
-        element('div', { className: 'loading' }, element('div', { className: 'bar' }, this.progress), this.status),
+        button('quiet', 'Random hero', () => this.#shuffle(), 'Random'),
+        element(
+          'div',
+          { className: 'plate' },
+          button('turn', 'Turn left', () => this.turn(-1), '↺'),
+          this.name,
+          button('turn', 'Turn right', () => this.turn(1), '↻'),
+        ),
         this.begin,
       ),
+      element('div', { className: 'loading' }, element('div', { className: 'bar' }, this.progress), this.status),
     )
-    this.#attachTurning()
+    this.#attachStage()
     this.#fill()
     document.body.append(this.root)
     // Before the game hears them, and wherever the focus is.
     addEventListener('keydown', this.#onKey, { capture: true })
-    this.#focusRow(0)
+    new ResizeObserver(() => (this.freeArea = this.stage.getBoundingClientRect())).observe(this.stage)
+    this.freeArea = this.stage.getBoundingClientRect()
     this.finished = new Promise((resolve) => (this.#done = resolve))
   }
 
@@ -135,29 +132,19 @@ export class CreationScreen {
     const words = (names) => Object.fromEntries(Object.entries(names).map(([key, title]) => [key, { title }]))
     this.story.textContent = RACES[race].story
     this.#rows = []
-    this.races.replaceChildren(
-      this.#group(
-        'Race',
-        'race',
-        words(Object.fromEntries(Object.entries(RACES).map(([key, { title }]) => [key, title]))),
-        'tall',
-      ),
+    this.people.replaceChildren(
+      this.#group('Race', 'race', RACES, 'tall'),
       this.story,
       this.#group('Gender', 'body', words(GENDERS), 'wide'),
     )
     this.options.replaceChildren(
-      this.#group('Skin', 'skin', swatches(RACES[race].skin), 'swatches'),
+      this.#group('Skin', 'skin', swatches(SKIN), 'swatches'),
       this.#stepper('Hair', 'hairstyle', HAIRSTYLES[body]),
       this.#group('Hair colour', 'hair', swatches(HAIR), 'swatches'),
-      ...(this.#mayHaveBeard() ? [this.#stepper('Beard', 'beard', BEARDS)] : []),
-      this.#stepper('Outfit', 'era', OUTFITS),
+      ...(body === 'male' ? [this.#stepper('Beard', 'beard', BEARDS)] : []),
       this.#slider('Height', 'height'),
       this.#slider('Build', 'weight'),
     )
-  }
-
-  #mayHaveBeard() {
-    return this.look.body === 'male' || this.look.race === 'dwarf'
   }
 
   #row(label, key, control, step) {
@@ -235,15 +222,10 @@ export class CreationScreen {
 
   #set(changes, redraw = true) {
     const next = { ...changes }
-    const { race, body } = this.look
-    const nameIsOurs = NAMES[race][body].includes(this.name.value)
-    if (changes.race && changes.race !== race) {
-      const skins = Object.keys(RACES[changes.race].skin)
-      next.skin = skins[Math.max(0, Object.keys(RACES[race].skin).indexOf(this.look.skin))]
-    }
+    const nameIsOurs = this.#nameIsOurs
+    if (next.body === 'female') next.beard = null
     Object.assign(this.look, next)
-    if (nameIsOurs && (race !== this.look.race || body !== this.look.body)) this.name.value = nameFor(this.look)
-    if (!this.#mayHaveBeard() && this.look.beard) this.look.beard = next.beard = null
+    if (nameIsOurs && ('race' in next || 'body' in next)) this.name.value = nameFor(this.look)
     if (redraw) this.#redraw()
     this.onChange(next)
   }
@@ -262,14 +244,14 @@ export class CreationScreen {
     })
   }
 
-  #focusRow(index) {
-    const controls = this.#controls(index)
-    ;(controls.find((control) => control.ariaPressed === 'true') ?? controls[0]).focus({ preventScroll: true })
-  }
-
   #controls(index) {
     const { control } = this.#rows[index]
     return control.matches('input') ? [control] : [...control.querySelectorAll('button')]
+  }
+
+  // Whether the name was picked here and not typed by the player, who would want to keep it.
+  get #nameIsOurs() {
+    return Object.values(RACES).some(({ names }) => Object.values(names).flat().includes(this.name.value))
   }
 
   #shuffle() {
@@ -278,16 +260,14 @@ export class CreationScreen {
     const [tall, heavy] = ['height', 'weight'].map(
       (key) => SLIDERS[key].low + (SLIDERS[key].high - SLIDERS[key].low) * Math.random(),
     )
-    const bearded = body === 'male' || race === 'dwarf'
     this.look = {
       ...{ race, body, height: tall, weight: heavy },
-      skin: pick(Object.keys(RACES[race].skin)),
+      skin: pick(Object.keys(SKIN)),
       hair: pick(Object.keys(HAIR)),
       hairstyle: orNull(pick(Object.keys(HAIRSTYLES[body]))),
-      beard: bearded ? orNull(pick(Object.keys(BEARDS))) : null,
-      era: orNull(pick(Object.keys(OUTFITS))),
+      beard: body === 'male' ? orNull(pick(Object.keys(BEARDS))) : null,
     }
-    this.name.value = nameFor(this.look)
+    if (this.#nameIsOurs) this.name.value = nameFor(this.look)
     this.#redraw()
     this.onChange({ ...this.look })
   }
@@ -299,7 +279,7 @@ export class CreationScreen {
     const stops = [
       ...this.#rows.map(({ row }) => row),
       this.name,
-      ...this.root.querySelectorAll('footer button:enabled'),
+      ...this.root.querySelectorAll('.quiet, .begin:enabled'),
     ]
     const now = stops.findIndex((stop) => stop.contains(document.activeElement))
     const next = stops[(now + way + stops.length) % stops.length]
@@ -335,50 +315,70 @@ export class CreationScreen {
     event.preventDefault()
   }
 
-  // Dragging the figure turns it.
-  #attachTurning() {
-    const { canvas } = this
-    canvas.onpointerdown = (event) => {
-      canvas.setPointerCapture(event.pointerId)
-      this.#held = event.clientX
+  listen(input) {
+    const whileOpen = (act) => (event) => this.root.isConnected && act(event.detail)
+    input.addEventListener(
+      'focus',
+      whileOpen((way) => this.move(way)),
+    )
+    input.addEventListener(
+      'change',
+      whileOpen((way) => this.change(way)),
+    )
+    input.addEventListener(
+      'confirm',
+      whileOpen(() => this.confirm()),
+    )
+    input.addEventListener(
+      'turn',
+      whileOpen((way) => this.turn(way)),
+    )
+    input.addEventListener(
+      'zoom',
+      whileOpen((by) => this.#zoomBy(by)),
+    )
+  }
+
+  turn(way) {
+    this.heading += way * 0.6
+  }
+
+  #zoomBy(factor) {
+    this.zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, this.zoom * factor))
+  }
+
+  // Dragging turns the hero, the wheel brings the camera nearer.
+  #attachStage() {
+    const { stage } = this
+    let held = null
+    stage.onpointerdown = (event) => {
+      stage.setPointerCapture(event.pointerId)
+      held = event.clientX
     }
-    canvas.onpointermove = (event) => {
-      if (this.#held === null) return
-      this.#turn((event.clientX - this.#held) * 0.011)
-      this.#held = event.clientX
+    stage.onpointermove = (event) => {
+      if (held === null) return
+      this.heading += (event.clientX - held) * 0.011
+      held = event.clientX
     }
-    canvas.onpointerup = canvas.onpointercancel = () => (this.#held = null)
+    stage.onpointerup = stage.onpointercancel = () => (held = null)
+    stage.addEventListener('wheel', ({ deltaY }) => this.#zoomBy(Math.exp(deltaY * 0.001)), { passive: true })
   }
 
-  #wish = 0.35 // where the figure is turned to, in radians
-  #turn(by) {
-    this.#wish += by
-  }
-
-  // --- The figure -----------------------------------------------------------
-
-  // `portrait` comes from Engine.createPortrait.
-  show(portrait) {
-    this.#figure = portrait
-    portrait.figure.heading = this.#wish
-    this.root.classList.add('ready')
-  }
-
-  // Call once per frame.
-  update(seconds, time) {
-    if (!this.#figure) return
-    const { figure } = this.#figure
-    figure.heading += (this.#wish - figure.heading) * (1 - Math.exp(-9 * seconds))
-    const clip = this.look.body === 'female' ? 'idle-female' : 'idle'
-    figure.motion = [{ clip, phase: (time / 4) % 1, weight: 1 }]
-    this.#figure.render(time)
+  // Whether the player is choosing something that is best seen from near.
+  get showsFace() {
+    return this.#rows.some(({ key, row }) => ON_THE_FACE.includes(key) && row.contains(document.activeElement))
   }
 
   // --- Loading and leaving --------------------------------------------------
 
-  report(share, label) {
+  // Call when the hero can be seen.
+  open() {
+    this.root.classList.add('open')
+    this.status.textContent = 'Growing the land'
+  }
+
+  report(share) {
     this.progress.style.width = `${share * 100}%`
-    this.status.textContent = share < 1 ? label : ''
     if (share < 1) return
     this.begin.disabled = false
     this.root.classList.add('loaded')
@@ -397,14 +397,9 @@ export class CreationScreen {
     } catch {
       // The game goes on without remembering the hero.
     }
-    this.root.classList.add('leaving')
-    this.#done({ name, look: this.look })
-  }
-
-  remove() {
     removeEventListener('keydown', this.#onKey, { capture: true })
-    this.#figure?.destroy()
-    this.#figure = null
-    this.root.remove()
+    this.root.classList.add('leaving')
+    setTimeout(() => this.root.remove(), FADE)
+    this.#done({ name, look: this.look })
   }
 }

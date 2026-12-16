@@ -10,8 +10,9 @@ const folder = process.argv[2]
 if (!folder) throw Error('Specify an output directory for the period samples')
 mkdirSync(folder, { recursive: true })
 const fps = 60
-const origin = compose([0, 0, 0], [0, 0, 0, 1])
-const styles = { greek: 'hair-cropped', roman: 'hair-curly', medieval: 'hair-tied' }
+const origin = new Float32Array(16)
+compose(origin, 0, [0, 0, 0], 0, [0, 0, 0, 1], 0)
+const styles = { greek: 'hair-cropped', roman: 'hair-curly', english: 'hair-tied' }
 
 function sample({ skeleton, motions }, clip) {
   const { seconds, speed } = motions[clip]
@@ -39,9 +40,9 @@ try {
   const { loadCharacter } = await vite.ssrLoadModule('/game/characters/character.js')
   const { bodies } = JSON.parse(readFileSync('game/assets/hero/parts.json', 'utf8'))
   for (const [body, { outfits }] of Object.entries(bodies)) {
-    for (const [era, { model }] of Object.entries(outfits)) {
-      const beard = body === 'male' && era !== 'roman' ? 'beard-short' : null
-      const actor = await loadCharacter({ body, era, hairstyle: styles[era], beard })
+    for (const [race, { model }] of Object.entries(outfits)) {
+      const beard = body === 'male' && race !== 'roman' ? 'beard-short' : null
+      const actor = await loadCharacter({ body, race, hairstyle: styles[race], beard })
       const parts = actor.parts.map(({ mesh, ...settings }, index) => {
         const file = model + '-' + index
         writeFileSync(join(folder, file + '.v'), new Uint8Array(mesh.vertices))

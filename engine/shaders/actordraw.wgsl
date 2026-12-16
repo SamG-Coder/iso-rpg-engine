@@ -115,7 +115,7 @@ fn seenByCamera(v: Vertex) -> Drawn {
 fn seenBySun(v: Vertex) -> Drawn {
   var out = posed(v);
   let place = sunPlace(actors.tiles[v.actor], out.point);
-  out.clip = vec4f(place.xy * vec2f(1.0, -1.0), 0.5 - place.z / SUN_RANGE, 1.0);
+  out.clip = vec4f(place.xy, 0.5 - place.z / SUN_RANGE, 1.0);
   return out;
 }
 
@@ -139,10 +139,27 @@ struct Seen {
   @location(1) normal: vec4f,
 }
 
-// Filter out yarn finer than one sample instead of letting it shimmer as we zoom.
+// How visible a pattern is when its threads are this many samples wide. Finer ones would shimmer.
+fn visible(width: vec2f) -> f32 {
+  let coarse = 1.0 - smoothstep(vec2f(0.16), vec2f(0.62), width);
+  return coarse.x * coarse.y;
+}
+
+// Threads that pass over and under each other, from -1 to 1.
 fn weave(uv: vec2f, width: vec2f) -> f32 {
   let thread = 1.0 - 4.0 * abs(fract(uv) - 0.5);
-  return dot(thread, 1.0 - smoothstep(vec2f(0.16), vec2f(0.62), width));
+  let over = select(1.0, -1.0, (i32(floor(uv.x)) + i32(floor(uv.y))) % 2 == 0);
+  return over * (thread.x - thread.y) * 0.5 * visible(width);
+}
+
+// Uneven yarn, dye and wear: smooth noise from -1 to 1.
+fn mottle(uv: vec2f, width: vec2f) -> f32 {
+  let cell = floor(uv);
+  let f = smoothstep(vec2f(0.0), vec2f(1.0), uv - cell);
+  let row = vec2f(cell.y, cell.y + 1.0) * 4099.0 + cell.x + 1e6;
+  let low = mix(luck(row.x).x, luck(row.x + 1.0).x, f.x);
+  let high = mix(luck(row.y).x, luck(row.y + 1.0).x, f.x);
+  return (mix(low, high, f.y) * 2.0 - 1.0) * visible(width);
 }
 
 @fragment
@@ -174,14 +191,17 @@ fn drawActor(in: Drawn) -> Seen {
   } else if (material == 0u) {
     roughness *= 127.0 / 255.0;
   } else if (material == CLOTH) {
-    let yarn = weave(uv * 86.0, width * 86.0);
-    let dye = weave(uv * vec2f(17.0, 35.0), width * vec2f(17.0, 35.0));
-    colour *= 1.0 + 0.105 * yarn + 0.045 * dye;
+    // Wool yarn of about two millimetres, spun and dyed by hand.
+    let yarn = weave(uv * 520.0, width * 520.0);
+    let slub = mottle(uv * vec2f(40.0, 300.0), width * vec2f(40.0, 300.0));
+    let dye = mottle(uv * 19.0, width * 19.0) + 0.6 * mottle(uv * 47.0, width * 47.0);
+    colour *= 1.0 + 0.16 * yarn + 0.09 * slub + 0.07 * dye;
     roughness = clamp(roughness + 0.06 * yarn, 0.72, 1.0);
   } else if (material == LEATHER) {
-    let grain = weave(uv * vec2f(64.0, 25.0), width * vec2f(64.0, 25.0));
-    colour *= 1.0 + grain * 0.09;
-    roughness = clamp(roughness - 0.10 + grain * 0.09, 0.31, 0.68);
+    let grain = mottle(uv * 260.0, width * 260.0);
+    let wear = mottle(uv * 31.0, width * 31.0);
+    colour *= 1.0 + 0.1 * grain + 0.12 * wear;
+    roughness = clamp(roughness - 0.1 + 0.07 * grain + 0.05 * wear, 0.31, 0.68);
   }
   return Seen(vec4f(sqrt(colour), roughness), vec4f(normal * 0.5 + 0.5, f32(material) / 3.0));
 }

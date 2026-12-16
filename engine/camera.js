@@ -7,10 +7,10 @@ export const ELEVATION = Math.atan(Math.SQRT1_2) // true isometric, 35.26 degree
 
 export const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
-export function viewBasis(heading, elevation = ELEVATION) {
+export function viewBasis(heading) {
   const turn = (heading / HEADINGS) * 2 * Math.PI
   const [sin, cos] = [Math.sin(turn), Math.cos(turn)]
-  const [rise, run] = [Math.sin(elevation), Math.cos(elevation)]
+  const [rise, run] = [Math.sin(ELEVATION), Math.cos(ELEVATION)]
   return {
     right: [cos, 0, -sin],
     up: [-sin * rise, run, -cos * rise],
