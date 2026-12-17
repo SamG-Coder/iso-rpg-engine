@@ -195,19 +195,131 @@ struct Rigid {
   @location(0) colour: vec3f,
   @location(1) normal: vec3f,
   @location(2) height: f32,
+  @location(3) local: vec4f,
+  @location(4) @interpolate(flat) finish: u32,
+  @location(5) @interpolate(flat) tangent: vec3f,
 }
 
 @vertex
 fn rigidVertex(
   @location(0) position: vec3f, @location(1) normal: vec4f, @location(2) colour: vec4f,
+  @location(3) uv: vec2f,
   @location(6) x: vec4f, @location(7) y: vec4f, @location(8) z: vec4f, @location(9) origin: vec4f,
 ) -> Rigid {
   let basis = mat3x3f(x.xyz, y.xyz, z.xyz);
   let point = basis * position + origin.xyz;
-  return Rigid(clipPosition(point), sqrt(colour.rgb), basis * normal.xyz, dot(point - view.focus, view.toEye));
+  let finish = u32(round(uv.x));
+  // On a pitched roof the tile courses follow the ridge.
+  let swapAxes = select(abs(normal.x) > 0.65, abs(normal.x) > abs(normal.z), finish == 3u);
+  let along = select(x.xyz, z.xyz, swapAxes);
+  return Rigid(clipPosition(point), sqrt(colour.rgb), basis * normal.xyz,
+               dot(point - view.focus, view.toEye), vec4f(position, f32(swapAxes)), finish, along);
+}
+
+// Surface coordinates remain fixed to the building through camera turns.
+fn fleck(p: vec2f) -> f32 {
+  let cell = bitcast<vec2u>(vec2i(floor(p)));
+  return f32(scramble(cell.x ^ scramble(cell.y)) >> 8u) / 16777216.0;
+}
+
+fn grain(p: vec2f) -> f32 {
+  let f = smoothstep(vec2f(0.0), vec2f(1.0), fract(p));
+  return mix(mix(fleck(p), fleck(p + vec2f(1, 0)), f.x),
+             mix(fleck(p + vec2f(0, 1)), fleck(p + 1.0), f.x), f.y) - 0.5;
+}
+
+// A meander border in dark basalt and ochre tesserae follows the forum steps.
+fn forumBorder(p: vec2f, stone: vec3f) -> vec3f {
+  let edge = vec2f(29.0, 8.5) - abs(p);
+  let inset = min(edge.x, edge.y);
+  if (inset < 0.18 || inset > 1.02) { return stone; }
+  let along = select(p.x, p.y, edge.x < edge.y);
+  let pieces = vec2f(along, inset - 0.18) / 0.04;
+  let uv = floor(pieces);
+  let x = u32(uv.x - 18.0 * floor(uv.x / 18.0));
+  let y = u32(uv.y);
+  let key = (y >= 4u && y <= 5u && x < 16u) ||
+            (y >= 4u && y <= 16u && x < 2u) ||
+            (y >= 15u && y <= 16u && (x < 11u || x >= 14u)) ||
+            (x >= 14u && x < 16u && y >= 4u && y <= 16u) ||
+            (y >= 9u && y <= 15u && x >= 9u && x < 11u) ||
+            (y >= 9u && y <= 10u && x >= 5u && x < 11u);
+  let pigment = select(vec3f(0.98, 0.89, 0.68), vec3f(0.34, 0.31, 0.28), key || y == 2u || y == 18u);
+  let border = select(pigment, vec3f(0.71, 0.38, 0.24), y == 0u || y == 20u);
+  return stone * border * (0.9 + 0.2 * fleck(uv));
 }
 
 @fragment
 fn rigidFragment(in: Rigid) -> Pixel {
-  return Pixel(vec4f(in.colour, 0.0), vec4f(normalize(in.normal), in.height));
+  var normal = normalize(in.normal);
+  if (in.finish == 0u) {
+    return Pixel(vec4f(in.colour, 0.0), vec4f(normal, in.height));
+  }
+  if (view.cut.w > 0.0 && in.finish != 5u && in.finish != 8u) {
+    seed = scramble(u32(in.clip.x) + scramble(u32(in.clip.y) + scramble(u32(view.frame))));
+    if (random() < openingAt(in.clip.xy, in.height)) { discard; }
+  }
+
+  let horizontal = abs(normal.y) > 0.64;
+  let side = in.local.w > 0.5;
+  let roof = in.finish == 3u;
+  let top = select(in.local.xz, in.local.zx, roof && side);
+  let p = select(vec2f(select(in.local.x, in.local.z, side), in.local.y), top, horizontal);
+  let detail = smoothstep(7.0, 47.0, view.pixelsPerMetre);
+  let fine = grain(p * 42.0) * detail;
+  let mottling = grain(p * 2.7) + grain(p * 9.0) * 0.6;
+  var colour = in.colour * (1.0 + 0.085 * mottling + 0.14 * fine);
+  let tangent = normalize(in.tangent - dot(normal, in.tangent) * normal);
+  let across = cross(normal, tangent);
+  if (in.finish == 2u || in.finish == 5u || in.finish == 8u) {
+    // Staggered travertine, with a sliver of bevel on either side of a joint.
+    let road = in.finish != 2u;
+    let size = select(vec2f(0.62, 0.31), vec2f(0.87, 0.56), road);
+    var q = p / size;
+    q.x += floor(q.y) * 0.5 + 0.2 * fleck(vec2f(0.0, floor(q.y)));
+    q += vec2f(fine, grain(p * 23.0)) * 0.028;
+    let block = fleck(q);
+    let joint = (0.5 - abs(fract(q) - 0.5)) * size;
+    let seam = min(joint.x, joint.y) + fine * 0.012;
+    let bevel = sign(fract(q) - 0.5) * (1.0 - smoothstep(vec2f(0.0), vec2f(0.029), joint));
+    normal = normalize(normal + (tangent * bevel.x + across * bevel.y) * 0.22 * detail);
+    colour *= (0.91 + block * 0.18) * (1.0 - (0.13 + 0.22 * detail) * (1.0 - smoothstep(0.0, 0.019, seam)));
+    if (road) {
+      let weather = grain(p * 0.36) + 0.45 * mottling + fine;
+      let dust = smoothstep(-0.6, 0.8, weather);
+      colour *= mix(vec3f(0.69, 0.63, 0.57), vec3f(1.07, 1.04, 1.0), dust);
+      normal = normalize(normal + detail * vec3f(fine, 0.0, mottling) * 0.19);
+      // Paired shallow ruts along the two carriageways.
+      let rut = min(abs(abs(p.y) - 0.72), abs(abs(p.x) - 0.72));
+      colour *= 0.91 + 0.09 * smoothstep(0.0, 0.12, rut + fine * 0.03);
+      let gutter = min(abs(abs(p.x) - 3.15), abs(abs(p.y) - 3.15));
+      if (gutter < 0.16 && min(abs(p.x), abs(p.y)) > 2.99) {
+        colour *= vec3f(0.69, 0.64, 0.61) * (0.87 + 0.2 * smoothstep(0.0, 0.05, gutter));
+      }
+      if (in.finish == 8u) { colour = forumBorder(p, colour); }
+    }
+  } else if (roof && horizontal) {
+    // Interleaved tegulae and rounded covers, ribs running down the pitch.
+    let tiles = p / vec2f(0.33, 0.46);
+    let phase = fract(tiles.x);
+    let rib = (1.0 - smoothstep(0.05, 0.21, abs(phase - 0.5)));
+    let lap = smoothstep(0.0, 0.08, fract(abs(tiles.y)));
+    colour *= (0.88 + 0.2 * fleck(tiles)) * (0.82 + 0.18 * lap + 0.10 * rib);
+    normal = normalize(normal + tangent * (phase - 0.5) * rib * 4.2 * detail);
+  } else if (in.finish == 4u) {
+    colour *= 1.0 + grain(p * vec2f(51.0, 3.0)) * detail * 0.29;
+  } else if (in.finish == 6u) {
+    let waves = grain(p * vec2f(5.0, 19.0));
+    colour *= 1.0 + waves * 0.54;
+    normal = normalize(normal + vec3f(0.14 * waves, 0.0, 0.12 * fine));
+  } else if (in.finish == 7u) {
+    colour *= 1.0 + 0.04 * sin(p.x * 37.0);
+  }
+  // Road dust and a darker foot on walls where paving meets plaster.
+  if (!horizontal) {
+    let patina = smoothstep(0.0, 0.91, in.local.y + mottling * 0.39);
+    colour *= mix(vec3f(0.53, 0.49, 0.46), vec3f(1.0), patina);
+    colour *= 1.0 + detail * grain(p * vec2f(6.8, 1.2)) * 0.12;
+  }
+  return Pixel(vec4f(colour, 0.0), vec4f(normal, in.height));
 }

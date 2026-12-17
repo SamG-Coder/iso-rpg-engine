@@ -281,7 +281,9 @@ export class Renderer {
   // Looks up what is on screen: chunks, cards and water.
   cull(camera) {
     const { culling, size } = this
-    culling.update(this.world, camera, size[0] / 2 / camera.pixelsPerMetre, size[1] / 2 / camera.pixelsPerMetre)
+    const [width, height] = size.map((pixels) => pixels / (2 * camera.pixelsPerMetre))
+    culling.update(this.world, camera, width, height)
+    this.rigid.cull(camera, width, height)
     this.device.queue.writeBuffer(this.visible, 0, culling.ids, 0, culling.total)
     this.waterInView = culling.chunks.some(({ wet }) => wet)
   }

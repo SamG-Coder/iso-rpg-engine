@@ -6,6 +6,7 @@
 // nothing may take their place. With `spot` they grow in a clump around a point: so many metres to the
 // right and away from the camera, in the view the game starts with.
 
+import { FORUM } from './goldacre.js'
 import { noise, smooth } from './noise.js'
 
 // One of great size, set up the screen from the middle so that it does not hide the hero.
@@ -44,6 +45,7 @@ export const PLACES = {
       { species: 'daisy', count: 130, from: 4, to: 24, scale: [0.8, 1.2] },
     ],
   },
+  goldacre: { title: 'Goldacre Forum', at: FORUM, features: [] },
   green: {
     title: 'Goldacre Green',
     at: [470, 150],

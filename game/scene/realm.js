@@ -2,6 +2,8 @@
 import { CHUNK, WINDOW_CHUNKS } from '../../engine/chunk.js'
 import { makeGround } from '../../content/treegen.js'
 import { Flora, SEEN_CLOSE } from './flora.js'
+import { loadCity } from './city.js'
+import { nearCity } from './goldacre.js'
 import { GROUND } from './ground.js'
 import { Land } from './land.js'
 import { regionsAt } from './map.js'
@@ -33,6 +35,7 @@ const SPECIES_OF = REGION_NAMES.map((name) => {
 export class Realm {
   #regions = new Map() // the regions that touch a chunk, by chunk
   #workers = []
+  #city = null
   #turn = 0
   #awaited = new Map() // chunk key to the functions that take it, or the news that it failed
   #pausedUntil = 0
@@ -127,6 +130,13 @@ export class Realm {
   }
 
   async #bring(origin, chunks, onChunk = () => {}) {
+    if (chunks.some(([i, j]) => nearCity(i, j))) {
+      this.#city ??= loadCity(this.engine, this.#workers).catch((error) => {
+        this.#city = null
+        throw error
+      })
+      await this.#city
+    }
     const arrivals = await Promise.all(
       chunks.map(async ([i, j]) => {
         const chunk = await this.#build(i, j)
@@ -166,6 +176,7 @@ export class Realm {
     const regions = new Set(chunks.flatMap(([i, j]) => this.#regionsOf(i, j)))
     const places = new Set(chunks.flatMap(([i, j]) => placesNear([i * CHUNK, j * CHUNK], CHUNK)))
     const features = [...places].flatMap((place) => place.features.map(({ species }) => species))
+    if (chunks.some(([i, j]) => nearCity(i, j))) features.push('olive', 'cypress')
     return new Set([...[...regions].flatMap((index) => SPECIES_OF[index]), ...features])
   }
 

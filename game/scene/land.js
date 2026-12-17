@@ -1,6 +1,7 @@
 // What a walker needs to know about the land: how high it is, what stands in the way, and how to
 // get around it.
 import { CHUNK, WINDOW_CHUNKS } from '../../engine/chunk.js'
+import { buildingAt } from './goldacre.js'
 import { HALF } from './map.js'
 import { STEEPEST, WADE, drag, travelHeight } from './walking.js'
 
@@ -62,7 +63,7 @@ export class Land {
           if (dx * dx + dz * dz < least * least) return item
         }
       }
-    return null
+    return buildingAt(x, z, margin)
   }
 
   // How deep the water is, zero on dry land.
@@ -120,7 +121,7 @@ export class Land {
       const least = item.radius + BODY
       ;[nx, nz] = [item.x + ((nx - item.x) / gap) * least, item.z + ((nz - item.z) / gap) * least]
     }
-    const open = (px, pz) => this.#inside(px, pz) && this.#canClimb(x, z, px, pz)
+    const open = (px, pz) => this.#inside(px, pz) && !buildingAt(px, pz, BODY - 1e-3) && this.#canClimb(x, z, px, pz)
     if (open(nx, nz)) return [nx, nz]
     if (open(nx, z)) return [nx, z]
     if (open(x, nz)) return [x, nz]
@@ -129,7 +130,8 @@ export class Land {
 
   // The nearest free point to a wish, such as the trunk of a tree somebody clicked on.
   nearestFree(x, z) {
-    for (let ring = 0; ring < 14; ring++)
+    const rings = buildingAt(x, z, BODY) ? 30 : 14
+    for (let ring = 0; ring < rings; ring++)
       for (let k = 0; k < Math.max(1, ring * 6); k++) {
         const angle = (k / Math.max(1, ring * 6)) * 2 * Math.PI
         const point = [x + Math.sin(angle) * ring * 0.4, z + Math.cos(angle) * ring * 0.4]
@@ -201,16 +203,28 @@ export class Land {
 
   // The quickest way over the grid to the goal, or to the point from which it is nearest.
   #search(from, goal) {
-    const grid = this.#survey(from)
+    // Leave room for a detour at both ends of a long street. Keep the
+    // walker exactly on a node even when the survey shifts toward the goal.
+    const offset = from.map((p, i) => {
+      const halfway = Math.round((goal[i] - p) / (2 * STEP))
+      return Math.max(-MIDDLE / 2, Math.min(MIDDLE / 2, halfway))
+    })
+    const centre = from.map((p, i) => p + offset[i] * STEP)
+    const grid = this.#survey(centre)
+    const place = (index) => [
+      centre[0] + ((index % SEARCH) - MIDDLE) * STEP,
+      centre[1] + (Math.floor(index / SEARCH) - MIDDLE) * STEP,
+    ]
     const cost = new Float32Array(SEARCH ** 2).fill(Infinity)
     const parent = new Int32Array(SEARCH ** 2).fill(-1)
     const done = new Uint8Array(SEARCH ** 2)
     const toGoal = (index) => {
-      const dx = from[0] + ((index % SEARCH) - MIDDLE) * STEP - goal[0]
-      const dz = from[1] + (Math.floor(index / SEARCH) - MIDDLE) * STEP - goal[1]
+      const [x, z] = place(index)
+      const dx = x - goal[0]
+      const dz = z - goal[1]
       return Math.sqrt(dx * dx + dz * dz)
     }
-    const start = MIDDLE * SEARCH + MIDDLE
+    const start = (MIDDLE - offset[1]) * SEARCH + MIDDLE - offset[0]
     const open = new Heap()
     cost[start] = 0
     open.push(toGoal(start), start)
@@ -222,9 +236,14 @@ export class Land {
       done[index] = 1
       const left = toGoal(index)
       if (left < least) [closest, least] = [index, left]
-      if (left < STEP) break
+      if (left < STEP && this.lineCost(place(index), goal) < Infinity) {
+        closest = index
+        break
+      }
       const [i, j] = [index % SEARCH, Math.floor(index / SEARCH)]
       const height = grid.height(index)
+      const here = place(index)
+      const nearWall = buildingAt(...here, BODY + STEP)
       for (let dj = -1; dj <= 1; dj++)
         for (let di = -1; di <= 1; di++) {
           if ((!di && !dj) || i + di < 0 || j + dj < 0 || i + di >= SEARCH || j + dj >= SEARCH) continue
@@ -233,6 +252,8 @@ export class Land {
           const step = di && dj ? STEP * Math.SQRT2 : STEP
           const total = cost[index] + step * grid.drag(next)
           if (total >= cost[next] || Math.abs(grid.height(next) - height) >= STEEPEST * step + 0.02) continue
+          // Two clear nodes can still straddle a narrow pier or a rotated corner.
+          if (nearWall && this.lineCost(here, place(next)) === Infinity) continue
           cost[next] = total
           parent[next] = index
           open.push(total + toGoal(next), next)
@@ -240,10 +261,6 @@ export class Land {
     }
     const way = []
     for (let index = closest; index >= 0; index = parent[index]) way.unshift(index)
-    const place = (index) => [
-      from[0] + ((index % SEARCH) - MIDDLE) * STEP,
-      from[1] + (Math.floor(index / SEARCH) - MIDDLE) * STEP,
-    ]
     return { corners: way.map(place), costs: way.map((index) => cost[index]) }
   }
 
@@ -268,7 +285,10 @@ export class Land {
         return heights[index]
       },
       drag: (index) => {
-        if (!drags[index]) drags[index] = this.#inside(x(index), z(index)) ? drag(this.depth(x(index), z(index))) : -1
+        if (!drags[index]) {
+          const [px, pz] = [x(index), z(index)]
+          drags[index] = this.#inside(px, pz) && !buildingAt(px, pz, BODY) ? drag(this.depth(px, pz)) : -1
+        }
         return drags[index]
       },
     }

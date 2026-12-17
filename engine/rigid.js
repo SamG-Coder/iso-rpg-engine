@@ -1,3 +1,4 @@
+import { VERTEX_BYTES } from './model.js'
 import { bindGroup, createBuffer } from './gpu.js'
 
 export const TRANSFORMS = {
@@ -10,6 +11,34 @@ export const TRANSFORMS = {
 // mesh. They need neither a skeleton nor a private lighting tile.
 export class RigidBatch {
   #groups = new Map()
+  #static = []
+
+  // Instanced scenery is stationary. Project a sphere around each local
+  // origin and only upload a new list when a building crosses a screen edge.
+  placeStatic(mesh, transforms) {
+    const data = new Float32Array(mesh.vertices)
+    let radius = 0
+    for (let i = 0; i < data.length; i += VERTEX_BYTES / 4) {
+      radius = Math.max(radius, Math.hypot(data[i], data[i + 1], data[i + 2]))
+    }
+    this.#static.push({ mesh, transforms, radius, visible: [] })
+  }
+
+  cull(camera, width, height) {
+    for (const group of this.#static) {
+      const { radius, transforms, visible } = group
+      const next = transforms.filter(({ elements }) => {
+        const x = elements[12] - camera.focus[0]
+        const y = elements[13] - camera.focus[1]
+        const z = elements[14] - camera.focus[2]
+        const distance = (axis) => Math.abs(x * axis[0] + y * axis[1] + z * axis[2])
+        return distance(camera.right) <= width + radius && distance(camera.up) <= height + radius
+      })
+      if (visible.length === next.length && next.every((item, i) => item === visible[i])) continue
+      group.visible = next
+      this.place(group.mesh, next)
+    }
+  }
 
   constructor(device, pipeline, view) {
     this.device = device

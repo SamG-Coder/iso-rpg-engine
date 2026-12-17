@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { viewBasis } from '../../engine/camera.js'
+import { Walker } from '../characters/walker.js'
+import { atGoldacre, behindBuilding, FORUM, GRADE, wallDistance } from './goldacre.js'
+import { Land } from './land.js'
+import { heightAt } from './map.js'
+import { Planter } from './planter.js'
+import { roadDistance, ROAD_WIDTH } from './roads.js'
+
+const land = new Land(() => ({ covers: () => true, height: () => GRADE, groundHeight: () => GRADE }))
+
+test('the cross streets connect all four gates and the two ends of the highway', () => {
+  for (const sign of [-1, 1]) {
+    const highway = atGoldacre(73 * sign, 0)
+    assert.ok(roadDistance(...highway) < ROAD_WIDTH)
+    for (const end of [highway, atGoldacre(0, 63 * sign)]) {
+      assert.equal(heightAt(...end), GRADE)
+      assert.ok(Number.isFinite(land.lineCost(FORUM, end)))
+    }
+    assert.equal(land.lineCost(FORUM, atGoldacre(73 * sign, 12)), Infinity)
+    assert.equal(land.lineCost(FORUM, atGoldacre(13, 63 * sign)), Infinity)
+  }
+})
+
+test('the hero can walk between the stalls, around the fountain and along the portico', () => {
+  for (const [u, v] of [[-20, 7], [12, -5.8], [-16, -15], [51, -9.5]]) {
+    const point = atGoldacre(u, v)
+    assert.ok(!land.isFree(...point))
+    assert.ok(land.isFree(...land.nearestFree(...point)))
+  }
+  const start = atGoldacre(7, -5.8)
+  const end = atGoldacre(17, -5.8)
+  const route = land.findPath(start, end)
+  assert.ok(route.length > 1)
+  assert.deepEqual(route.at(-1), end)
+  for (const [a, b] of [[[-23, 3], [-23, 24]], [[7, -11.5], [24, -11.5]]]) {
+    assert.ok(Number.isFinite(land.lineCost(atGoldacre(...a), atGoldacre(...b))))
+  }
+})
+
+test('the walker clears the temple corners and the narrow passages between columns', () => {
+  const { motions } = JSON.parse(readFileSync(new URL('../assets/hero/parts.json', import.meta.url)))
+  for (const [from, to] of [[[-30, 25], [30, -11]], [[-27, -11], [15, -27]], [[9, -15], [27, 1]]]) {
+    const [x, z] = atGoldacre(...from)
+    const goal = atGoldacre(...to)
+    const actor = { position: [x, GRADE, z], heading: 0, afloat: 0 }
+    const walker = new Walker(actor, motions, land)
+    walker.path = land.findPath([x, z], goal)
+    for (let i = 0; i < 60 * 40 && walker.path.length; i++) walker.update(1 / 60)
+    assert.ok(Math.hypot(actor.position[0] - goal[0], actor.position[2] - goal[1]) < 0.13)
+  }
+})
+
+test('the camera opens up behind a wall and crops stay outside the city', () => {
+  const [x, z] = atGoldacre(0, 59)
+  assert.ok(behindBuilding([x, GRADE, z], viewBasis(1)))
+  const planter = new Planter()
+  const plants = planter.plants(8, 3)
+  assert.ok(plants.length)
+  for (const plant of plants) {
+    assert.ok(wallDistance(plant.x, plant.z) > 0 || ['cypress', 'olive'].includes(plant.species))
+  }
+})

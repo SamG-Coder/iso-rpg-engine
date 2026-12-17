@@ -2,6 +2,7 @@
 // plants keep their distance across the borders: chunks take turns in a pattern of two by two, and
 // each one makes room for the neighbours whose turn came before.
 import { CHUNK } from '../../engine/chunk.js'
+import { gardens, nearCity, wallDistance } from './goldacre.js'
 import { FIELD_TURN } from './map.js'
 import { clamp, hash, noise, randomiser, smooth } from './noise.js'
 import { Patch } from './patch.js'
@@ -152,7 +153,11 @@ export class Planter {
           consider(x0 + random() * CHUNK, z0 + random() * CHUNK)
     }
     this.#layTurf(patch, plants)
-    return plants
+    if (!nearCity(i, j)) return plants
+    const outside = plants.filter(({ x, z, species }) =>
+      wallDistance(x, z) > (SPECIES[species]?.kind === 'tree' ? 6 : 2.6))
+    const inside = gardens.filter(({ x, z }) => Math.floor(x / CHUNK) === i && Math.floor(z / CHUNK) === j)
+    return outside.concat(inside)
   }
 
   // What a named place is known for comes before everything else. All chunks that it touches draw
