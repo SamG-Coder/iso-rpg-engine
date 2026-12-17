@@ -342,6 +342,28 @@ test('the felling stance follows the scaled, rotated bark while climbing uses th
   assert.ok(Math.abs(walker.path[0][1] - (1 - 0.74 - 0.15 * source.size)) < 1e-6)
 })
 
+test('the trunk takes the blow before the crown, falls after the last hit and rebounds', () => {
+  let treePose
+  const motion = chop({ side: 'R', sign: -1 }, false, (pose) => { treePose = pose })
+  const at = (t, fade = 0) => {
+    motion.sample({ hands: {} }, t, { actor: {}, work: {} }, fade)
+    return treePose
+  }
+  const first = 68 / 60
+  assert.equal(at(first), null)
+  const hit = at(first + 0.04)
+  assert.ok(hit.shake > 0)
+  assert.equal(hit.bend, 0)
+  assert.ok(at(first + 0.12).bend > 0)
+  assert.equal(at(first + 0.12, 1), null)
+  assert.equal(at(motion.contact).fall, 0)
+  const impact = motion.contact + 1.45
+  assert.ok(at(impact - 0.6).fall > 0)
+  assert.ok(Math.abs(at(impact).fall - Math.PI / 2) < 1e-9)
+  assert.ok(at(impact + 0.1).fall < at(impact).fall)
+  assert.ok(Math.abs(at(motion.duration).fall - Math.PI / 2) < 0.005)
+})
+
 test('movement releases a late chop in place and preserves each committed reward once', () => {
   const { walker, hands, inventory, harvest, realm, count } = scene()
   const tool = inventory.add(axe)

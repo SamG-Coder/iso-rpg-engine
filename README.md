@@ -6,6 +6,8 @@ A small WebGPU engine for realistic isometric scenes, path traced in real time i
 
 **[Play it in your browser](https://samg-coder.github.io/iso-rpg-engine/)**. It needs WebGPU.
 
+There is a native version as well: [iso-native](https://github.com/SamG-Coder/iso-native) draws the same world with C++ and Vulkan, behind a C interface for any language.
+
 ## Run it
 
 It needs Node 20.19 or newer, a browser with WebGPU, and TreeGen checked out next to this folder under the name `TreeGen`:
@@ -56,6 +58,8 @@ A window of 8 x 8 chunks follows the hero. Terrain, plants, the ray grid and the
 Grass is never one grass. `turf.js` lists 29 of them with their own green, height and flower heads, and how damp each likes the ground. Fescue stands on dry banks, hair-grass and sedge in the hollows, and all grow in patches that run into each other, as plants do that spread from their roots.
 
 Every lake and stream has a height of its own, so the river runs downhill.
+
+Wind moves the lit leaves of standing trees using their accumulated coverage. When the hero shakes or fells a tree, the renderer switches that instance to a TreeGen mesh. The trunk and crown flex separately, the leaves bend with their own wind weights, and rays follow the moving tree above the cut.
 
 ## Compression made for this camera
 
@@ -112,11 +116,11 @@ Near shore, `Swimming` samples the bed across a stride. During the loaded part o
 
 ![A Greek hero in the apple garden, with race and gender on the left and looks on the right](docs/creation.jpg)
 
-The game starts in the world itself, seen through its own isometric camera. The hero stands in the Apple Garden by Stillmere, and the camera draws back when the game begins. The player chooses race, gender, skin, hair, beard, height and build. The hero is remembered in the browser. With `?at=x,z` in the address the game skips this and starts at that place.
+Choose the Apple Garden, Goldacre Forum or Forest Lake. The hero stands at the chosen place while you pick race, gender, skin, hair, beard, height and build. The camera draws back when the game begins. The hero is remembered in the browser. With `?at=x,z` in the address the game skips creation and starts at that place.
 
 Greeks, Romans and the English each have clothes of their own for men and for women: chiton and peplos, tunica and stola, cote and kirtle. `races.js` lists them.
 
-The garden grows first and shows up after about seven seconds, the rest of the land a few seconds later. Meanwhile the choices can already be made. While the menu is open, `Engine.softness` blurs the world a little and leaves the hero sharp. Plants of the garden have a second, finer card. The renderer changes to it when the camera is near, so leaves and blades of grass stay sharp. Characters are drawn into larger tiles the nearer the camera is, and fewer of them, so the memory stays the same.
+The four chunks nearest the chosen place appear first. You can customise the hero while the rest of the land loads. While the menu is open, `Engine.softness` blurs the world a little and leaves the hero sharp. Plants of the garden have a second, finer card. The renderer changes to it when the camera is near, so leaves and blades of grass stay sharp. Characters are drawn into larger tiles the nearer the camera is, and fewer of them, so the memory stays the same.
 
 `tools/blender` builds the template with [BlenderCLI](https://github.com/SamG-Coder/BlenderCLI):
 

@@ -27,14 +27,23 @@ struct Ground {
   @location(0) point: vec2f,
 }
 
+fn groundVertex(texel: vec2u, chunk: u32) -> Ground {
+  let corner = world.corner + vec2f(vec2u(chunk % WINDOW_CHUNKS, chunk / WINDOW_CHUNKS)) * CHUNK;
+  let p = corner + (vec2f(texel) + 0.5) / f32(CHUNK_TEXELS) * CHUNK;
+  return Ground(clipPosition(vec3f(p.x, groundHeight(p), p.y)), p);
+}
+
+@vertex
+fn gridVertex(@builtin(vertex_index) index: u32, @builtin(instance_index) chunk: u32) -> Ground {
+  let stride = CHUNK_TEXELS + 1u;
+  return groundVertex(vec2u(index % stride, index / stride), chunk);
+}
+
 @vertex
 fn terrainVertex(@builtin(vertex_index) index: u32, @builtin(instance_index) chunk: u32) -> Ground {
   let quad = index / 6u;
   var corners = array(vec2u(0, 0), vec2u(0, 1), vec2u(1, 0), vec2u(1, 0), vec2u(0, 1), vec2u(1, 1));
-  let texel = vec2u(quad % CHUNK_TEXELS, quad / CHUNK_TEXELS) + corners[index % 6u];
-  let corner = world.corner + vec2f(vec2u(chunk % WINDOW_CHUNKS, chunk / WINDOW_CHUNKS)) * CHUNK;
-  let p = corner + (vec2f(texel) + 0.5) / f32(CHUNK_TEXELS) * CHUNK;
-  return Ground(clipPosition(vec3f(p.x, groundHeight(p), p.y)), p);
+  return groundVertex(vec2u(quad % CHUNK_TEXELS, quad / CHUNK_TEXELS) + corners[index % 6u], chunk);
 }
 
 // Two scales turned against each other hide the repeat.
@@ -105,18 +114,8 @@ fn cardVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index
   let corner = mix(species.rect.xy, species.rect.zw, side) * item.scale;
   var point = item.position + view.right * corner.x + view.up * corner.y;
   var height = dot(item.position - view.focus, view.toEye);
-  if (item.tilt != 0.0) {
-    let h = corner.y / view.up.y;
-    // Rotate the card width as well as its centre line. Otherwise the
-    // whole crown collapses into one scanline in a side-on fall.
-    let axis = vec3f(view.tiltDirection.x, 0.0, view.tiltDirection.y);
-    let across = corner.x * dot(axis, view.right);
-    let shift = h * sin(item.tilt) + across * (cos(item.tilt) - 1.0);
-    let drop = h * (cos(item.tilt) - 1.0) - across * sin(item.tilt);
-    let delta = axis * shift + vec3f(0.0, drop, 0.0);
-    point += delta;
-    height += dot(delta, view.toEye);
-  }
+  // Collapse the four corners of the instance drawn as a live mesh.
+  if (id + 1u == u32(view.tree.x)) { point = item.position; }
 
   if (species.followsGround > 0.5) {
     // Shear low plants along the slope. Valid because they hug the ground plane.
@@ -192,7 +191,9 @@ fn cardFragment(in: Card) -> CardPixel {
   let n = vec2f(dot(place, surface.normalX), dot(place, surface.normalY));
   let normal = normalize(view.right * n.x + view.up * n.y + view.toEye * sqrt(max(1.0 - dot(n, n), 4e-4)));
   let colour = mix(surface.dark, surface.bright, seen.blend) * sqrt(mix(vec3f(1.0), in.tint, surface.leaf));
-  return CardPixel(vec4f(colour, surface.leaf), vec4f(normal, height), toDepth(height));
+  // Reserve full alpha for leaves that need wind in the presentation pass.
+  let mask = surface.leaf * select(1.0, 0.75, in.grass > 0.5);
+  return CardPixel(vec4f(colour, mask), vec4f(normal, height), toDepth(height));
 }
 
 struct Rigid {

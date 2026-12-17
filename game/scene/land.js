@@ -7,6 +7,7 @@ import { STEEPEST, WADE, drag, travelHeight } from './walking.js'
 
 const CELL = 8 // metres, for looking up obstacles. Chunks are whole cells
 const BORDER = 60 // metres at the edge of the map that nobody can enter
+export const inBounds = (x, z) => Math.max(Math.abs(x), Math.abs(z)) <= HALF - BORDER
 const STEP = 0.75 // metres between the points a path is searched on
 const BODY = 0.28 // metres, radius of a person
 const SEARCH = 160 // points per side of the square that is searched
@@ -75,8 +76,7 @@ export class Land {
 
   // Loaded terrain, including open water.
   #inside(x, z) {
-    if (Math.max(Math.abs(x), Math.abs(z)) > HALF - BORDER) return false
-    return this.#world().covers(x, z)
+    return inBounds(x, z) && this.#world().covers(x, z)
   }
 
   // Callers that need footing still have to check the water depth.

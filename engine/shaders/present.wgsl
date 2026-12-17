@@ -46,15 +46,44 @@ fn agx(colour: vec3f) -> vec3f {
 }
 
 // Light leaving the surface under a pixel, smoothed while it is still young.
-fn finishedColour(pixel: vec2i) -> vec3f {
+fn litColour(pixel: vec2i, albedo: vec3f) -> vec3f {
   let light = textureLoad(lightBuffer, pixel, 0);
-  let albedo = max(textureLoad(albedoMean, pixel, 0).rgb, vec3f(0.01));
-  return mix(textureLoad(irradiance, pixel, 0).rgb * albedo, light.rgb, smoothstep(24.0, 96.0, light.a));
+  if (light.a >= 96.0) { return light.rgb; }
+  let filtered = textureLoad(irradiance, pixel, 0).rgb * max(albedo, vec3f(0.01));
+  return mix(filtered, light.rgb, smoothstep(24.0, 96.0, light.a));
+}
+
+fn finishedColour(pixel: vec2i) -> vec3f {
+  return litColour(pixel, textureLoad(albedoMean, pixel, 0).rgb);
+}
+
+// Pin bark, ground and structures on both sides of a foliage edge.
+fn leafSample(pixel: vec2i, original: vec3f) -> vec3f {
+  let albedo = textureLoad(albedoMean, pixel, 0);
+  return mix(original, litColour(pixel, albedo.rgb), smoothstep(0.3, 0.8, albedo.a));
+}
+
+// Distant crowns keep their accumulated light. Sample it at the displaced
+// leaf position before adding characters, water and fire. The focus plane
+// keeps a gust coherent across gaps between leaves at different depths.
+fn inWind(pixel: vec2i) -> vec3f {
+  let albedo = textureLoad(albedoMean, pixel, 0);
+  let original = litColour(pixel, albedo.rgb);
+  if (albedo.a <= 0.5) { return original; }
+  let point = worldPosition(vec2f(pixel) + 0.5 + view.jitter, 0.5);
+  let wind = breeze(point);
+  let shift = vec2f(-dot(wind, view.right), dot(wind, view.up)) * min(view.pixelsPerMetre, 110.0);
+  let offset = shift * smoothstep(0.5, 0.95, albedo.a);
+  let base = clamp(pixel + vec2i(floor(offset)), vec2i(0), vec2i(view.size) - 2);
+  let f = fract(offset);
+  let top = mix(leafSample(base, original), leafSample(base + vec2i(1, 0), original), f.x);
+  let bottom = mix(leafSample(base + vec2i(0, 1), original), leafSample(base + 1, original), f.x);
+  return mix(top, bottom, f.y);
 }
 
 // The finished world without the characters, but with their shadows.
 fn worldAt(pixel: vec2i) -> vec3f {
-  var colour = finishedColour(pixel);
+  var colour = inWind(pixel);
   if (view.fireCount > 0.0 || view.torch.w > 0.0) {
     let point = worldPosition(vec2f(pixel) + 0.5 + view.jitter, textureLoad(depthBuffer, pixel, 0));
     let normal = textureLoad(normalBuffer, pixel, 0).xyz;

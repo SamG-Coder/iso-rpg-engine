@@ -1,10 +1,11 @@
 // The frame: rasterise -> bridge -> sun rays -> refresh cache -> light -> water -> filter -> present -> final.
 import { ActorLayer, createActorPipelines, VERTEX_LAYOUT } from './actors.js'
 import { RigidBatch, TRANSFORMS } from './rigid.js'
+import { TreeMesh, TREE_VERTEX } from './tree.js'
 import { dot } from './camera.js'
 import { MAX_INSTANCES, TEXELS, WINDOW_CHUNKS } from './chunk.js'
 import { Culling } from './culling.js'
-import { GPUTimer, bindGroup, computePipeline } from './gpu.js'
+import { GPUTimer, bindGroup, computePipeline, createBuffer } from './gpu.js'
 import { Drops } from './drops.js'
 import { Wading } from './wading.js'
 import { Wake } from './wake.js'
@@ -16,6 +17,7 @@ import terrainCode from './shaders/terrain.wgsl?raw'
 import soilCode from './shaders/soil.wgsl?raw'
 import tileCode from './shaders/tile.wgsl?raw'
 import gbufferCode from './shaders/gbuffer.wgsl?raw'
+import treeCode from './shaders/tree.wgsl?raw'
 import raysCode from './shaders/rays.wgsl?raw'
 import radianceCode from './shaders/radiance.wgsl?raw'
 import bridgeCode from './shaders/bridge.wgsl?raw'
@@ -47,6 +49,20 @@ const CACHE_CELL_BYTES = 64
 const WATER = { none: 0, new: 1, followed: 2 } // keep in step with view.wgsl
 const EMPTY_QUEUE = new Uint32Array([0, 1, 1, 0]) // dispatch size, then the number of pixels
 
+// Reuse the same grid for every chunk, in terrainVertex's triangle order.
+function terrainIndices(device) {
+  const indices = new Uint16Array(CHUNK_VERTICES)
+  const stride = TEXELS + 1
+  for (let y = 0; y < TEXELS; y++) {
+    for (let x = 0; x < TEXELS; x++) {
+      const a = y * stride + x
+      const b = a + stride
+      indices.set([a, b, a + 1, a + 1, b, b + 1], (y * TEXELS + x) * 6)
+    }
+  }
+  return createBuffer(device, indices, GPUBufferUsage.INDEX)
+}
+
 const halton = (index, base) => {
   let result = 0
   for (let f = 1 / base; index > 0; index = Math.floor(index / base), f /= base) result += f * (index % base)
@@ -62,6 +78,9 @@ export class Renderer {
     this.device = device
     this.canvas = canvas
     this.world = world
+    this.phone = navigator.userAgentData?.mobile ?? Boolean(
+      window.matchMedia?.('(pointer: coarse) and (hover: none)').matches && Math.min(screen.width, screen.height) <= 600,
+    )
     this.context = canvas.getContext('webgpu')
     this.format = navigator.gpu.getPreferredCanvasFormat()
     this.context.configure({ device, format: this.format, alphaMode: 'opaque' })
@@ -78,12 +97,12 @@ export class Renderer {
   async createPipelines() {
     const { device } = this
     const raster = device.createShaderModule({
-      code: viewCode + worldCode + terrainCode + soilCode + tileCode + gbufferCode,
+      code: viewCode + worldCode + terrainCode + soilCode + tileCode + gbufferCode + treeCode,
     })
-    const surfacePipeline = (name, topology, buffers = []) =>
+    const surfacePipeline = (name, topology, buffers = [], vertex = name) =>
       device.createRenderPipelineAsync({
         layout: 'auto',
-        vertex: { module: raster, entryPoint: `${name}Vertex`, buffers },
+        vertex: { module: raster, entryPoint: `${vertex}Vertex`, buffers },
         fragment: {
           module: raster,
           entryPoint: `${name}Fragment`,
@@ -107,8 +126,9 @@ export class Renderer {
         fragment: { module, entryPoint, targets: [{ format }], constants },
       })
     const compiling = {
-      terrainPipeline: surfacePipeline('terrain', 'triangle-list'),
+      terrainPipeline: surfacePipeline('terrain', 'triangle-list', [], this.phone ? 'grid' : 'terrain'),
       cardPipeline: surfacePipeline('card', 'triangle-strip'),
+      treePipeline: surfacePipeline('tree', 'triangle-list', [TREE_VERTEX]),
       rigidPipeline: surfacePipeline('rigid', 'triangle-list', [VERTEX_LAYOUT, TRANSFORMS]),
       bridgePipeline: computePipeline(device, viewCode + bridgeCode),
       cachePipeline: computePipeline(device, rays + radianceCode + cacheCode, { STOP_ABOVE: 1 }),
@@ -116,7 +136,9 @@ export class Renderer {
       lightPipeline: computePipeline(device, rays + surfaceCode + radianceCode + materialCode + lightCode),
       waterPipeline: computePipeline(device, rays + surfaceCode + radianceCode + waterCode, { STOP_ABOVE: 1 }),
       filterPipelines: Promise.all(
-        FILTER_SPACINGS.map((SPACING) => computePipeline(device, viewCode + filterCode, { SPACING })),
+        FILTER_SPACINGS.map((SPACING) =>
+          computePipeline(device, viewCode + filterCode, { SPACING, PAIRED: Number(this.phone) }),
+        ),
       ),
       waves: Waves.create(device),
       wake: Wake.create(device),
@@ -133,10 +155,11 @@ export class Renderer {
   // Bindings that stay the same for the life of the world.
   createWorldBindings() {
     const { device, world } = this
-    this.actors = new ActorLayer(device, this.actorPipelines)
+    this.actors = new ActorLayer(device, this.actorPipelines, this.phone)
+    if (this.phone) this.terrainIndices = terrainIndices(device)
     this.wading = new Wading(world, this.wake, this.drops)
     const buffer = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST })
-    this.viewData = new Float32Array(80 + 4 * MAX_FIRES)
+    this.viewData = new Float32Array(100 + 4 * MAX_FIRES)
     this.view = buffer(this.viewData.byteLength, GPUBufferUsage.UNIFORM)
     this.rigid = new RigidBatch(device, this.rigidPipeline, this.view)
     this.visible = buffer(WINDOW_CHUNKS ** 2 * MAX_INSTANCES * 4, GPUBufferUsage.STORAGE)
@@ -153,6 +176,7 @@ export class Renderer {
     const shared = [this.view, info, heights, repeat, soil, groundAlbedo]
 
     this.terrainGroup = bindGroup(device, this.terrainPipeline, [...shared, groundNormal])
+    this.treeMesh = new TreeMesh(device, this.treePipeline, this.view, world, repeat)
     this.cardGroup = bindGroup(device, this.cardPipeline, [
       ...[this.view, null, heights, repeat, null, null, null],
       ...[instances, speciesTable, this.visible],
@@ -286,6 +310,7 @@ export class Renderer {
     const basins = this.rigid.cull(camera, width, height)
     this.device.queue.writeBuffer(this.visible, 0, culling.ids, 0, culling.total)
     this.waterInView = Boolean(this.world.water) && (basins || culling.chunks.some(({ wet }) => wet))
+    this.leavesInView = this.world.species.some(({ moving }, i) => culling.count[i] && moving?.some((part) => part.leaf))
   }
 
   // The bindings of a species' card, made when it is first seen.
@@ -295,7 +320,7 @@ export class Renderer {
   }
 
   // `historyLimit` caps how many old frames a pixel may lean on. `cacheRefreshes` does so for the cache.
-  // A `finished` image needs no more light. Only its water moves on.
+  // A `finished` image needs no more light. Wind and water continue.
   render(camera, { time, sky, lantern, torch, fires, historyLimit, cacheRefreshes, debugView, finished, cut, softness, marker }) {
     const { device, size, world } = this
     const past = this.previous ?? camera
@@ -320,6 +345,7 @@ export class Renderer {
     // Resolve the tip after IK, in the same frame as the hand and mesh.
     const tip = torch ? torch.position : [0, 0, 0]
     const cutDepth = dot(cut.position, camera.toEye) - dot(camera.focus, camera.toEye)
+    const { tree } = world
     this.viewData.set([
       ...[...camera.right, camera.pixelsPerMetre],
       ...[...camera.up, past.pixelsPerMetre],
@@ -338,12 +364,17 @@ export class Renderer {
       ...[camera.target[0], camera.target[2]].map((metres) => Math.floor(metres / CACHE_CELL) - CACHE_SIDE / 2),
       ...[softness, nearby.length],
       ...(marker ? [...marker.position, marker.radius, marker.strength] : [0, 0, 0, 0]),
-      ...[...camera.shift, ...world.tiltDirection],
+      ...camera.shift, ...(tree?.direction ?? [0, 0]),
       ...this.wake.view,
       ...this.changedPixels(camera),
+      ...(tree ? [tree.id + 1, tree.pose.shake, tree.pose.fall, tree.pose.bend] : [0, 0, 0, 0]),
+      ...(tree ? [...tree.position, tree.height] : [0, 0, 0, 0]),
+      ...[0, 0, 0, 0, 0, 0, 0, 0],
+      tree?.pose.cut ?? 0, tree?.pose.radius ?? 0, tree?.radius ?? 0, 0,
       ...tip, torch ? 1 : 0,
       ...nearby.flatMap(({ x, y, z, strength }) => [x, y, z, strength]),
     ])
+    if (tree) this.viewData.set(tree.part, 84) // includes packed u32 words
     device.queue.writeBuffer(this.view, 0, this.viewData)
 
     if (!finished) {
@@ -432,7 +463,9 @@ export class Renderer {
     )
     dispatch(this.lightPipeline, [this.rayGroup, groups.light], ...screen)
     if (this.waterInView) dispatch(this.waterPipeline, [this.waterRayGroup, groups.water], ...screen)
-    this.filterPipelines.forEach((pipeline, i) => dispatch(pipeline, [this.filterGroups[i]], ...screen))
+    // All tap spacings divide the 8-row workgroup, including the last partial group.
+    const rows = this.phone ? Math.ceil(screen[1] / 2) : screen[1]
+    this.filterPipelines.forEach((pipeline, i) => dispatch(pipeline, [this.filterGroups[i]], screen[0], rows))
     compute.end()
   }
 
@@ -457,11 +490,17 @@ export class Renderer {
       pass.setBindGroup(1, this.cardsOf(species))
       pass.draw(4, count[species], 0, first[species])
     }
+    this.treeMesh.draw(pass, this.world.tree)
     this.rigid.draw(pass)
     pass.setPipeline(this.terrainPipeline)
     pass.setBindGroup(0, this.terrainGroup)
     const [left, back] = this.world.origin
-    for (const { i, j } of chunks) pass.draw(CHUNK_VERTICES, 1, 0, (j - back) * WINDOW_CHUNKS + i - left)
+    if (this.terrainIndices) pass.setIndexBuffer(this.terrainIndices, 'uint16')
+    for (const { i, j } of chunks) {
+      const chunk = (j - back) * WINDOW_CHUNKS + i - left
+      if (this.terrainIndices) pass.drawIndexed(CHUNK_VERTICES, 1, 0, 0, chunk)
+      else pass.draw(CHUNK_VERTICES, 1, 0, chunk)
+    }
     pass.end()
   }
 
