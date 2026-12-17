@@ -1,5 +1,8 @@
 import { Engine } from '../../engine/engine.js'
+import { loadModel } from '../../engine/model.js'
 import { DEFAULT_LOOK, loadCharacter } from '../characters/character.js'
+import { Hands } from '../characters/hands.js'
+import props from '../assets/props/props.glb?url'
 import { Walker } from '../characters/walker.js'
 import { Wardrobe } from '../characters/wardrobe.js'
 import { START } from '../scene/map.js'
@@ -43,7 +46,7 @@ function createGame(engine, realm, hero, walker, input) {
   input.addEventListener('actions', ({ detail }) => {
     // Keep the ground target even if the camera follows the hero while choosing.
     const [x, , z] = engine.pick(detail.x, detail.y)
-    hud.choose(detail, () => guide.travel([x, z]))
+    hud.choose(detail, () => guide.travel([x, z]), hero.rig.itemAt(x, z))
   })
   input.addEventListener('back', () => hud.dismiss())
   input.addEventListener('page', () => hud.dismiss())
@@ -83,10 +86,11 @@ async function start(screen) {
   const realm = new Realm(engine)
   const place = PLACE ?? START
   const look = screen?.look ?? { ...DEFAULT_LOOK, ...savedHero().look }
-  const [person] = await Promise.all([loadCharacter(look), realm.prepare(place)])
+  const [person, { meshes }] = await Promise.all([loadCharacter(look), loadModel(props), realm.prepare(place)])
   const hero = engine.addActor(person.skeleton, person.parts)
   hero.sizes = person.sizes
   const walker = new Walker(hero, person.motions, realm.land, person.walkClip)
+  hero.rig = new Hands(walker, engine.renderer.actors, meshes)
   const wardrobe = new Wardrobe(engine, walker, look)
   const input = new Input(canvas)
   let view = null // what is done every frame, once there is something to see

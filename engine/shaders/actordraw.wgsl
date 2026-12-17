@@ -4,7 +4,10 @@
 @group(0) @binding(1) var<storage, read> actors: ActorList;
 @group(0) @binding(2) var<storage, read> joints: array<mat4x4f>;
 
-struct Look { tint: vec3f, hair: f32, pin: f32, inverseLength: f32, train: f32, material: f32 }
+struct Look {
+  tint: vec3f, hair: f32, pin: f32, inverseLength: f32, train: f32, material: f32,
+  mount: mat4x4f, // rigid attachment to world, zero for skinned parts
+}
 @group(1) @binding(0) var<uniform> look: Look;
 
 const MAX_JOINTS = 32u;
@@ -40,6 +43,11 @@ fn wetnessAt(actor: u32, height: f32) -> f32 {
 }
 
 fn posed(v: Vertex) -> Drawn {
+  if (look.mount[3].w > 0.0) {
+    let p = (look.mount * vec4f(v.position, 1.0)).xyz;
+    let n = (look.mount * vec4f(v.normal.xyz, 0.0)).xyz;
+    return Drawn(vec4f(), n, v.colour, v.hair, p, v.position, 0.0);
+  }
   let first = v.actor * MAX_JOINTS;
   let total = dot(v.weight, vec4f(1.0));
   var m = joints[first + v.joint.x] * (v.weight.x / total);
@@ -199,9 +207,13 @@ fn drawActor(in: Drawn) -> Seen {
   var roughness = in.colour.a;
   // Metal fasteners keep their own polish. Use rest coordinates so fibres
   // and grain stay attached to the surface through skinning and cloth bends.
-  let material = select(u32(look.material), 0u, roughness < 0.32);
+  let wood = look.material == 4.0;
+  let material = select(u32(look.material), 0u, wood || roughness < 0.32);
   let uv = vec2f(in.rest.x + in.rest.z * 0.76, in.rest.y + in.rest.x * 0.19);
   let width = fwidth(uv);
+  // Grain follows the long axis in prop space. Fade the fine fibres at game scale.
+  let board = vec2f(in.rest.x + 0.7 * in.rest.z, in.rest.y);
+  let grainWidth = fwidth(board);
   // A constant U follows a strand. Recover its direction even as the
   // head turns and the loose ends bend, without uploading vertex tangents.
   let along = dpdx(in.point) * dpdy(in.hair.x) - dpdy(in.point) * dpdx(in.hair.x);
@@ -219,6 +231,13 @@ fn drawActor(in: Drawn) -> Seen {
     let angle = atan2(dot(along, plane[1]), dot(along, plane[0]) + 1e-10);
     roughness = (128.0 + 127.0 * fract(angle / PI)) / 255.0;
   } else if (material == 0u) {
+    if (wood) {
+      let warp = mottle(board * vec2f(19, 6), grainWidth * vec2f(19, 6));
+      let rings = sin(430.0 * board.x + 3.5 * warp) * visible(grainWidth * vec2f(65, 6));
+      let fibre = mottle(board * vec2f(275, 13), grainWidth * vec2f(275, 13));
+      colour *= 1.0 + 0.18 * warp + 0.14 * rings + 0.16 * fibre;
+      roughness = 0.58 + 0.08 * warp;
+    }
     roughness *= 127.0 / 255.0;
   } else if (material == CLOTH) {
     // Wool yarn of about two millimetres, spun and dyed by hand.

@@ -96,6 +96,8 @@
 }
 .ground-actions {
   position: fixed;
+  max-height: calc(100dvh - 8px);
+  overflow: auto;
   inset: auto;
   margin: 0;
   padding: 4px;
@@ -109,7 +111,7 @@
   color: #dbb779;
   border-bottom: 1px solid #795f38;
 }
-.ground-actions button {
+.ground-actions button:not([hidden]) {
   display: block;
   width: 100%;
   text-align: left;

@@ -161,6 +161,14 @@
     "rise-female": {
       "seconds": 3.0,
       "speed": 0
+    },
+    "kneel-left": {
+      "seconds": 1.5,
+      "speed": 0
+    },
+    "kneel-right": {
+      "seconds": 1.5,
+      "speed": 0
     }
   }
 }

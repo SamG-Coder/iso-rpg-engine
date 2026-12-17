@@ -1,0 +1,122 @@
+"""blendercli tools/blender/props.py game/assets/props [preview.blend]
+
+One neutral mesh per silhouette. The origin is the centre of the closed hand.
+Blender +Z runs along the prop, -Y points out of its decorated face.
+"""
+import math
+from pathlib import Path
+import sys
+
+import bl_shape
+import bpy
+from mathutils import Matrix
+
+sys.path.insert(0, str(Path(__file__).parent))
+from preview import painted
+
+
+def loft(name, sections, segments=16, exponent=2):
+    bl_shape.command('shape', 'loft', {
+        'name': name, 'sections': sections, 'segments': segments,
+        'steps': 1, 'exponent': exponent, 'cap': 'auto',
+    })
+    return bpy.data.objects[name]
+
+
+def shade(obj, value):
+    # Neutral relief and painted bands. The renderer supplies the finish.
+    mesh = obj.data
+    colour = mesh.color_attributes.new('Col', 'FLOAT_COLOR', 'CORNER')
+    for face in mesh.polygons:
+        tone = value(face.center)
+        for loop in face.loop_indices:
+            colour.data[loop].color = (tone, tone, tone, 0.59)
+
+
+def sword():
+    # One continuous, rounded silhouette with a flared crosspiece.
+    profile = [
+        (-.148, .014, .014), (-.139, .033, .027), (-.118, .037, .032), (-.100, .029, .026),
+        (-.093, .019, .018), (-.082, .019, .018), (-.078, .016, .016), (.075, .016, .016),
+        (.081, .020, .019), (.093, .022, .020), (.101, .109, .020), (.113, .122, .023),
+        (.134, .118, .022), (.147, .054, .020), (.160, .041, .017), (.180, .038, .014),
+        (.573, .032, .012), (.626, .028, .011), (.674, .014, .009), (.681, .006, .006),
+    ]
+    obj = loft('sword', [[z, radius, -depth, depth] for z, radius, depth in profile], exponent=3)
+
+    def bands(p):
+        if abs(p.z) < .08:
+            return .29
+        if p.z < .16:
+            return .43 if .10 < p.z < .136 or p.z < -.10 else .94
+        return .98 if abs(p.x) > .024 else .72
+
+    shade(obj, bands)
+    return obj
+
+
+def shield():
+    profile = [
+        (.063, .238), (.065, .254), (.073, .264), (.090, .264), (.096, .257),
+        (.0965, .240), (.097, .234), (.098, .224), (.099, .210), (.102, .199),
+        (.105, .174), (.108, .075), (.109, .063), (.114, .057), (.121, .042),
+        (.126, .024), (.127, .012),
+    ]
+    disc = loft('shield', [[z, radius, -radius, radius] for z, radius in profile], segments=96)
+    # Alternating long and short rays cut into the central ring.
+    for v in disc.data.vertices:
+        x, y, z = v.co
+        if abs(z - .105) < .0001:
+            factor = .64 + .36 * math.cos(12 * math.atan2(y, x))
+            v.co.x *= factor
+            v.co.y *= factor
+    disc.data.update()
+
+    def bands(p):
+        if p.z < .096:
+            return .30
+        if p.z < .099:
+            return .95 if .0965 < p.z < .097 else .39
+        if p.z < .104:
+            return .74
+        if p.z < .109:
+            return .36
+        return .97 if p.z < .114 else .63
+
+    shade(disc, bands)
+    disc.data.transform(Matrix.Rotation(math.pi / 2, 4, 'X'))
+    loop = loft('loop', [[-.115, .019, -.0629, -.046], [-.101, .021, -.0629, .009],
+                         [-.082, .018, -.020, .017], [.082, .018, -.020, .017],
+                         [.101, .021, -.0629, .009], [.115, .019, -.0629, -.046]])
+    shade(loop, lambda p: .34)
+    bpy.ops.object.select_all(action='DESELECT')
+    for obj in (disc, loop):
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = disc
+    bpy.ops.object.join()
+    return disc
+
+
+def build(folder, scene=None):
+    folder.mkdir(parents=True, exist_ok=True)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    print(bl_shape.preflight())
+    props = [sword(), shield()]
+    check = bl_shape.preflight()
+    if check['risks']:
+        raise ValueError(check)
+    bpy.ops.object.select_all(action='SELECT')
+    bpy.ops.export_scene.gltf(filepath=str(folder / 'props.glb'), use_selection=True,
+                              export_format='GLB', export_materials='NONE',
+                              export_vertex_color='ACTIVE', export_animations=False)
+    if scene:
+        preview = painted('Finish preview')
+        for obj, x in zip(props, (-.24, .24)):
+            obj.location.x = x
+            obj.data.materials.append(preview)
+            obj.color = (.63, .31, .096, 1)
+        bpy.ops.wm.save_as_mainfile(filepath=str(scene), compress=True)
+
+
+if __name__ == '__main__':
+    build(*(Path(arg).resolve() for arg in sys.argv[1:]))

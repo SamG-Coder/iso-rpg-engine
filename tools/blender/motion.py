@@ -234,6 +234,8 @@ CLIPS = {
     'lie-down-female': (lambda phase: rest.transfer(phase * rest.DOWN, female=True), rest.DOWN / FPS, None),
     'sleep-female': (lambda phase: rest.sleep(phase, female=True), rest.BREATH / FPS, None),
     'rise-female': (lambda phase: rest.rise(phase, female=True), rest.UP / FPS, None),
+    'kneel-left': (lambda phase: rest.kneel(phase, 1), 90 / FPS, None),
+    'kneel-right': (lambda phase: rest.kneel(phase, -1), 90 / FPS, None),
 }
 
 

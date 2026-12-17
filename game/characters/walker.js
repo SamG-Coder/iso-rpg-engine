@@ -20,11 +20,13 @@ export class Walker {
   steer = null // [x, z] from keys or a stick, up to length one. Takes the place of the path
   running = true // or walking, as the player likes
   speed = 0
+  turnRate = 0 // smoothed steering input for upper body follow-through
   stamina = 1
   exhausted = false
   #action = null
   #elapsed = 0
   #waking = false
+  #approach = null
   #stride = 0 // phase of walk and run, 0 to 1
   #breath = 0
 
@@ -44,12 +46,38 @@ export class Walker {
     return this.#action
   }
 
+  approachItem(goal, heading, begin) {
+    if (this.#action) return false
+    const [x, , z] = this.actor.position
+    const path = this.land.findPath([x, z], goal)
+    const last = path.at(-1)
+    if (!last || Math.hypot(last[0] - goal[0], last[1] - goal[1]) > 0.001) return false
+    this.stop()
+    this.path = path
+    this.#approach = { path, goal, heading, begin }
+    return true
+  }
+
+  kneel(action, slope) {
+    this.stop()
+    this.#action = action
+    this.actor.groundSlope = slope
+    this.#elapsed = 0
+    this.#waking = false
+    this.#restPose(0)
+  }
+
+  get handlingItem() {
+    return this.#action === 'pickup' || this.#action === 'put-down'
+  }
+
   rest() {
     if (this.#action) return false
-    const { position, heading, sizes } = this.actor
-    const slope = this.land.restSlope(position, heading, sizes?.legs)
+    const { position, heading, sizes, rig } = this.actor
+    const slope = this.land.restSlope(position, heading, sizes?.legs, rig?.footprint())
     if (!slope) return false
     this.stop()
+    rig?.beginRest()
     this.actor.groundSlope = slope
     this.#action = 'lie-down'
     this.#elapsed = 0
@@ -59,6 +87,8 @@ export class Walker {
 
   wake() {
     if (!this.#action) return
+    // Once contact has changed ownership, finish standing before travelling.
+    if (this.handlingItem && this.actor.rig.contacted) return
     this.#waking = true
     if (this.#action === 'sleep') {
       this.#action = 'rise'
@@ -79,16 +109,21 @@ export class Walker {
 
   #restPose(seconds) {
     const suffix = this.walkClip === 'walk-female' ? '-female' : ''
-    const clip = this.#action + suffix
-    const duration = this.motions[clip].seconds
+    const single = this.handlingItem
+    const clip = (single ? 'lie-down' : this.#action) + suffix
+    const rig = this.actor.rig
+    const extra = this.#action === 'sleep' ? 0 : (rig?.transferTime ?? 0)
+    const duration = single ? rig.kneelTime : this.motions[clip].seconds + extra
     // Reverse an interrupted descent from its current frame. Once asleep,
     // use the full get-up action with its own timing and push off the arm.
-    const reversing = this.#action === 'lie-down' && this.#waking
+    const reversing = (single || this.#action === 'lie-down') && this.#waking
     this.#elapsed += reversing ? -seconds : seconds
     const finished = this.#elapsed >= duration - 1e-9
-    if ((reversing && this.#elapsed <= 1e-9) || (this.#action === 'rise' && finished)) {
+    if ((reversing && this.#elapsed <= 1e-9) || ((single || this.#action === 'rise') && finished)) {
+      if (single) rig.finishKneel(finished)
       this.#action = null
       this.actor.groundSlope = null
+      rig?.transfer(null)
       this.speed = 0
       this.#animate(0)
       return
@@ -97,20 +132,26 @@ export class Walker {
       this.#elapsed = Math.max(0, this.#elapsed - duration) % this.motions['sleep' + suffix].seconds
       this.#action = 'sleep'
     }
-    const resting = this.#action + suffix
-    const time = this.#action === 'rise' ? duration - this.#elapsed : this.#elapsed
+    const resting = single ? clip : this.#action + suffix
+    let time = this.#action === 'rise' ? duration - this.#elapsed : this.#elapsed
+    if (single) time = Math.min(time, duration - time)
     const weight = this.#action === 'sleep' ? 1 : Math.min(1, time / BLEND)
     this.speed = approach(this.speed, 0, PICK_UP, seconds)
+    this.turnRate = weight === 1 ? 0 : approach(this.turnRate, 0, TURN, seconds)
     const layers = []
     if (weight < 1) {
       this.#animate(seconds)
       for (const layer of this.actor.motion) layers.push({ ...layer, weight: layer.weight * (1 - weight) })
     }
-    layers.push({ clip: resting, phase: this.#elapsed / this.motions[resting].seconds, weight })
+    // Blend into the kneeling reach after the trailing knee takes weight.
+    const elapsed = rig?.transfer(this.#action, this.#elapsed, layers) ?? this.#elapsed
+    const remaining = 1 - layers.reduce((sum, layer) => sum + layer.weight, 0)
+    layers.push({ clip: resting, phase: elapsed / this.motions[resting].seconds, weight: remaining })
     this.actor.motion = layers
   }
 
   stop() {
+    this.#approach = null
     this.path = []
     this.steer = null
   }
@@ -131,14 +172,21 @@ export class Walker {
       return
     }
     const [x, , z] = actor.position
+    if (this.#approach && (this.path !== this.#approach.path || this.steer)) this.#approach = null
     const { way, pace } = this.#direction(x, z)
     const fastest = RUN_SPEED / drag(land.depth(x, z))
     this.speed = approach(this.speed, Math.min(pace, fastest), PICK_UP, seconds)
     let running = false
+    const facing = way ?? this.#approach?.heading ?? actor.heading
+    const turn = Math.atan2(Math.sin(facing - actor.heading), Math.cos(facing - actor.heading))
+    this.turnRate = approach(this.turnRate, Math.max(-1, Math.min(1, turn)), TURN, seconds)
+    actor.heading += turn * (1 - Math.exp(-TURN * seconds))
     if (way !== null) {
-      const turn = Math.atan2(Math.sin(way - actor.heading), Math.cos(way - actor.heading))
-      actor.heading += turn * (1 - Math.exp(-TURN * seconds))
-      const step = this.speed * seconds
+      let step = this.speed * seconds
+      if (this.#approach && this.path.length === 1) {
+        const [tx, tz] = this.#approach.goal
+        step = Math.min(step, Math.hypot(tx - x, tz - z))
+      }
       const next = land.slide([x, z], [x + Math.sin(way) * step, z + Math.cos(way) * step])
       actor.position = [next[0], land.height(...next), next[1]]
       const distance = Math.hypot(next[0] - x, next[1] - z)
@@ -147,6 +195,14 @@ export class Walker {
     }
     this.#energy(seconds, running)
     this.#animate(seconds)
+    if (this.#approach && !this.path.length && Math.abs(turn) < 0.01 && !this.moving) {
+      const { goal, heading, begin } = this.#approach
+      this.#approach = null
+      if (Math.hypot(goal[0] - x, goal[1] - z) < 0.002) {
+        actor.heading = heading
+        begin()
+      }
+    }
   }
 
   #direction(x, z) {
@@ -157,9 +213,10 @@ export class Walker {
         ? { way: null, pace: 0 }
         : { way: Math.atan2(...this.steer), pace: push < 0.6 ? WALK_SPEED : this.#usual }
     }
+    const arrival = this.#approach ? 0.001 : ARRIVED
     while (
       this.path.length &&
-      Math.hypot(this.path[0][0] - x, this.path[0][1] - z) < (this.path.length > 1 ? 0.5 : ARRIVED)
+      Math.hypot(this.path[0][0] - x, this.path[0][1] - z) < (this.path.length > 1 ? 0.5 : arrival)
     )
       this.path.shift()
     if (!this.path.length) return { way: null, pace: 0 }

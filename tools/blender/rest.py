@@ -221,6 +221,59 @@ def transfer(frame, breath=0, push=0, female=False):
     return pose
 
 
+def kneel(phase, side):
+    """From frame 95 of the descent, settle on both knees and hinge to one side.
+
+    The legs are identical for both reaches, so switching hands keeps both
+    shins planted. Reverse the entry to return to the ordinary Rest sequence.
+    """
+    frame = min(phase, 1 - phase) * 90
+    pose = transfer(95)
+    plant, sit, lean = sample([(0, 0, 0, 0), (18, 1, 0, .16),
+                               (32, 1, .66, .72), (42, 1, 1, 1)], frame)
+    pelvis = pose['hips'].slerp(rotate('X', 12 + 37 * sit), plant)
+    spine = pose['spine'].slerp(rotate('X', 9 + 6 * sit), plant)
+    ribs = rotate('Y', side * 25 * lean) @ rotate('X', 31 + 44 * sit)
+    chest = pose['chest'].slerp((pelvis @ spine).inverted() @ ribs, plant)
+    pose.update(hips=pelvis, spine=spine, chest=chest)
+    pose['neck'] = pose['neck'].slerp(rotate('X', -10 * lean), plant)
+    pose['head'] = pose['head'].slerp(rotate('X', -6 * lean), plant)
+
+    for limb, sign in [('R', -1), ('L', 1)]:
+        thigh, shin, foot, toe = [part + '.' + limb for part in ('thigh', 'shin', 'foot', 'toe')]
+        # The thigh swings around the knee. Keep the shin independent of the
+        # pelvic tilt and uncurl the toes as the instep settles.
+        knee = Vector((sign * .12, .13, .069))
+        upper = pivot(shin) - pivot(thigh)
+        lower = pivot(foot) - pivot(shin)
+        axis = Vector((knee.x - pivot(thigh).x, -.045 - .25 * sit, 0))
+        axis.z = -math.sqrt(upper.length_squared - axis.length_squared)
+        top = (pelvis @ pose[thigh]).slerp(upper.rotation_difference(axis), plant)
+        bottom = (top @ pose[shin]).slerp(lower.rotation_difference(Vector((sign * .03, .4, .054))), plant)
+        sole = (bottom @ pose[foot]).slerp(rotate('X', 126), plant)
+        pose[thigh] = pelvis.inverted() @ top
+        pose[shin] = top.inverted() @ bottom
+        pose[foot] = bottom.inverted() @ sole
+        pose[toe] = pose[toe].slerp(Quaternion(), plant)
+        if limb == 'R':
+            root = knee - top @ upper - pelvis @ (pivot(thigh) - pivot('hips'))
+            pose['offset'] = root - pivot('hips')
+
+        collar = 'shoulder.' + limb
+        glide = 24 if side == sign else 4
+        pose[collar] = pose[collar].slerp(rotate('Z', -sign * glide) @ rotate('Y', -sign * 10), lean)
+        # Let the free hand hang beside the thigh while the other reaches.
+        arm = [part + '.' + limb for part in ('upperarm', 'forearm', 'hand')]
+        socket = Vector((sign * .20, -.03, .55))
+        wrist = Vector((sign * .34, -.04, .23))
+        relaxed = {}
+        forearm = reach(relaxed, arm, ribs @ pose[collar], socket, wrist, Vector((sign, 1, 0)), Quaternion(), .05)
+        relaxed[arm[2]] = forearm.inverted() @ rotate('Z', -sign * 48)
+        for bone in arm:
+            pose[bone] = pose[bone].slerp(relaxed[bone], lean)
+    return pose
+
+
 def rise(phase, female=False):
     frame, lean = sample([(0, DOWN, 0), (30, 164, 6), (61, 134, 4), (96, 95, 2),
                           (118, 68, 7), (149, 35, 6), (180, 0, 0)], phase * UP)

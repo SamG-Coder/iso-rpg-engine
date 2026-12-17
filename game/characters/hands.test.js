@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { Hands, PROPS } from './hands.js'
+import { Walker } from './walker.js'
+
+const { motions } = JSON.parse(readFileSync(new URL('../assets/hero/parts.json', import.meta.url)))
+
+// The controller owns transfers even when the renderer skips a frame.
+function scene() {
+  const actor = { position: [0, 0, 0], heading: 0, skeleton: { names: [] } }
+  const land = {
+    height: () => 0,
+    depth: () => 0,
+    restSlope: () => [0, 0],
+    findPath: (_, goal) => [goal],
+    slide: (_, goal) => goal,
+  }
+  const ground = new Set()
+  const layer = { ground, createPart: (_, options) => options }
+  const walker = new Walker(actor, motions, land)
+  const hands = new Hands(walker, layer, { tool: {}, shield: {} })
+  actor.rig = hands
+  const tool = { ...PROPS.sword, mesh: 'tool' }
+  hands.equip('R', tool, { material: 'leather' })
+  const [part] = actor.attachments
+  assert.ok(hands.putDown('R'))
+  walker.update(hands.kneelTime)
+  const [item] = ground
+  assert.equal(item.part, part)
+  assert.equal(hands.itemAt(item.position[0], item.position[2]), item)
+  return { actor, hands, ground, item, walker }
+}
+
+for (const side of ['L', 'R']) {
+  test(`use the free ${side} hand and preserve both items when travel interrupts after contact`, () => {
+    const { actor, hands, ground, item, walker } = scene()
+    const other = side === 'L' ? 'R' : 'L'
+    hands.equip(other, 'shield')
+    const [occupied] = actor.attachments
+    actor.position = [3, 0, 2]
+    assert.ok(hands.pickUp(item))
+    for (let frame = 0; frame < 360 && !walker.action; frame++) walker.update(1 / 60)
+    assert.equal(walker.action, 'pickup')
+    walker.update(2.6)
+    walker.path = [[5, 0]]
+    walker.update(3)
+    assert.equal(walker.action, null)
+    assert.equal(ground.size, 0)
+    assert.equal(hands.held(side), item.prop)
+    assert.deepEqual(actor.attachments, [occupied, item.part])
+    assert.equal(item.part.material, 'leather')
+  })
+}
+
+test('cancelling before contact restores the same ground item and mount', () => {
+  const { hands, item, ground, walker, actor } = scene()
+  const mount = item.part.mount.slice()
+  assert.equal(hands.freeHand(item), 'R')
+  assert.ok(hands.pickUp(item))
+  walker.update(0)
+  walker.update(2)
+  walker.wake()
+  walker.update(2)
+  assert.equal(walker.action, null)
+  assert.deepEqual(actor.attachments, [])
+  assert.deepEqual([...ground], [item])
+  assert.deepEqual(item.part.mount, mount)
+})
+
+test('full hands leave the item on the ground and preserve the current route', () => {
+  const { hands, item, ground, walker } = scene()
+  hands.equip('R', 'shield')
+  hands.equip('L', 'shield')
+  walker.path = [[2, 0]]
+  assert.equal(hands.pickUp(item), false)
+  assert.deepEqual([...ground], [item])
+  assert.deepEqual(walker.path, [[2, 0]])
+})

@@ -25,9 +25,11 @@ async function readGLB(url) {
 
 // One mesh with its vertices interleaved for the GPU. `jointOf` maps its joints to the skeleton's.
 function packMesh({ attributes, indices }, read, jointOf) {
-  const [positions, normals, colours, joints, weights] = ['POSITION', 'NORMAL', 'COLOR_0', 'JOINTS_0', 'WEIGHTS_0'].map(
+  const [positions, normals, colours] = ['POSITION', 'NORMAL', 'COLOR_0'].map(
     (name) => read(attributes[name]),
   )
+  const joints = jointOf && read(attributes.JOINTS_0)
+  const weights = jointOf && read(attributes.WEIGHTS_0)
   const places = attributes.TEXCOORD_0 === undefined ? null : read(attributes.TEXCOORD_0)
   const count = positions.length / 3
   const vertices = new ArrayBuffer(count * VERTEX_BYTES)
@@ -43,6 +45,7 @@ function packMesh({ attributes, indices }, read, jointOf) {
     }
     for (let k = 0; k < 4; k++) {
       shorts[at / 2 + 8 + k] = colours[i * 4 + k] * colourScale
+      if (!jointOf) continue
       unsigned[at + 32 + k] = jointOf[joints[i * 4 + k]]
       unsigned[at + 36 + k] = Math.round(weights[i * 4 + k] * 255)
     }
@@ -52,12 +55,12 @@ function packMesh({ attributes, indices }, read, jointOf) {
   return { vertices, indices: Uint32Array.from(read(indices)) }
 }
 
-// Returns { skeleton, meshes: {name: mesh} }. Clothes are read with the skeleton of their wearer.
+// Rigid meshes are authored at their attachment origin. Clothes share the wearer's skeleton.
 export async function loadModel(url, skeleton) {
   const { json, read } = await readGLB(url)
-  const skin = json.skins[0]
-  skeleton ??= new Skeleton(json, read)
-  const jointOf = skin.joints.map((node) => skeleton.names.indexOf(json.nodes[node].name))
+  const skin = json.skins?.[0]
+  if (skin) skeleton ??= new Skeleton(json, read)
+  const jointOf = skin?.joints.map((node) => skeleton.names.indexOf(json.nodes[node].name))
   const meshes = {}
   for (const { mesh, name } of json.nodes)
     if (mesh !== undefined) meshes[name] = packMesh(json.meshes[mesh].primitives[0], read, jointOf)
@@ -122,7 +125,7 @@ export class Skeleton {
   // Blends clips into joint matrices for the GPU. `layers` lists { clip, phase, weight } with phases
   // from 0 to 1. `place` is the matrix that puts the model into the world, `sizes` comes from
   // sizesFor(). The same array is returned every time.
-  pose(layers, place, sizes = this.usual) {
+  pose(layers, place, sizes = this.usual, rig) {
     const { local, world, matrices } = this
     local.translation.set(this.rest.translation)
     local.rotation.set(this.rest.rotation)
@@ -148,6 +151,8 @@ export class Skeleton {
       compose(matrices, i * 16, t, i * 3, local.rotation, i * 4)
       multiply(world, i * 16, parent < 0 ? place : world, Math.max(0, parent) * 16, matrices, i * 16)
     }
+    // Adjust the joint frames before applying skin widths so rigid parts keep their shape.
+    rig?.pose(this, place, sizes)
     for (let i = 0; i < this.names.length; i++) {
       stretch(world, i * 16, sizes.width[i], sizes.length[i])
       multiply(matrices, i * 16, world, i * 16, this.unbind, i * 16)
