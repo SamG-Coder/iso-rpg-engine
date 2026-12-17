@@ -244,7 +244,29 @@ test('right-clicks find the same packed resource from eight headings across a ch
       assert.equal(source.kind, kind)
       assert.equal(source.index, 1)
       assert.equal(source.key, resourceKey(-0.1, 0.2))
-      assert.equal(resourceAt(world, [10, 1, 10], eye), undefined)
+      const offRay = [point[0] + 3 * eye[2], 1, point[2] - 3 * eye[0]]
+      assert.equal(resourceAt(world, offRay, eye), undefined)
+    }
+  }
+})
+
+test('oak clicks reach the scaled top across chunk boundaries and miss above it', () => {
+  for (const scale of [0.85, 1, 1.15]) {
+    const chunk = {
+      i: -1, j: 0, draws: [{ species: 0, first: 0, count: 1 }],
+      instances: new Float32Array([-0.1, 1, 0.2, scale, 0, 0, 0, 0]),
+    }
+    const world = { chunks: [chunk], species: [{ name: 'oak' }] }
+    for (let i = 0; i < 8; i++) {
+      const angle = i * Math.PI / 4
+      const eye = [Math.sin(angle), Math.SQRT1_2, Math.cos(angle)]
+      const pick = (height) => {
+        const distance = height / eye[1]
+        return resourceAt(world, [-0.1 - distance * eye[0], 1, 0.2 - distance * eye[2]], eye)
+      }
+      assert.equal(pick(6)?.kind, 'tree')
+      assert.equal(pick(13 * scale)?.kind, 'tree')
+      assert.equal(pick(13 * scale + 1), undefined)
     }
   }
 })
