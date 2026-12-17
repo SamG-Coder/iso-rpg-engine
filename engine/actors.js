@@ -60,8 +60,11 @@ export class ActorLayer {
     return this.actors.length + this.ground.size >= MAX_ACTORS
   }
 
-  constructor(device, pipelines) {
+  constructor(device, pipelines, compact = false) {
     this.device = device
+    // Reserve the hero and one companion on phones. Grow for other actors
+    // and drops, keeping the layers for reuse until the tile size changes.
+    this.initialSeats = compact ? 2 : MAX_ACTORS
     this.joints = createBuffer(device, new Float32Array(MAX_ACTORS * MAX_JOINTS * 16), GPUBufferUsage.STORAGE)
     this.infoData = new Float32Array(4 + MAX_ACTORS * ACTOR_FLOATS)
     this.info = createBuffer(device, this.infoData, GPUBufferUsage.STORAGE)
@@ -72,10 +75,11 @@ export class ActorLayer {
     this.#makeTiles(TILE_PIXELS[0])
   }
 
-  #makeTiles(pixels) {
+  #makeTiles(pixels, count = 0) {
     for (const texture of Object.values(this.tiles ?? {})) texture.destroy()
     this.mostPixels = pixels
-    this.seats = Math.max(1, Math.floor(ALL_PIXELS / pixels ** 2))
+    const capacity = Math.max(1, Math.floor(ALL_PIXELS / pixels ** 2))
+    this.seats = Math.min(capacity, Math.max(this.initialSeats, count))
     const { TEXTURE_BINDING, RENDER_ATTACHMENT, STORAGE_BINDING } = GPUTextureUsage
     const layers = (size, format, usage) =>
       this.device.createTexture({ size: [size, size, this.seats], format, usage: usage | TEXTURE_BINDING })
@@ -124,11 +128,12 @@ export class ActorLayer {
     // Leave room for dropped items when zoomed in. Each uses a world-space
     // tile so walking away never moves or clips it against the hero's tile.
     const active = this.actors.filter((actor) => !actor.hidden)
-    const count = active.length + this.ground.size
+    const count = Math.min(MAX_ACTORS, active.length + this.ground.size)
     const budget = Math.sqrt(ALL_PIXELS / Math.max(1, count))
     const sizes = TILE_PIXELS.filter((size) => size <= budget)
     const pixels = sizes.find((size) => size >= wanted) ?? sizes.at(-1) ?? TILE_PIXELS[0]
-    if (pixels !== this.mostPixels) this.#makeTiles(pixels)
+    if (pixels !== this.mostPixels) this.#makeTiles(pixels, count)
+    else if (count > this.seats) this.#makeTiles(pixels, Math.max(count, this.seats * 2))
     this.tilePixels = Math.min(pixels, wanted)
     this.shown = active.slice(0, this.seats)
     if (this.ground.size) {

@@ -27,14 +27,23 @@ struct Ground {
   @location(0) point: vec2f,
 }
 
+fn groundVertex(texel: vec2u, chunk: u32) -> Ground {
+  let corner = world.corner + vec2f(vec2u(chunk % WINDOW_CHUNKS, chunk / WINDOW_CHUNKS)) * CHUNK;
+  let p = corner + (vec2f(texel) + 0.5) / f32(CHUNK_TEXELS) * CHUNK;
+  return Ground(clipPosition(vec3f(p.x, groundHeight(p), p.y)), p);
+}
+
+@vertex
+fn gridVertex(@builtin(vertex_index) index: u32, @builtin(instance_index) chunk: u32) -> Ground {
+  let stride = CHUNK_TEXELS + 1u;
+  return groundVertex(vec2u(index % stride, index / stride), chunk);
+}
+
 @vertex
 fn terrainVertex(@builtin(vertex_index) index: u32, @builtin(instance_index) chunk: u32) -> Ground {
   let quad = index / 6u;
   var corners = array(vec2u(0, 0), vec2u(0, 1), vec2u(1, 0), vec2u(1, 0), vec2u(0, 1), vec2u(1, 1));
-  let texel = vec2u(quad % CHUNK_TEXELS, quad / CHUNK_TEXELS) + corners[index % 6u];
-  let corner = world.corner + vec2f(vec2u(chunk % WINDOW_CHUNKS, chunk / WINDOW_CHUNKS)) * CHUNK;
-  let p = corner + (vec2f(texel) + 0.5) / f32(CHUNK_TEXELS) * CHUNK;
-  return Ground(clipPosition(vec3f(p.x, groundHeight(p), p.y)), p);
+  return groundVertex(vec2u(quad % CHUNK_TEXELS, quad / CHUNK_TEXELS) + corners[index % 6u], chunk);
 }
 
 // Two scales turned against each other hide the repeat.
