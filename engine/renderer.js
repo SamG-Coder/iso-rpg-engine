@@ -1,6 +1,7 @@
 // The frame: rasterise -> bridge -> sun rays -> refresh cache -> light -> water -> filter -> present -> final.
 import { ActorLayer, createActorPipelines, VERTEX_LAYOUT } from './actors.js'
 import { RigidBatch, TRANSFORMS } from './rigid.js'
+import { TreeMesh, TREE_VERTEX } from './tree.js'
 import { dot } from './camera.js'
 import { MAX_INSTANCES, TEXELS, WINDOW_CHUNKS } from './chunk.js'
 import { Culling } from './culling.js'
@@ -16,6 +17,7 @@ import terrainCode from './shaders/terrain.wgsl?raw'
 import soilCode from './shaders/soil.wgsl?raw'
 import tileCode from './shaders/tile.wgsl?raw'
 import gbufferCode from './shaders/gbuffer.wgsl?raw'
+import treeCode from './shaders/tree.wgsl?raw'
 import raysCode from './shaders/rays.wgsl?raw'
 import radianceCode from './shaders/radiance.wgsl?raw'
 import bridgeCode from './shaders/bridge.wgsl?raw'
@@ -95,7 +97,7 @@ export class Renderer {
   async createPipelines() {
     const { device } = this
     const raster = device.createShaderModule({
-      code: viewCode + worldCode + terrainCode + soilCode + tileCode + gbufferCode,
+      code: viewCode + worldCode + terrainCode + soilCode + tileCode + gbufferCode + treeCode,
     })
     const surfacePipeline = (name, topology, buffers = [], vertex = name) =>
       device.createRenderPipelineAsync({
@@ -126,6 +128,7 @@ export class Renderer {
     const compiling = {
       terrainPipeline: surfacePipeline('terrain', 'triangle-list', [], this.phone ? 'grid' : 'terrain'),
       cardPipeline: surfacePipeline('card', 'triangle-strip'),
+      treePipeline: surfacePipeline('tree', 'triangle-list', [TREE_VERTEX]),
       rigidPipeline: surfacePipeline('rigid', 'triangle-list', [VERTEX_LAYOUT, TRANSFORMS]),
       bridgePipeline: computePipeline(device, viewCode + bridgeCode),
       cachePipeline: computePipeline(device, rays + radianceCode + cacheCode, { STOP_ABOVE: 1 }),
@@ -156,7 +159,7 @@ export class Renderer {
     if (this.phone) this.terrainIndices = terrainIndices(device)
     this.wading = new Wading(world, this.wake, this.drops)
     const buffer = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST })
-    this.viewData = new Float32Array(76 + 4 * MAX_FIRES)
+    this.viewData = new Float32Array(96 + 4 * MAX_FIRES)
     this.view = buffer(this.viewData.byteLength, GPUBufferUsage.UNIFORM)
     this.rigid = new RigidBatch(device, this.rigidPipeline, this.view)
     this.visible = buffer(WINDOW_CHUNKS ** 2 * MAX_INSTANCES * 4, GPUBufferUsage.STORAGE)
@@ -173,6 +176,7 @@ export class Renderer {
     const shared = [this.view, info, heights, repeat, soil, groundAlbedo]
 
     this.terrainGroup = bindGroup(device, this.terrainPipeline, [...shared, groundNormal])
+    this.treeMesh = new TreeMesh(device, this.treePipeline, this.view, world, repeat)
     this.cardGroup = bindGroup(device, this.cardPipeline, [
       ...[this.view, null, heights, repeat, null, null, null],
       ...[instances, speciesTable, this.visible],
@@ -306,6 +310,7 @@ export class Renderer {
     const basins = this.rigid.cull(camera, width, height)
     this.device.queue.writeBuffer(this.visible, 0, culling.ids, 0, culling.total)
     this.waterInView = Boolean(this.world.water) && (basins || culling.chunks.some(({ wet }) => wet))
+    this.leavesInView = this.world.species.some(({ moving }, i) => culling.count[i] && moving?.some((part) => part.leaf))
   }
 
   // The bindings of a species' card, made when it is first seen.
@@ -315,7 +320,7 @@ export class Renderer {
   }
 
   // `historyLimit` caps how many old frames a pixel may lean on. `cacheRefreshes` does so for the cache.
-  // A `finished` image needs no more light. Only its water moves on.
+  // A `finished` image needs no more light. Wind and water continue.
   render(camera, { time, sky, lantern, fires, historyLimit, cacheRefreshes, debugView, finished, cut, softness, marker }) {
     const { device, size, world } = this
     const past = this.previous ?? camera
@@ -338,6 +343,7 @@ export class Renderer {
     const encoder = device.createCommandEncoder()
     this.moveActors(encoder, camera, time)
     const cutDepth = dot(cut.position, camera.toEye) - dot(camera.focus, camera.toEye)
+    const { tree } = world
     this.viewData.set([
       ...[...camera.right, camera.pixelsPerMetre],
       ...[...camera.up, past.pixelsPerMetre],
@@ -356,11 +362,16 @@ export class Renderer {
       ...[camera.target[0], camera.target[2]].map((metres) => Math.floor(metres / CACHE_CELL) - CACHE_SIDE / 2),
       ...[softness, nearby.length],
       ...(marker ? [...marker.position, marker.radius, marker.strength] : [0, 0, 0, 0]),
-      ...[...camera.shift, ...world.tiltDirection],
+      ...camera.shift, ...(tree?.direction ?? [0, 0]),
       ...this.wake.view,
       ...this.changedPixels(camera),
+      ...(tree ? [tree.id + 1, tree.pose.shake, tree.pose.fall, tree.pose.bend] : [0, 0, 0, 0]),
+      ...(tree ? [...tree.position, tree.height] : [0, 0, 0, 0]),
+      ...[0, 0, 0, 0, 0, 0, 0, 0],
+      tree?.pose.cut ?? 0, tree?.pose.radius ?? 0, tree?.radius ?? 0, 0,
       ...nearby.flatMap(({ x, y, z, strength }) => [x, y, z, strength]),
     ])
+    if (tree) this.viewData.set(tree.part, 84) // includes packed u32 words
     device.queue.writeBuffer(this.view, 0, this.viewData)
 
     if (!finished) {
@@ -476,6 +487,7 @@ export class Renderer {
       pass.setBindGroup(1, this.cardsOf(species))
       pass.draw(4, count[species], 0, first[species])
     }
+    this.treeMesh.draw(pass, this.world.tree)
     this.rigid.draw(pass)
     pass.setPipeline(this.terrainPipeline)
     pass.setBindGroup(0, this.terrainGroup)

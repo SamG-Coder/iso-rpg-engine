@@ -1,4 +1,4 @@
-// The first screen: choose a race, a gender and a look, and give the hero a name. The hero stands in
+// Choose a race, a gender and a look, and give the hero a name. The hero stands in
 // the world behind it, see closeup.js.
 //
 // Every choice is a row that can be reached with the mouse, the keyboard, a controller or a finger.
@@ -72,7 +72,7 @@ export class CreationScreen {
   #rows = []
   #done
 
-  constructor() {
+  constructor(area) {
     const { name, look } = savedHero()
     this.look = { ...DEFAULT_LOOK, ...look }
     this.name = element('input', {
@@ -85,7 +85,7 @@ export class CreationScreen {
     })
     this.story = element('p', { className: 'story' })
     this.progress = element('i')
-    this.status = element('span', { role: 'status' }, 'Growing the garden')
+    this.status = element('span', { role: 'status' }, `Loading ${area}`)
     this.begin = element('button', { className: 'begin', disabled: true, onclick: () => this.#finish() }, 'Begin journey')
     const button = (className, label, onclick, ...content) =>
       element('button', { className, ariaLabel: label, title: label, onclick }, ...content)
@@ -384,11 +384,6 @@ export class CreationScreen {
     if (share < 1) return
     this.begin.disabled = false
     this.root.classList.add('loaded')
-  }
-
-  fail(message) {
-    this.root.classList.remove('loaded')
-    this.status.textContent = message
   }
 
   #finish() {

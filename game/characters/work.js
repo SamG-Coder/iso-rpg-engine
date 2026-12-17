@@ -202,7 +202,10 @@ export function climb(sway) {
           ],
         }
       }
-      sway(tilt)
+      // The crown follows the grip a fraction of a beat later, then
+      // rebounds as the climber lets go.
+      const bend = 0.036 * pulse(t, 2.14, 2.39, 3.07, 3.56) * Math.sin((t - 2.18) * 15)
+      sway(t > 2.06 && t < 3.56 ? { shake: tilt, bend, fall: 0 } : null)
     },
   }
 }
@@ -231,7 +234,7 @@ export function chop(slot, low, sway, logCentre = 0.164) {
   const other = otherHand(side)
   return {
     label: low ? 'Cutting wood' : 'Felling tree',
-    contact, duration: contact + (low ? 1.02 : 1.37), release: 0.44,
+    contact, duration: contact + (low ? 1.02 : 1.94), release: 0.44,
     sample(pose, t, walker, fade = 0) {
       const scale = walker.actor.sizes?.legs ?? 1
       const weight = (1 - fade) * pulse(t, 0, 0.39, contact + 0.35, contact + 0.96)
@@ -292,9 +295,17 @@ export function chop(slot, low, sway, logCentre = 0.164) {
         weight, pitch: 1.23,
       }
       if (!low) {
-        const shake = time > 0 ? 0.018 * Math.sin(time * 25) * Math.exp(-12 * time) : 0
-        const fall = ease((t - contact - 0.14) / 1.21)
-        sway(shake * weight, fall * fall)
+        // Each blow sends a slower wave up the trunk. Once the hinge
+        // gives way gravity accelerates the fall into a short rebound.
+        const wave = (age, rate, damping) => age > 0 ? Math.sin(age * rate) * Math.exp(-age * damping) : 0
+        const shock = (delay, rate, damping) => strokes.reduce((sum, { hit, lift }) =>
+          sum + lift * wave(t - hit - delay, rate, damping), 0) * (1 - fade)
+        const progress = Math.max(0, Math.min(1, (t - contact - 0.14) / 1.31))
+        const impact = t - contact - 1.45
+        const shake = 0.022 * shock(0, 25, 10)
+        const fall = progress ** 2.5 * Math.PI / 2 - 0.093 * Math.abs(wave(impact, 16, 7))
+        const bend = 0.028 * shock(0.07, 14, 6) - 0.065 * Math.sin(2 * fall) + 0.08 * wave(impact, 19, 6)
+        sway(t > strokes[0].hit && fade < 1 ? { shake, fall, bend } : null)
       }
     },
   }

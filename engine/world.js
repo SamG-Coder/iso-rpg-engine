@@ -2,8 +2,9 @@
 // GPU have a fixed size and wrap around, so moving on only replaces chunks. Only a species that is
 // met for the first time takes more memory.
 import { BrickStore } from './bricks.js'
-import { CELLS, CHUNK, INSTANCE_FLOATS, MAX_INSTANCES, MAX_PARTS, PART_WORDS, TEXELS, WINDOW_CHUNKS } from './chunk.js'
+import { CELLS, CHUNK, INSTANCE_FLOATS, MAX_INSTANCES, MAX_PARTS, PART_WORDS, TEXELS, WINDOW_CHUNKS, wholeBrick } from './chunk.js'
 import { TEXELS_PER_METRE, uploadImage } from './impostor.js'
+import { BLOCK } from './voxelize.js'
 
 const WINDOW = CHUNK * WINDOW_CHUNKS // metres
 const SLOTS = WINDOW_CHUNKS ** 2
@@ -25,7 +26,7 @@ export class World {
   chunks = new Array(SLOTS).fill(null)
   origin = [0, 0] // the first chunk of the window, counted in chunks
   version = 0 // goes up with every change to what stands in the world
-  tiltDirection = [1, 0]
+  tree = null // the tree the hero is working on
   motion = 0
   changes = []
   #heights = new Float32Array(SIDE_TEXELS ** 2 * 2) // of the ground and of the water
@@ -38,22 +39,39 @@ export class World {
     this.motion++
   }
 
-  // Only the active card moves. Its packed instance reserves the last
-  // float for a rotation from vertical about the base.
-  tilt(chunk, index, angle, heading) {
+  // The mesh replaces exactly one instance. Keep a felled tree in its
+  // landing pose until the replacement chunks arrive together.
+  tilt(chunk, index, heading, pose) {
     if (this.chunks[chunk.slot] !== chunk) return
-    const offset = index * INSTANCE_FLOATS + 7
-    if (!angle && !chunk.instances[offset]) return
-    this.tiltDirection = [Math.sin(heading), Math.cos(heading)]
-    chunk.instances[offset] = angle
-    const at = chunk.slot * MAX_INSTANCES * INSTANCE_FLOATS + offset
-    this.device.queue.writeBuffer(this.instances, at * 4, chunk.instances, offset, 1)
+    const id = chunk.slot * MAX_INSTANCES + index
+    if (!pose) {
+      if (this.tree?.id === id) this.#releaseTree()
+      return
+    }
+    if (this.tree?.id !== id) {
+      if (this.tree) this.#releaseTree()
+      this.tree = this.#movingTree(chunk, index, id, heading)
+    }
+    this.tree.pose = pose
+    this.invalidate(this.tree.position, this.tree.radius)
+  }
+
+  #movingTree(chunk, index, id, heading) {
     const start = index * INSTANCE_FLOATS
-    const [x, y, z, scale, , species] = chunk.instances.subarray(start, start + 6)
-    const edge = this.cardOf(species).rect
-    const radius = Math.hypot(Math.max(-edge[0], edge[2]), edge[3] / Math.sqrt(2 / 3)) * scale
-    this.invalidate([x, y, z], radius)
-    chunk.tilted = angle ? { position: [x, y, z], radius } : null
+    const [x, y, z, scale, turn, species] = chunk.instances.subarray(start, start + 6)
+    const { moving, brick } = this.species[species]
+    const bounds = brick.size.map((n, i) => Math.max(-brick.min[i], brick.min[i] + n * BLOCK * brick.voxel) * scale)
+    return {
+      id, chunk, moving, scale, position: [x, y, z], height: bounds[1],
+      radius: Math.hypot(...bounds), direction: [Math.sin(heading), Math.cos(heading)],
+      part: wholeBrick({ x, y, z, scale, heading: turn }, brick),
+    }
+  }
+
+  #releaseTree() {
+    const { position, radius, pose } = this.tree
+    this.invalidate(position, radius, pose.fall > 0)
+    this.tree = null
   }
 
   // `ground` lists up to eight soils, `water` says how all water looks. Where it is and how high it
@@ -100,12 +118,14 @@ export class World {
 
   // Returns what chunk.js has to know about a species in order to plant it. `closeCard` is a finer
   // picture of it for when the camera is near.
-  addSpecies(name, { card, closeCard, brick, followsGround }) {
-    const index = this.species.push({ name, card, closeCard, followsGround, solid: !!brick }) - 1
+  addSpecies(name, { card, closeCard, brick, followsGround, moving }) {
+    const index = this.species.push({ name, card, closeCard, followsGround, solid: !!brick, moving }) - 1
     this.#describe(index)
     if (!brick) return { index }
     const { min, voxel, size, filled } = brick
-    return { index, brick: { min, voxel, size, filled, directory: this.bricks.add(brick) } }
+    const stored = { min, voxel, size, directory: this.bricks.add(brick) }
+    this.species[index].brick = stored
+    return { index, brick: { ...stored, filled } }
   }
 
   // The card that a species shows at the present zoom.
@@ -183,10 +203,7 @@ export class World {
     queue.writeBuffer(this.instances, slot * MAX_INSTANCES * INSTANCE_FLOATS * 4, instances)
     queue.writeBuffer(this.brickParts, slot * MAX_PARTS * PART_WORDS * 4, parts)
     this.#storeCells(chunk, slot)
-    // Tilting moves only the card. Its shadow can extend far beyond it
-    // and changes only once the worker replaces the ray grid.
-    const previous = this.chunks[slot]?.tilted
-    if (previous) this.invalidate(previous.position, previous.radius, true)
+    if (this.tree?.chunk.slot === slot) this.#releaseTree()
     this.chunks[slot] = { ...chunk, slot, tall: this.#tallPlants(chunk), heights: null, soil: null, parts: null }
   }
 
