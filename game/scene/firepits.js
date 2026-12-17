@@ -37,7 +37,6 @@ function billets({ x, y, z, slope }, layers) {
 // original stone transforms even after the terrain underneath streams out.
 export class Firepits {
   pits = new Set()
-  resting = null
 
   constructor(engine, meshes, land) {
     Object.assign(this, { engine, meshes, land })

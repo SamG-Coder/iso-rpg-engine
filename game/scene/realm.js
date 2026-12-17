@@ -1,6 +1,7 @@
 // Keeps the world around the hero loaded: first the species that grow there, then the chunks.
 import { CHUNK, WINDOW_CHUNKS } from '../../engine/chunk.js'
 import { makeGround } from '../../content/treegen.js'
+import { Daylight } from './daylight.js'
 import { Flora, SEEN_CLOSE } from './flora.js'
 import { GROUND } from './ground.js'
 import { Land } from './land.js'
@@ -31,6 +32,7 @@ const SPECIES_OF = REGION_NAMES.map((name) => {
 })
 
 export class Realm {
+  daylight = new Daylight()
   #regions = new Map() // the regions that touch a chunk, by chunk
   #workers = []
   #turn = 0
