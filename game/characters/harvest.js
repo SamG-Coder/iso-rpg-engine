@@ -4,6 +4,8 @@ import { Fallen } from '../scene/fallen.js'
 import { axe, stick, stone, wood } from './crafting.js'
 import { Work, gatherLow, pluck, climb, chop } from './work.js'
 
+const LOG_REACH = 0.66
+
 // Approach logs broadside so the hero's feet stay clear of their ends.
 function headings(source, toward) {
   if (source.kind === 'log') {
@@ -16,10 +18,10 @@ function headings(source, toward) {
 
 // Test a ring of stances. An incomplete path must never
 // grant the reward, even if its endpoint lies close to the target.
-function stanceFor(walker, source, distance, sideOffset = 0) {
+function stanceFor(walker, source, distance, sideOffset = 0, from) {
   const { actor, land } = walker
   if (land.depth(source.x, source.z) > 0.01) return
-  const [x, , z] = actor.position
+  const [x, z] = from ?? [actor.position[0], actor.position[2]]
   const toward = Math.atan2(source.x - x, source.z - z)
   const scale = actor.sizes?.legs ?? 1
   // The kneeling clip reaches diagonally. Align its fingertips with the
@@ -121,14 +123,15 @@ export class Harvest {
     if (this.gathered.has(source.key)) return false
     return this.#start(source, 0.46, (plan) => {
       const { world } = this.realm.engine
-      let piles
+      const piles = this.fallen.sites(source, plan, false, this.walker.land)
+      if (!piles.length) return
       let landed = false
       const motion = climb((angle) => world.tilt(source.chunk, source.index, angle, plan.heading + Math.PI / 2))
       return {
         ...motion,
         sample: (pose, t, walker) => {
           motion.sample(pose, t, walker)
-          if (piles && !landed) {
+          if (walker.work.committed && !landed) {
             const flight = (t - motion.contact) / 0.79
             this.fallen.animate(piles, flight)
             landed = flight >= 1
@@ -137,7 +140,7 @@ export class Harvest {
         commit: () => {
           this.gathered.add(source.key)
           const count = 4 + Math.floor(this.random() * 7)
-          piles = this.fallen.scatter(source, plan, count, false, this.walker.land)
+          this.fallen.scatter(piles, count, this.walker.land)
           this.fallen.animate(piles, (this.walker.work.elapsed - motion.contact) / 0.79)
         },
         next: () => this.#collect(piles, 'L'),
@@ -160,8 +163,11 @@ export class Harvest {
   }
 
   #cut(source, slot, logs) {
-    return this.#start(source, logs ? 0.66 : 0.74, (plan) => {
+    return this.#start(source, logs ? LOG_REACH : 0.74, (plan) => {
       const { world } = this.realm.engine
+      const canCut = (pile) => stanceFor(this.walker, pile, LOG_REACH, 0, plan.goal)
+      const sites = logs ? null : this.fallen.sites(source, plan, true, this.walker.land, canCut)
+      if (!logs && !sites.length) return
       const motion = chop(slot, logs, (shake, fall) => {
         if (!logs) world.tilt(source.chunk, source.index, shake + fall * Math.PI / 2, plan.heading)
       })
@@ -177,7 +183,7 @@ export class Harvest {
           if (logs) return
           this.felled.add(source.key)
           this.realm.fell(source)
-          this.fallen.scatter(source, plan, 3, true, this.walker.land)
+          this.fallen.scatter(sites, 3, this.walker.land)
         },
       }
     })
@@ -188,12 +194,14 @@ export class Harvest {
     if (walker.action || walker.sparring) return false
     const plan = stanceFor(walker, source, reach, offset)
     if (!plan) return false
+    const action = build(plan)
+    if (!action) return false
     const { inventory } = walker.actor.rig
     const revision = inventory.revision
     return walker.approach(plan, () => {
       if (inventory.revision !== revision || !walker.land.isFree(...plan.goal)) return
       if (walker.land.depth(...plan.goal) > 0.01 || walker.land.depth(source.x, source.z) > 0.01) return
-      new Work(walker, build(plan))
+      new Work(walker, action)
     })
   }
 }

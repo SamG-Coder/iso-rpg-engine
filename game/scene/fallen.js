@@ -39,25 +39,32 @@ export class Fallen {
     return hit ?? best
   }
 
-  // Keep piles on dry reachable ground. The first stance is also the
-  // fallback on a bank with little room around the trunk.
-  scatter(source, plan, count, logs, land) {
+  // Check the fallback by the hero's feet just like any other landing site.
+  sites(source, plan, logs, land, reachable) {
     const piles = []
     const { heading, goal } = plan
-    const mesh = logs ? 'log' : 'stick'
+    const offer = (x, z, direction) => {
+      if (!land.isFree(x, z) || land.depth(x, z) > 0.01) return
+      const pile = { x, z, heading: direction, kind: logs ? 'log' : 'stick', radius: 0 }
+      if (!reachable || reachable(pile)) piles.push(pile)
+    }
     for (let i = 0; i < 3; i++) {
       const direction = heading + (logs ? 0 : Math.PI + (i - 1) * 0.97)
       const distance = source.radius + (logs ? 0.84 + i * 1.37 : 1.41)
       const x = source.x + distance * Math.sin(direction)
       const z = source.z + distance * Math.cos(direction)
-      if (!land.isFree(x, z) || land.depth(x, z) > 0.01) continue
-      piles.push({ x, z, heading: direction })
+      offer(x, z, direction)
     }
-    if (!piles.length) piles.push({ x: goal[0], z: goal[1], heading })
+    if (!piles.length) offer(...goal, heading)
+    return piles
+  }
+
+  scatter(piles, count, land) {
+    const logs = piles[0].kind === 'log'
     for (const pile of piles) {
       Object.assign(pile, {
         floor: land.height(pile.x, pile.z),
-        kind: mesh, radius: 0, length: logs ? 0.63 : 0.31, count: 0,
+        length: logs ? 0.63 : 0.31, count: 0,
         name: logs ? 'Fallen log' : 'Fallen sticks', pieces: [],
       })
       this.piles.add(pile)

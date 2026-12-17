@@ -71,6 +71,24 @@ test('a bush and rocks supply the bag, tools keep their identity and only bag in
   assert.equal(inventory.at('R').instance, blade)
 })
 
+test('a tree on a steep bank only drops logs where all the wood can be collected', () => {
+  const { walker, hands, harvest, inventory, run, count } = scene()
+  hands.wear(inventory.add(axe), 'R')
+  // Dry log centres, but both broadside and diagonal stances are too high.
+  walker.land.height = (x, z) => z > tree.z && Math.abs(x) > 0.4 ? 1 : 0
+  run(tree, 1)
+  for (const pile of harvest.fallen.piles) run(pile)
+  assert.equal(count(wood), 6)
+})
+
+test('the tree stays standing when even the fallback log has no cutting stance', () => {
+  const { walker, hands, harvest, inventory } = scene()
+  hands.wear(inventory.add(axe), 'L')
+  walker.land.isFree = (x) => Math.abs(x) < 0.1
+  assert.equal(harvest.choices(tree)[1].start(), false)
+  assert.equal(walker.approaching, false)
+})
+
 test('a crafted knife works in either hand in sparring and survives every wooden recipe', () => {
   for (const side of ['L', 'R']) {
     const { hands, inventory, walker, run } = scene()
