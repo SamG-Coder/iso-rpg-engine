@@ -25,9 +25,36 @@ export class World {
   chunks = new Array(SLOTS).fill(null)
   origin = [0, 0] // the first chunk of the window, counted in chunks
   version = 0 // goes up with every change to what stands in the world
+  tiltDirection = [1, 0]
+  motion = 0
+  changes = []
   #heights = new Float32Array(SIDE_TEXELS ** 2 * 2) // of the ground and of the water
   #cells = new Float32Array(SIDE_CELLS ** 2 * 4)
   #isClose = false
+
+  // The path tracer must forget both the old and new silhouette.
+  invalidate(position, radius, shadows = false) {
+    this.changes.push({ position, radius, shadows })
+    this.motion++
+  }
+
+  // Only the active card moves. Its packed instance reserves the last
+  // float for a rotation from vertical about the base.
+  tilt(chunk, index, angle, heading) {
+    if (this.chunks[chunk.slot] !== chunk) return
+    const offset = index * INSTANCE_FLOATS + 7
+    if (!angle && !chunk.instances[offset]) return
+    this.tiltDirection = [Math.sin(heading), Math.cos(heading)]
+    chunk.instances[offset] = angle
+    const at = chunk.slot * MAX_INSTANCES * INSTANCE_FLOATS + offset
+    this.device.queue.writeBuffer(this.instances, at * 4, chunk.instances, offset, 1)
+    const start = index * INSTANCE_FLOATS
+    const [x, y, z, scale, , species] = chunk.instances.subarray(start, start + 6)
+    const edge = this.cardOf(species).rect
+    const radius = Math.hypot(Math.max(-edge[0], edge[2]), edge[3] / Math.sqrt(2 / 3)) * scale
+    this.invalidate([x, y, z], radius)
+    chunk.tilted = angle ? { position: [x, y, z], radius } : null
+  }
 
   // `ground` lists up to eight soils, `water` says how all water looks. Where it is and how high it
   // stands comes with the chunks.
@@ -156,6 +183,10 @@ export class World {
     queue.writeBuffer(this.instances, slot * MAX_INSTANCES * INSTANCE_FLOATS * 4, instances)
     queue.writeBuffer(this.brickParts, slot * MAX_PARTS * PART_WORDS * 4, parts)
     this.#storeCells(chunk, slot)
+    // Tilting moves only the card. Its shadow can extend far beyond it
+    // and changes only once the worker replaces the ray grid.
+    const previous = this.chunks[slot]?.tilted
+    if (previous) this.invalidate(previous.position, previous.radius, true)
     this.chunks[slot] = { ...chunk, slot, tall: this.#tallPlants(chunk), heights: null, soil: null, parts: null }
   }
 

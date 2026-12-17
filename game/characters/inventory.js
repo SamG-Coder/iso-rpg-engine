@@ -9,7 +9,7 @@ export class Inventory {
   slots = new Map()
   revision = 0
 
-  add(prop, finish) {
+  add(prop, finish = prop.finish) {
     const instance = { prop, finish }
     this.bag.add(instance)
     this.revision++

@@ -8,6 +8,7 @@
 
 const tree = (species, recipe, spacing, scale, trunk) => ({
   kind: 'tree',
+  resource: 'tree',
   recipe: { species, ...recipe },
   spacing,
   scale,
@@ -23,6 +24,7 @@ const plant = (species, seed, spacing, scale, more) => ({
 // Rocks come in any size. Width and depth are shares of the height.
 const rock = (species, seed, shape, spacing, scale, more) => ({
   kind: 'plant',
+  resource: 'rock',
   recipe: { species, seed, ...shape },
   spacing,
   scale,
@@ -38,7 +40,7 @@ export const SPECIES = {
   // Stillmere
   oak: tree('English Oak', { seed: 334, height: 13 }, 10, [0.85, 1.15], 0.55),
   birch: tree('Silver Birch', { seed: 8, height: 13 }, 4.5, [0.75, 1.1], 0.2),
-  hazel: plant('Common Hazel', 3, 2.2, [0.5, 0.9], { trunk: 0.3 }),
+  hazel: plant('Common Hazel', 3, 2.2, [0.5, 0.9], { trunk: 0.3, resource: 'bush' }),
   bracken: plant('Bracken', 4, 0.8, [0.6, 1.1]),
   daisy: plant('Oxeye Daisy', 2, 0.5, [0.7, 1.1], light),
   buttercup: plant('Meadow Buttercup', 4, 0.5, [0.7, 1], light),
@@ -82,7 +84,7 @@ export const SPECIES = {
   // Darkfir Forest
   spruce: tree('Norway Spruce', { seed: 12, height: 17 }, 6.5, [0.6, 1.05], 0.35),
   silverfir: tree('European Silver Fir', { seed: 7, height: 18 }, 7, [0.65, 1], 0.4),
-  bilberry: plant('Bilberry', 3, 0.7, [0.7, 1.2], light),
+  bilberry: plant('Bilberry', 3, 0.7, [0.7, 1.2], { ...light, resource: 'bush' }),
   ladyfern: plant('Lady Fern', 9, 0.7, [0.7, 1.2]),
   fireweed: plant('Fireweed', 5, 0.5, [0.7, 1.1]),
   deadfall: plant('Fallen Oak Log', 4, 2.4, [0.9, 1.5], { trunk: 0.4, sink: 0.04 }),
@@ -105,7 +107,7 @@ export const SPECIES = {
   rowan: tree('European Rowan', { seed: 6, height: 7.5 }, 5, [0.7, 1.1], 0.2),
   heather: plant('Common Heather', 4, 0.6, [0.8, 1.4], light),
   bellheather: plant('Bell Heather', 2, 0.6, [0.8, 1.3], light),
-  gorse: plant('Western Gorse', 5, 1.2, [0.9, 1.7]),
+  gorse: plant('Western Gorse', 5, 1.2, [0.9, 1.7], { resource: 'bush' }),
   moorgrass: plant('Purple Moor Grass', 3, 0.9, [0.6, 1]),
   erratic: rock('Glacial Erratic', 6, {}, 1.8, [0.7, 1.9], { trunk: 0.85, sink: 0.25 }),
   standingstone: rock('Glacial Erratic', 14, { height: 2.4, width: 0.52, depth: 0.34 }, 1.4, [0.8, 1.4], {
@@ -141,7 +143,7 @@ export const SPECIES = {
   // The Withered March
   deadoak: tree('Turkey Oak', { seed: 17, height: 13, habit: 'dead' }, 8, [0.7, 1.1], 0.45),
   charred: tree('Black Locust', { seed: 6, height: 10, habit: 'charred' }, 5, [0.7, 1.1], 0.3),
-  thorns: plant('Blackthorn', 8, 3, [0.4, 0.8], { trunk: 0.3 }),
+  thorns: plant('Blackthorn', 8, 3, [0.4, 0.8], { trunk: 0.3, resource: 'bush' }),
   splintered: plant('Splintered Stump', 3, 1.5, [0.8, 1.5], { trunk: 0.4 }),
   scoria: rock('Volcanic Scoria', 4, {}, 1.2, [0.6, 2.4], { trunk: 0.4, sink: 0.12 }),
   obsidian: rock('Obsidian Shard', 2, { height: 0.9, width: 0.7, depth: 0.45 }, 0.9, [0.4, 1.2], {

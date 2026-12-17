@@ -23,6 +23,7 @@ export class Walker {
   turnRate = 0 // smoothed steering input for upper body follow-through
   stamina = 1
   exhausted = false
+  work = null
   #action = null
   #elapsed = 0
   #waking = false
@@ -43,7 +44,7 @@ export class Walker {
   }
 
   get action() {
-    return this.#action
+    return this.work?.label ?? this.#action
   }
 
   get approaching() {
@@ -51,7 +52,7 @@ export class Walker {
   }
 
   approach({ path, goal, heading }, begin) {
-    if (this.#action) return false
+    if (this.action) return false
     this.stop()
     this.path = path
     this.#approach = { path, goal, heading, begin }
@@ -72,7 +73,7 @@ export class Walker {
   }
 
   rest() {
-    if (this.#action) return false
+    if (this.action) return false
     const { position, heading, sizes, rig } = this.actor
     const slope = this.land.restSlope(position, heading, sizes?.legs, rig?.footprint())
     if (!slope) return false
@@ -166,6 +167,12 @@ export class Walker {
 
   update(seconds) {
     const { actor, land } = this
+    if (this.work) {
+      const interrupted = this.path.length > 0 || (this.steer && Math.hypot(...this.steer) >= 0.12)
+      this.#animate(seconds)
+      this.work.update(seconds, interrupted)
+      return
+    }
     if (this.#action) {
       if (this.path.length || (this.steer && Math.hypot(...this.steer) >= 0.12)) this.wake()
       this.#energy(seconds, false)

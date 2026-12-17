@@ -12,8 +12,9 @@ export class Hud {
   #notice
 
   // `walker` is told about every change.
-  constructor(walker, sparring) {
+  constructor(walker, sparring, harvest) {
     this.walker = walker
+    this.harvest = harvest
     this.button = document.createElement('button')
     this.button.className = 'pace'
     this.button.onclick = () => this.toggle()
@@ -103,8 +104,22 @@ export class Hud {
     this.update()
   }
 
-  choose({ left, top }, travel, item, npc) {
-    this.menu.querySelector('strong').textContent = npc?.name ?? 'Choose action'
+  choose({ left, top }, travel, item, npc, source) {
+    this.menu.querySelector('strong').textContent = npc?.name ?? source?.name ?? 'Choose action'
+    for (const old of this.menu.querySelectorAll('.harvest')) old.remove()
+    if (source) {
+      for (const choice of this.harvest.choices(source)) {
+        const button = document.createElement('button')
+        button.className = 'harvest'
+        button.textContent = choice.label + (choice.reason ? ' · ' + choice.reason : '')
+        button.disabled = !!(choice.reason || this.walker.action || this.walker.sparring)
+        button.onclick = () => {
+          this.dismiss()
+          if (!choice.start()) this.#blocked()
+        }
+        this.move.before(button)
+      }
+    }
     for (const refresh of this.slots) refresh(item, npc)
     this.move.onclick = () => {
       this.dismiss()
@@ -113,7 +128,8 @@ export class Hud {
     this.menu.showPopover()
     this.menu.style.left = Math.max(4, Math.min(left, innerWidth - this.menu.offsetWidth - 4)) + 'px'
     this.menu.style.top = Math.max(4, Math.min(top, innerHeight - this.menu.offsetHeight - 4)) + 'px'
-    this.move.focus()
+    const first = this.menu.querySelector('.harvest:enabled') ?? this.move
+    first.focus()
   }
 
   dismiss() {
@@ -142,6 +158,7 @@ export class Hud {
     let label = action === 'rise' ? 'Getting up' : action ? 'Wake up' : 'Rest'
     if (action === 'pickup') label = 'Picking up'
     if (action === 'put-down') label = 'Putting down'
+    if (this.walker.work) label = this.walker.work.label
     let text = label
     if (action === 'sleep') text = 'Sleeping · Wake up'
     else if (!action && this.#notice) text = 'Find clear, dry ground'
@@ -149,7 +166,7 @@ export class Hud {
     if (this.prompt.textContent === text) return
     this.prompt.textContent = text
     this.rest.textContent = label
-    this.rest.disabled = this.energy.disabled = action === 'rise' || this.walker.handlingItem
+    this.rest.disabled = this.energy.disabled = action === 'rise' || this.walker.handlingItem || !!this.walker.work
     this.energy.title = action ? label : 'Rest where you stand to regain stamina faster'
   }
 

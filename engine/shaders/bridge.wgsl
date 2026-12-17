@@ -53,8 +53,9 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
   if (onScreen(pixel)) {
     if (facesSun(pixel)) {
       let source = previousPixel(pixel);
-      let samples = select(0.0, textureLoad(previousLight, source, 0).a, onScreen(source));
-      if (!isFinished(samples, pixel)) {
+      let previous = select(0.0, textureLoad(previousLight, source, 0).a, onScreen(source));
+      let samples = min(previous, historyLimitAt(pixel));
+      if (samples < FINISHED) {
         let due = (scramble(id.x + scramble(id.y)) + u32(view.frame)) % SETTLED_INTERVAL == 0u;
         interval = select(select(0u, SETTLED_INTERVAL, due), 1u, onEdge(pixel, source, samples));
       }

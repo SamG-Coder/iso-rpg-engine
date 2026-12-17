@@ -96,6 +96,8 @@ export class Engine {
     renderer.resize(width, height)
     const view = { ...camera.project(height), heading: camera.heading }
     this.#trackChanges(view, width)
+    const shadowsChanged = this.world.changes.some((change) => change.shadows)
+    if (shadowsChanged) this.#sinceLight = 0
     const finished = this.#samples > STILL_FRAMES
     const frame = JSON.stringify([view.shift, this.marker, this.softness])
     if (finished && !renderer.waterInView && !renderer.actors.actors.length && frame === this.#frame) return false
@@ -112,7 +114,7 @@ export class Engine {
       marker: this.marker,
       // A plain average would hold on to light from before a change. This weighs fresh samples
       // twice as much, so old light fades with the square of time.
-      historyLimit: Math.min(STILL_FRAMES, Math.max(MOVING_FRAMES, this.#sinceLight / 2)),
+      historyLimit: shadowsChanged ? 0 : Math.min(STILL_FRAMES, Math.max(MOVING_FRAMES, this.#sinceLight / 2)),
       cacheRefreshes: Math.floor(this.#sinceLight / CACHE_SLICES),
     })
     return !finished
@@ -147,6 +149,7 @@ export class Engine {
       lighting,
       cut,
       this.world.version,
+      this.world.motion,
     ])
     this.#sinceCut = cut === this.#cutPlace ? this.#sinceCut + 1 : 0
     this.#cutPlace = cut

@@ -20,7 +20,7 @@ const LOWER = MIDDLE - 0.45
 const ACTOR_FLOATS = 28 // ActorTile in actors.wgsl
 const MATERIAL = { skin: 1, cloth: 2, leather: 3, wood: 4 } // wood shares the ordinary lighting model
 
-const VERTEX_LAYOUT = {
+export const VERTEX_LAYOUT = {
   arrayStride: VERTEX_BYTES,
   attributes: [
     { shaderLocation: 0, offset: 0, format: 'float32x3' },

@@ -21,8 +21,9 @@ struct View {
   pad: f32,
   marker: vec4f, // a ring on the ground: its middle, radius and strength
   shift: vec2f, // the part of a pixel by which final.wgsl moves the image, right and up
-  pad2: vec2f,
+  tiltDirection: vec2f,
   wake: vec4f, // the grid of wake.wgsl: its corner and width in metres, and whether anything is on it
+  changed: vec4f, // bounds of moving world objects in pixels
 }
 
 const WATER_NONE = 0.0; // no water on screen
@@ -87,6 +88,7 @@ const RIM_HISTORY = 2.0; // along its rim, where nothing is see-through any more
 
 // The rim makes a pixel forget what it saw through the circle before the circle leaves it.
 fn historyLimitAt(pixel: vec2i) -> f32 {
+  if (all(vec2f(pixel) >= view.changed.xy) && all(vec2f(pixel) < view.changed.zw)) { return 0.0; }
   let away = (distance(vec2f(pixel) + 0.5, view.cut.xy) - 2.0) / view.cut.z;
   if (view.cutMoved == 0.0 || away > 1.0) { return view.historyLimit; }
   return min(view.historyLimit, select(CUT_HISTORY, RIM_HISTORY, away > 0.93));

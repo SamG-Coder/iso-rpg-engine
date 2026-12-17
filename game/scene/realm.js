@@ -38,6 +38,7 @@ export class Realm {
   #pausedUntil = 0
   #moving = null
   #lastChunk = ''
+  #dirty = new Set()
 
   constructor(engine) {
     this.engine = engine
@@ -85,6 +86,13 @@ export class Realm {
     this.engine.pace.isHurried = false
   }
 
+  // Neighbouring chunks can contain parts of the same crown. Rebuild
+  // those too, in the same queue as streaming so an old reply cannot win.
+  fell({ key, chunk }) {
+    for (const worker of this.#workers) worker.postMessage({ remove: key })
+    for (const cell of windowAround(chunk.i, chunk.j)) this.#dirty.add(String(cell))
+  }
+
   // Call this every frame with the place of the hero.
   follow([x, z]) {
     const chunk = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`
@@ -93,9 +101,12 @@ export class Realm {
     if (this.#moving || performance.now() < this.#pausedUntil) return
     const { origin } = this.engine.world
     const strayed = [x, z].some((metres, axis) => Math.abs(metres - (origin[axis] + WINDOW_CHUNKS / 2) * CHUNK) > SLACK)
-    if (!strayed) return
-    this.#moving = this.#moveTo(originFor(x, z))
+    if (!strayed && !this.#dirty.size) return
+    const dirty = this.#dirty
+    this.#dirty = new Set()
+    this.#moving = this.#moveTo(strayed ? originFor(x, z) : origin, dirty)
       .catch((error) => {
+        for (const cell of dirty) this.#dirty.add(cell)
         console.error(`The world could not move on: ${error.message}`)
         this.#pausedUntil = performance.now() + RETRY // then follow() tries again
       })
@@ -109,8 +120,8 @@ export class Realm {
   }
 
   // The window moves only once all its new chunks are there, so nothing half-built is ever seen.
-  async #moveTo(origin) {
-    const missing = windowAt(origin, 0).filter(([i, j]) => !this.engine.world.holds(i, j))
+  async #moveTo(origin, dirty) {
+    const missing = windowAt(origin, 0).filter(([i, j]) => dirty.has(`${i},${j}`) || !this.engine.world.holds(i, j))
     await this.flora.need(this.#speciesOf(missing.flatMap(([i, j]) => windowAround(i, j))))
     await this.#bring(origin, missing)
   }

@@ -2,9 +2,11 @@ import { Engine } from '../../engine/engine.js'
 import { loadModel } from '../../engine/model.js'
 import { DEFAULT_LOOK, loadCharacter } from '../characters/character.js'
 import { Hands, PROPS } from '../characters/hands.js'
+import { Harvest } from '../characters/harvest.js'
 import { Npc, patrolNear } from '../characters/npc.js'
 import { Sparring } from '../characters/sparring.js'
 import props from '../assets/props/props.glb?url'
+import woodland from '../assets/props/woodland.glb?url'
 import { Walker } from '../characters/walker.js'
 import { Wardrobe } from '../characters/wardrobe.js'
 import { START } from '../scene/map.js'
@@ -47,7 +49,8 @@ function createGame(engine, realm, hero, walker, input, npcs) {
   const guide = new Guide(engine, realm.land, walker)
   const sparring = new Sparring(walker)
   const scoreboard = new Scoreboard(sparring)
-  const hud = new Hud(walker, sparring)
+  const harvest = new Harvest(walker, realm)
+  const hud = new Hud(walker, sparring, harvest)
   const backpack = new Backpack(hero.rig)
   backpack.listen(input)
   const names = new Names(npcs, (npc, detail) => {
@@ -60,8 +63,9 @@ function createGame(engine, realm, hero, walker, input, npcs) {
     const [x, y, z] = engine.pick(detail.x, detail.y)
     const item = hero.rig.itemAt(x, z, y, camera.basis.toEye)
     const npc = names.at(detail)
-    if (tap && !npc && !item) guide.travel([x, z])
-    else hud.choose(detail, () => guide.travel([x, z]), item, npc)
+    const source = !item && !npc && harvest.at([x, y, z], camera.basis.toEye)
+    if (tap && !npc && !item && !source) guide.travel([x, z])
+    else hud.choose(detail, () => guide.travel([x, z]), item, npc, source)
   }
   input.addEventListener('walk', ({ detail }) => {
     if (input.device === 'touch') choose({ ...detail, left: detail.x, top: detail.y }, true)
@@ -119,7 +123,10 @@ async function start(screen) {
   const realm = new Realm(engine)
   const place = PLACE ?? START
   const look = screen?.look ?? { ...DEFAULT_LOOK, ...savedHero().look }
-  const [person, { meshes }] = await Promise.all([loadCharacter(look), loadModel(props), realm.prepare(place)])
+  const [person, equipment, goods] = await Promise.all([
+    loadCharacter(look), loadModel(props), loadModel(woodland), realm.prepare(place),
+  ])
+  const meshes = { ...equipment.meshes, ...goods.meshes }
   const hero = engine.addActor(person.skeleton, person.parts)
   hero.sizes = person.sizes
   const walker = new Walker(hero, person.motions, realm.land, person.walkClip)
