@@ -24,7 +24,11 @@ export class Guide {
   // Walks to the place under a point of the canvas.
   go({ x, y }) {
     const [wx, , wz] = this.engine.pick(x, y)
-    this.walker.path = this.land.findPath(this.#here, [wx, wz])
+    this.travel([wx, wz])
+  }
+
+  travel(goal) {
+    this.walker.path = this.land.findPath(this.#here, goal)
     this.#goal = this.walker.path.at(-1) ?? null
     this.#radius = RING.from
   }

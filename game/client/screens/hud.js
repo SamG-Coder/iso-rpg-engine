@@ -1,5 +1,4 @@
-// What stays on screen while playing. So far that is one button, which says whether the hero runs or
-// walks.
+// Pace, stamina and actions available on the ground.
 import './hud.css'
 
 const SAVED = 'pace' // where the choice is kept in this browser
@@ -9,14 +8,79 @@ const FIGURES = {
 }
 
 export class Hud {
+  #notice
+
   // `walker` is told about every change.
   constructor(walker) {
     this.walker = walker
     this.button = document.createElement('button')
     this.button.className = 'pace'
     this.button.onclick = () => this.toggle()
-    document.body.append(this.button)
+    this.energy = document.createElement('button')
+    this.energy.className = 'stamina'
+    this.energy.innerHTML = `<span>Stamina</span><output></output>
+      <meter min="0" max="1" aria-label="Stamina"></meter><strong></strong>`
+    this.meter = this.energy.querySelector('meter')
+    this.percent = this.energy.querySelector('output')
+    this.prompt = this.energy.querySelector('strong')
+    this.energy.onclick = () => this.#rest()
+    this.menu = document.createElement('div')
+    this.menu.className = 'ground-actions'
+    this.menu.popover = 'auto'
+    this.menu.innerHTML = `<strong>Choose action</strong>
+      <button>Move here</button><button>Rest</button><button>Cancel</button>`
+    const [move, rest, cancel] = this.menu.querySelectorAll('button')
+    this.move = move
+    this.rest = rest
+    rest.onclick = () => this.#rest()
+    cancel.onclick = () => this.dismiss()
+    document.body.append(this.button, this.energy, this.menu)
     this.#show(read() !== 'walk')
+    this.update()
+  }
+
+  choose({ left, top }, travel) {
+    this.move.onclick = () => {
+      this.dismiss()
+      travel()
+    }
+    this.menu.showPopover()
+    this.menu.style.left = Math.max(4, Math.min(left, innerWidth - this.menu.offsetWidth - 4)) + 'px'
+    this.menu.style.top = Math.max(4, Math.min(top, innerHeight - this.menu.offsetHeight - 4)) + 'px'
+    this.move.focus()
+  }
+
+  dismiss() {
+    this.menu.hidePopover()
+  }
+
+  #rest() {
+    this.dismiss()
+    if (this.walker.action) this.walker.wake()
+    else if (!this.walker.rest()) {
+      clearTimeout(this.#notice)
+      this.#notice = setTimeout(() => {
+        this.#notice = null
+      }, 2500)
+    }
+    this.update()
+  }
+
+  update() {
+    const { action, stamina, running, exhausted } = this.walker
+    if (this.meter.value !== stamina) this.meter.value = stamina
+    const percent = Math.round(stamina * 100) + '%'
+    if (this.percent.value !== percent) this.percent.value = percent
+    const label = action === 'rise' ? 'Getting up' : action ? 'Wake up' : 'Rest'
+    let text = label
+    if (action === 'sleep') text = 'Sleeping · Wake up'
+    else if (!action && this.#notice) text = 'Find clear, dry ground'
+    else if (!action && running && exhausted) text = 'Winded · Rest'
+    if (this.prompt.textContent === text) return
+    this.prompt.textContent = text
+    this.rest.textContent = label
+    this.rest.disabled = this.energy.disabled = action === 'rise'
+    this.energy.title = action ? label : 'Rest where you stand to regain stamina faster'
   }
 
   toggle() {

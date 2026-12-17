@@ -15,7 +15,15 @@ struct ActorTile {
   hair: vec2f, // lateral swing and trailing ends
   mantle: vec4f, // left and right sleeve displacement in chest space (out, forward)
   wet: array<vec4f, 2>, // wetness of eight bands, from the soles up, see wading.js
-  water: vec4f, // metres of water they stand in
+  water: vec4f, // depth, rest (0 standing, 1 entering, 2 grounded), slope in x and z
+}
+
+fn groundContact(tile: ActorTile) -> f32 {
+  return max(0.0, tile.water.y - 1.0);
+}
+
+fn centreHeight(tile: ActorTile) -> f32 {
+  return 0.95 - 0.5 * groundContact(tile);
 }
 
 struct ActorList {

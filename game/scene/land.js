@@ -77,6 +77,28 @@ export class Land {
     return this.isFirm(x, z) && !this.#hit(x, z, margin)
   }
 
+  // Fit a support plane along the reclining body. Reject water, obstacles,
+  // steep banks and ledges where the head or legs would hang in the air.
+  restSlope([x, y, z], heading, scale = 1) {
+    const dx = this.height(x + 0.5, z) - this.height(x - 0.5, z)
+    const dz = this.height(x, z + 0.5) - this.height(x, z - 0.5)
+    if (Math.hypot(dx, dz) > 0.25) return null
+    const cos = Math.cos(heading) * scale
+    const sin = Math.sin(heading) * scale
+    const supported = (side, forward) => {
+      const u = side * cos + forward * sin
+      const v = forward * cos - side * sin
+      if (!this.isFree(x + u, z + v) || this.depth(x + u, z + v) > 0.01) return false
+      return Math.abs(this.height(x + u, z + v) - y - dx * u - dz * v) <= 0.05
+    }
+    for (const side of [-0.9, -0.45, 0, 0.45, 0.9]) {
+      for (const forward of [-0.23, 0, 0.23]) if (!supported(side, forward)) return null
+    }
+    // The trailing foot reaches back during the half-kneel.
+    if (!supported(-0.13, -0.55)) return null
+    return [dx, dz]
+  }
+
   // Moves from one point toward another, gliding along whatever is in the way.
   slide([x, z], [toX, toZ]) {
     let [nx, nz] = [toX, toZ]

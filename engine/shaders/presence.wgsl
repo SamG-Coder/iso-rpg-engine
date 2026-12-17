@@ -38,7 +38,7 @@ fn skyPastActors(p: vec3f) -> f32 {
   for (var i = 0u; i < actors.count; i++) {
     let offset = p - actors.tiles[i].middle;
     let away = length(offset.xz) / BODY;
-    let below = clamp(1.0 - abs(offset.y + 0.95) / 1.2, 0.0, 1.0);
+    let below = clamp(1.0 - abs(offset.y + centreHeight(actors.tiles[i])) / 1.2, 0.0, 1.0);
     open *= 1.0 - 0.6 * below * exp(-away * away);
   }
   return open;
