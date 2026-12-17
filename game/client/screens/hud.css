@@ -1,133 +1,144 @@
-/* The same quiet frame as the first screen: shade, thin bronze lines, plain letters. */
+.action-bar, .ground-actions, .backpack, .scoreboard, .npc-name {
+  background: var(--leather);
+  background-blend-mode: soft-light;
+  border: 1px solid var(--brass);
+  border-radius: 6px;
+  box-shadow: var(--rim);
+  font: 15px/1.15 var(--text);
+  color: var(--ivory);
+  text-shadow: 0 1px 3px #000b;
+}
 
-.pace {
+.action-bar {
   position: fixed;
-  left: max(20px, env(safe-area-inset-left));
-  bottom: max(20px, env(safe-area-inset-bottom));
   z-index: 5;
-  display: grid;
-  place-items: center;
-  width: 62px;
-  height: 62px;
-  padding: 5px 0 6px;
+  bottom: var(--bottom);
+  left: 50%;
+  translate: -50% 0;
+  width: min(366px, 96vw);
   box-sizing: border-box;
-  font:
-    13px/1 "Palatino Linotype",
-    Palatino,
-    "Book Antiqua",
-    "URW Palladio L",
-    serif;
-  color: #cfc4ae;
-  background: rgb(9 8 6 / 62%);
-  border: 1px solid rgb(181 146 90 / 55%);
-  border-radius: 50%;
-  cursor: pointer;
-  transition: color 0.15s;
-}
-.pace:hover {
-  color: #fff6e2;
-}
-.pace[aria-pressed="true"] {
-  color: #fff6e2;
-  background: rgb(109 36 23 / 78%);
-  border-color: #b5925a;
-}
-.pace:focus-visible {
-  outline: 1px solid #b5925a;
-  outline-offset: 3px;
-}
-.pace svg {
-  width: 28px;
-  height: 28px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.stamina,
-.ground-actions {
-  font: 15px/1.2 "Palatino Linotype", Palatino, "Book Antiqua", "URW Palladio L", serif;
-  color: #fff6e2;
-  background: rgb(22 16 12 / 94%);
-  border: 1px solid #977648;
-  border-radius: 5px;
-  box-shadow: 0 3px 12px #0006;
-}
-.stamina {
-  position: fixed;
-  z-index: 5;
-  left: calc(max(20px, env(safe-area-inset-left)) + 72px);
-  bottom: max(20px, env(safe-area-inset-bottom));
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 1px 10px;
-  width: 168px;
-  padding: 7px 11px;
-  text-align: left;
-  cursor: pointer;
-  background: rgb(15 11 7 / 82%);
-  font-size: 14px;
+  grid-template-columns: 62px 1fr 62px;
+  padding: 6px;
+  border-radius: 36px;
 }
-.stamina output {
-  font-variant-numeric: tabular-nums;
-}
-.stamina meter {
-  grid-column: 1 / -1;
-  width: 100%;
-  height: 12px;
-}
-.stamina meter::-webkit-meter-bar {
-  background: #45311f;
-  border: none;
-}
-.stamina meter::-webkit-meter-optimum-value {
-  background: #e0b466;
-}
-.stamina strong {
-  grid-column: 1 / -1;
-  color: #e0bf88;
-  font-weight: normal;
-}
-.stamina:enabled:hover,
-.stamina:focus-visible {
-  border-color: #ebc88f;
-}
-.ground-actions {
-  position: fixed;
-  max-height: calc(100dvh - 8px);
-  overflow: auto;
-  inset: auto;
-  margin: 0;
-  padding: 4px;
-  min-width: 158px;
-}
-.ground-actions strong {
-  display: block;
-  margin: 0 7px 3px;
-  padding: 6px 0;
-  font-size: 14px;
-  color: #dbb779;
-  border-bottom: 1px solid #795f38;
-}
-.ground-actions button:not([hidden]) {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 8px 10px;
-  background: transparent;
-  border: none;
+.action-bar button, .ground-actions button, .scoreboard button {
   color: inherit;
   font: inherit;
   cursor: pointer;
+  background: none;
+  border: 0;
 }
-.ground-actions button:enabled:hover,
-.ground-actions button:focus-visible {
-  background: #664429;
+.action-bar .pace {
+  display: grid;
+  place-content: center;
+  padding: 0;
+  aspect-ratio: 1;
+  background: radial-gradient(#5d442e, #16100d 65%);
+  color: var(--gold);
+  font-weight: 600;
+  border: 1px solid var(--brass);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px #100c09, inset 0 0 0 3px var(--rule);
 }
-.ground-actions button:disabled {
-  color: #ad9a82;
+.pace::before {
+  content: "";
+  width: 38px;
+  height: 33px;
+  background: url("../../assets/ui/walk.webp") center / contain no-repeat;
+}
+.pace[aria-pressed="true"]::before {
+  background-image: url("../../assets/ui/run.webp");
+}
+.bag-toggle::before {
+  background-image: url("../../assets/ui/bag.webp");
+}
+.action-bar .stamina {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-content: center;
+  text-align: left;
+  font-weight: 600;
+  gap: 3px;
+  padding: 0 14px;
+}
+.stamina output {
+  font-variant-numeric: tabular-nums;
+  color: var(--gold);
+}
+.stamina meter {
+  appearance: none;
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 9px;
+  background: #16100d;
+  border: 1px solid #997344;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.stamina meter::-webkit-meter-bar {
+  background: #16100d;
+  border: 0;
+  height: 100%;
+}
+.stamina meter::-webkit-meter-optimum-value {
+  background: linear-gradient(#afd48b, #5a9567 45%, #30604c);
+}
+.stamina meter::-moz-meter-bar {
+  background: linear-gradient(#afd48b, #5a9567 45%, #30604c);
+}
+.stamina strong {
+  grid-column: 1 / -1;
+  font-weight: 400;
+  color: var(--muted);
+  text-align: center;
+  font-size: 14px;
+}
+.stamina:enabled:hover strong, .npc-name:hover, .npc-name:focus-visible {
+  color: var(--gold);
+}
+.action-bar .pace:is(:hover, [aria-expanded="true"]), .scoreboard button:hover {
+  border-color: var(--gold);
+  background: var(--highlight);
+}
+.action-bar button:disabled, .ground-actions button:disabled {
+  cursor: default;
+  color: var(--muted);
+}
+
+.ground-actions {
+  position: fixed;
+  max-height: calc(100dvh - 8px);
+  max-width: calc(100vw - 8px);
+  overflow: auto;
+  inset: auto;
+  margin: 0;
+  padding: 8px;
+  box-sizing: border-box;
+  min-width: 186px;
+}
+.ground-actions strong {
+  display: block;
+  text-align: center;
+  padding: 7px 12px 10px;
+  color: var(--gold);
+  font: 600 16px var(--display);
+  border-bottom: 1px solid var(--rule);
+}
+.ground-actions button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  min-height: 38px;
+  font-size: 16px;
+}
+.ground-actions button:enabled:is(:hover, :focus-visible) {
+  background: var(--highlight);
+  box-shadow: inset 2px 0 var(--gold);
+}
+@media (pointer: coarse) {
+  .ground-actions button { min-height: 44px; }
 }
 
 .npc-name {
@@ -135,74 +146,45 @@
   top: 0;
   left: 0;
   transform: translate(-50%, -100%);
-  color: #ffe6ac;
-  font: 15px/1.2 "Palatino Linotype", Palatino, serif;
-  background: #18100bd9;
-  border: 1px solid #aa8554;
-  border-radius: 3px;
-  padding: 4px 9px;
+  padding: 6px 14px;
+  font: 600 14px var(--display);
   cursor: pointer;
 }
-.npc-name:hover, .npc-name:focus-visible {
-  background: #624020;
-  color: #fff6e2;
+.npc-name::after {
+  content: "";
+  position: absolute;
+  bottom: -4px;
+  left: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  rotate: 45deg;
+  background: var(--brass);
 }
 
 .scoreboard {
   position: fixed;
   z-index: 6;
   box-sizing: border-box;
-  width: min(540px, 96vw);
+  width: min(434px, 96vw);
   max-height: 45dvh;
   overflow: auto;
-  top: max(12px, env(safe-area-inset-top));
+  top: max(var(--edge), env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
   display: grid;
   grid-template-columns: 1fr auto;
-  gap: 6px;
-  min-width: min(270px, 90vw);
-  padding: 10px;
-  background: #1b130ef0;
-  color: #fff5da;
-  border: 1px solid #ab8652;
-  border-radius: 6px;
-  font: 15px/1.2 "Palatino Linotype", Palatino, serif;
+  gap: 4px;
+  padding: 12px;
   text-align: center;
 }
-.scoreboard > button {
-  grid-area: 1 / 2 / 3 / 3;
-}
-.scoreboard > div {
-  display: flex;
-  grid-column: 1 / -1;
-  gap: 4px;
-}
-.scoreboard > div button {
-  flex: 1;
-  min-width: 0;
-  padding: 6px 2px;
-  font-size: clamp(12px, 3vw, 14px);
-  overflow-wrap: anywhere;
-  font-variant-numeric: tabular-nums;
-}
-.scoreboard output {
-  color: #ebc485;
+.scoreboard strong {
+  font: 600 clamp(14px, 3.5vw, 17px) var(--display);
+  color: var(--gold);
 }
 .scoreboard button {
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-  padding: 9px;
-  border: 1px solid #977648;
-  background: #54351e;
-  border-radius: 4px;
-}
-.scoreboard button:disabled {
-  color: #bdad93;
-  background: transparent;
-  cursor: default;
-}
-.scoreboard button:enabled:hover {
-  background: #785330;
+  grid-area: 1 / 2 / 3 / 3;
+  padding: 0 12px;
+  min-height: 44px;
+  border-left: 1px solid var(--rule);
+  color: var(--muted);
 }

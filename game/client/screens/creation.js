@@ -86,7 +86,7 @@ export class CreationScreen {
     this.story = element('p', { className: 'story' })
     this.progress = element('i')
     this.status = element('span', { role: 'status' }, 'Growing the garden')
-    this.begin = element('button', { className: 'begin', disabled: true, onclick: () => this.#finish() }, 'Begin')
+    this.begin = element('button', { className: 'begin', disabled: true, onclick: () => this.#finish() }, 'Begin journey')
     const button = (className, label, onclick, ...content) =>
       element('button', { className, ariaLabel: label, title: label, onclick }, ...content)
 
@@ -133,11 +133,12 @@ export class CreationScreen {
     this.story.textContent = RACES[race].story
     this.#rows = []
     this.people.replaceChildren(
-      this.#group('Race', 'race', RACES, 'tall'),
+      this.#group('Heritage', 'race', RACES, 'tall'),
       this.story,
       this.#group('Gender', 'body', words(GENDERS), 'wide'),
     )
     this.options.replaceChildren(
+      element('h1', {}, 'Appearance'),
       this.#group('Skin', 'skin', swatches(SKIN), 'swatches'),
       this.#stepper('Hair', 'hairstyle', HAIRSTYLES[body]),
       this.#group('Hair colour', 'hair', swatches(HAIR), 'swatches'),
@@ -162,6 +163,7 @@ export class CreationScreen {
         'button',
         {
           className: rgb ? 'swatch' : 'choice',
+          dataset: key === 'race' ? { origin: name } : {},
           ariaPressed: String(this.look[key] === name),
           ariaLabel: title,
           title: rgb ? title : '',

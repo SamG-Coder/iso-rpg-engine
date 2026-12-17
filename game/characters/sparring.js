@@ -3,17 +3,21 @@ import { Trainer } from './trainer.js'
 import { DISTANCE } from './duet.js'
 
 const STEP = 1 / 120
+const REACH = DISTANCE + 0.18
+const MAX_HEIGHT_DIFFERENCE = 0.55
 
-// Test a small ring around the NPC, starting on the player's side.
+// Both the opening approach and pursuit need a stance within scoring range.
 function approach(walker, target) {
   const { land } = walker
   const [x, , z] = walker.actor.position
-  const [tx, , tz] = target.position
+  const [tx, ty, tz] = target.position
   const toward = Math.atan2(tx - x, tz - z)
   for (const step of [0, 1, -1, 2, -2, 3, -3, 4]) {
     const heading = toward + step * Math.PI / 4
     const goal = [tx - DISTANCE * Math.sin(heading), tz - DISTANCE * Math.cos(heading)]
-    if (!land.isFree(...goal) || land.depth(...goal) > 0.01 || !Number.isFinite(land.lineCost(goal, [tx, tz]))) continue
+    if (!land.isFree(...goal) || land.depth(...goal) > 0.01) continue
+    if (Math.abs(land.height(...goal) - ty) >= MAX_HEIGHT_DIFFERENCE) continue
+    if (!Number.isFinite(land.lineCost(goal, [tx, tz]))) continue
     const path = land.findPath([x, z], goal)
     const last = path.at(-1)
     if (last && Math.hypot(last[0] - goal[0], last[1] - goal[1]) < 0.001) return { goal, heading, path }
@@ -26,7 +30,8 @@ export class Sparring {
   #elapsed = 0
   #path
   #finish = 0
-  #trainer
+  #replan = 0
+  #inRange = false
 
   constructor(walker, random = Math.random) {
     this.walker = walker
@@ -41,15 +46,21 @@ export class Sparring {
     this.players = [new Fighter(this.walker, 'You'), new Fighter(npc.walker, npc.name)]
     this.#path = plan.path
     this.#elapsed = 0
-    this.#trainer = new Trainer(this.random)
+    // Offset the opening decisions so either participant can take the lead.
+    this.players[0].trainer = new Trainer(this.random, 0.23 + this.random() * 0.48)
+    this.players[1].trainer = new Trainer(this.random)
+    this.#replan = 0
     this.#finish = 0
     this.result = ''
     npc.walker.stop()
-    this.walker.approach(plan, () => {
-      this.#path = null
-      for (const player of this.players) player.walker.sparring = true
-    })
+    this.walker.approach(plan, () => this.#engage())
     return true
+  }
+
+  #engage() {
+    this.#path = null
+    this.walker.sparring = this.target.actor
+    this.target.walker.sparring = this.walker.actor
   }
 
   get active() {
@@ -59,6 +70,7 @@ export class Sparring {
   get status() {
     if (!this.target) return this.result
     if (this.#path) return 'Approaching ' + this.target.name
+    if (!this.#inRange) return 'Out of reach'
     const [hero, npc] = this.players
     return describe(hero) + ' · ' + describe(npc)
   }
@@ -69,8 +81,9 @@ export class Sparring {
     this.result = result
     this.#elapsed = 0
     if (!this.target) return
+    this.target.walker.stop()
     for (const { walker } of this.players) {
-      walker.sparring = false
+      walker.sparring = null
       walker.actor.rig.gesture = null
     }
     this.target = null
@@ -82,17 +95,21 @@ export class Sparring {
       return
     }
     for (const { walker, revision } of this.players) {
-      if (walker.action || walker.steer || walker.actor.rig.inventory.revision !== revision) return this.stop()
+      if (walker.action || walker.actor.afloat || walker.actor.rig.inventory.revision !== revision) return this.stop()
     }
     const { walker } = this
     if (this.#path) {
-      if (walker.path !== this.#path || !walker.approaching) this.stop()
-      return
+      if (walker.path === this.#path && walker.approaching) return
+      if (walker.approaching) return this.stop()
+      this.#engage()
     }
-    const [x, , z] = walker.actor.position
-    const [tx, , tz] = this.target.actor.position
-    if (walker.path.length || walker.approaching || Math.abs(Math.hypot(tx - x, tz - z) - DISTANCE) > 0.1)
-      return this.stop()
+    if (walker.approaching || this.target.actor.hidden) return this.stop()
+    const [x, y, z] = walker.actor.position
+    const [tx, ty, tz] = this.target.actor.position
+    const distance = Math.hypot(tx - x, tz - z)
+    this.#inRange = distance <= REACH && Math.abs(ty - y) < MAX_HEIGHT_DIFFERENCE &&
+      Number.isFinite(walker.land.lineCost([x, z], [tx, tz]))
+    this.#follow(seconds, distance)
 
     // Keep both clocks on the same fixed tick, including simultaneous contacts.
     this.#elapsed += seconds
@@ -102,9 +119,28 @@ export class Sparring {
     }
   }
 
+  #follow(seconds, distance) {
+    const npc = this.target.walker
+    this.#replan -= seconds
+    if (this.#finish || (this.#inRange && Math.abs(distance - DISTANCE) < 0.13)) {
+      if (npc.path.length) npc.stop()
+      this.#replan = 0
+      return
+    }
+    if (this.#replan > 0) return
+    this.#replan = 0.2
+    const plan = approach(npc, this.walker.actor)
+    npc.path = plan?.path ?? []
+  }
+
   #step() {
     const [hero, npc] = this.players
-    if (!this.#finish) this.#trainer.update(STEP, npc, hero)
+    if (!this.#finish && this.#inRange) {
+      hero.trainer?.update(STEP, hero, npc)
+      npc.trainer.update(STEP, npc, hero)
+    } else {
+      hero.queue.length = npc.queue.length = 0
+    }
     hero.advance(STEP)
     npc.advance(STEP)
     hero.sample(npc)
@@ -116,8 +152,8 @@ export class Sparring {
     }
     const a = hero.atContact
     const b = npc.atContact
-    if (a) hero.contact(npc, b)
-    if (b) npc.contact(hero, a)
+    if (a) hero.contact(npc, b, this.#inRange)
+    if (b) npc.contact(hero, a, this.#inRange)
     if (hero.score >= GOAL || npc.score >= GOAL) {
       hero.queue.length = npc.queue.length = 0
       this.#finish = 0.8

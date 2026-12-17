@@ -137,6 +137,7 @@ The body is described by measured cross-sections in `form.py`. Clothes are that 
 | Zoom | Wheel | Right stick | Pinch |
 | Turn the camera | Q and E | Shoulders | |
 | Choose in a menu | Click, or arrows and Enter | D-pad or left stick, A | Tap |
+| Use the other hand in inventory | Right-click an item or drag it to a hand | Left trigger on the focused item | Drag to a hand |
 
 ## Layout
 

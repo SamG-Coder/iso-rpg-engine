@@ -8,6 +8,7 @@ const BUTTONS = {
   3: ['page', 'character'],
   4: ['turn', -1],
   5: ['turn', 1],
+  6: ['switchHand'],
   8: ['page', 'map'],
   9: ['page', 'menu'],
   10: ['pace'],

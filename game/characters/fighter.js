@@ -153,9 +153,10 @@ export class Fighter {
     return this.mode === 'guard' && (!this.narrow || this.move.zone === move.zone)
   }
 
-  contact(other, simultaneous) {
+  contact(other, simultaneous, inRange = true) {
     this.resolved = true
-    if (other.clear) {
+    if (!inRange || other.clear) {
+      this.queue.length = 0
       this.lastOutcome = 'Miss'
       return
     }
@@ -165,7 +166,8 @@ export class Fighter {
     else this.score = Math.min(GOAL, this.score + Math.max(1, this.power - other.armour))
     this.lastOutcome = simultaneous ? 'Clash' : this.blocked ? 'Blocked' : 'Hit'
     if (simultaneous) return
-    other.#begin('reaction', 0, 0.1)
+    const release = !this.blocked && other.pose.block > 0.1 ? GUARD_RISE : 0.1
+    other.#begin('reaction', 0, release)
     other.queue.length = 0
     other.move = this.move
     other.blocked = this.blocked
@@ -210,7 +212,7 @@ export class Fighter {
       if (this.resolved && this.blocked) this.pose.intercept = intercept
       else if (this.incoming && other.covers(this.move)) this.pose.intercept = Math.min(1, other.elapsed / GUARD_RISE)
       else this.pose.intercept = Math.max(0, intercept - this.#step / GUARD_RISE)
-      if (other.pose.guard?.prop.style === STYLES.broad && other.mode !== 'attack')
+      if (other.pose.guard?.prop.style === STYLES.broad)
         this.pose.stop = this.pose.intercept
     }
     if (this.mode === 'dodge') evade(this.pose, this.evasion, this.elapsed / 0.86)

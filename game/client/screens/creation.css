@@ -1,27 +1,16 @@
-/* A quiet frame around the living world: shade from the edges, thin bronze lines, plain letters. */
-
 .creation {
-  --bone: #e6dcc6;
-  --dim: #cfc4ae;
-  --bronze: #b5925a;
-  --line: rgb(205 180 135 / 24%);
   position: fixed;
   inset: 0;
   z-index: 10;
   display: grid;
   grid-template:
     "people stage options" minmax(0, 1fr)
-    "foot foot foot" auto / minmax(230px, 290px) minmax(0, 1fr) minmax(250px, 310px);
+    "foot foot foot" auto / minmax(230px, 300px) minmax(0, 1fr) minmax(250px, 330px);
   box-sizing: border-box;
   padding: max(26px, env(safe-area-inset-top)) max(34px, env(safe-area-inset-right)) max(22px, env(safe-area-inset-bottom))
     max(34px, env(safe-area-inset-left));
-  color: var(--bone);
-  font:
-    16px/1.45 "Palatino Linotype",
-    Palatino,
-    "Book Antiqua",
-    "URW Palladio L",
-    serif;
+  color: var(--ivory);
+  font: 16px/1.4 var(--text);
   background: #0b0a08;
   text-shadow: 0 1px 4px rgb(0 0 0 / 80%);
   user-select: none;
@@ -70,9 +59,15 @@
   align-self: center;
   max-height: 100%;
   box-sizing: border-box;
-  padding: 4px;
+  padding: 20px;
+  background: var(--leather);
+  background-blend-mode: soft-light;
+  border: 1px solid var(--brass);
+  border-radius: 6px;
+  box-shadow: var(--rim);
   overflow-y: auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--brass) transparent;
 }
 .creation .people {
   grid-area: people;
@@ -82,21 +77,32 @@
 }
 .creation .row + .row,
 .creation .story + .row {
-  margin-top: 20px;
+  margin-top: 16px;
+}
+.creation h1, .creation .people .row:first-child h2 {
+  color: var(--gold);
+  font: 600 23px/1.3 var(--display);
+  text-transform: none;
+  letter-spacing: normal;
+  margin: 0 0 16px;
+  text-align: center;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rule);
 }
 .creation h2 {
   margin: 0 0 6px;
   font-size: 13px;
-  font-weight: 400;
+  text-transform: uppercase;
+  font-weight: 600;
   letter-spacing: 0.09em;
-  color: var(--dim);
+  color: var(--muted);
 }
 
 .creation button {
   min-height: 42px;
   padding: 4px 12px;
   font: inherit;
-  color: var(--dim);
+  color: var(--muted);
   cursor: pointer;
   background: none;
   border: 0;
@@ -105,10 +111,10 @@
     background 0.15s;
 }
 .creation button:hover {
-  color: var(--bone);
+  color: var(--ivory);
 }
 .creation :is(button, input):focus-visible {
-  outline: 1px solid var(--bronze);
+  outline: 1px solid var(--brass);
   outline-offset: 1px;
 }
 
@@ -116,41 +122,60 @@
   display: grid;
 }
 .creation .tall button {
-  min-height: 54px;
-  font-size: 24px;
+  min-height: 60px;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  font: 600 19px var(--display);
   text-align: left;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--rule);
+}
+.creation .tall button::before {
+  content: "";
+  width: 36px;
+  height: 36px;
+  background: var(--crest) center / contain no-repeat;
+  filter: saturate(0.5);
+}
+.creation [data-origin="greek"] { --crest: url("../../assets/ui/greek.webp"); }
+.creation [data-origin="roman"] { --crest: url("../../assets/ui/roman.webp"); }
+.creation [data-origin="english"] { --crest: url("../../assets/ui/english.webp"); }
+.creation .choice:hover {
+  background: #caa26514;
 }
 .creation .wide {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  border: 1px solid var(--line);
+  border: 1px solid var(--rule);
 }
 .creation .choice[aria-pressed="true"] {
   color: #fff6e2;
-  background: linear-gradient(90deg, rgb(112 34 22 / 78%), rgb(112 34 22 / 12%));
-  box-shadow: inset 2px 0 var(--bronze);
+  background: var(--highlight);
+  box-shadow: inset 2px 0 var(--gold);
 }
 .creation .story {
-  min-height: 4.4em;
+  min-height: 4.2em;
   margin: 12px 2px 0;
-  color: var(--dim);
+  color: var(--muted);
 }
 
 .creation .swatches {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  justify-items: center;
 }
 .creation .swatch {
-  width: 42px;
+  width: min(100%, 44px);
+  min-height: 0;
+  aspect-ratio: 1;
+  border-radius: 50%;
   padding: 0;
   background: var(--colour) content-box;
   border: 5px solid transparent;
-  box-shadow: inset 0 0 0 5px transparent;
+  box-shadow: inset 0 -4px 8px #0006, inset 0 1px 3px #ffebc77d;
 }
 .creation .swatch[aria-pressed="true"] {
-  outline: 1px solid var(--bone);
+  outline: 2px solid var(--gold);
   outline-offset: -2px;
 }
 
@@ -159,7 +184,7 @@
   grid-template-columns: 44px 1fr 44px;
   align-items: center;
   background: rgb(0 0 0 / 34%);
-  border: 1px solid var(--line);
+  border: 1px solid var(--rule);
 }
 .creation .stepper output {
   text-align: center;
@@ -176,21 +201,23 @@
   height: 30px;
   margin: 0;
   appearance: none;
-  background: linear-gradient(var(--bronze), var(--bronze)) center / 100% 1px no-repeat;
+  background: linear-gradient(var(--brass), var(--brass)) center / 100% 1px no-repeat;
   cursor: pointer;
 }
 .creation input[type="range"]::-webkit-slider-thumb {
   appearance: none;
-  width: 10px;
-  height: 22px;
-  background: var(--bone);
+  width: 13px;
+  height: 13px;
+  rotate: 45deg;
+  background: linear-gradient(125deg, var(--ivory), var(--brass));
   border: 0;
   box-shadow: 0 0 0 3px rgb(9 8 6 / 80%);
 }
 .creation input[type="range"]::-moz-range-thumb {
-  width: 10px;
-  height: 22px;
-  background: var(--bone);
+  width: 13px;
+  height: 13px;
+  rotate: 45deg;
+  background: linear-gradient(125deg, var(--ivory), var(--brass));
   border: 0;
   border-radius: 0;
   box-shadow: 0 0 0 3px rgb(9 8 6 / 80%);
@@ -213,37 +240,39 @@
 .creation .name {
   min-width: 0;
   padding: 5px 8px;
-  font: inherit;
-  font-size: 24px;
+  font: 600 24px var(--display);
   text-align: center;
   color: #fff6e2;
   background: none;
   border: 0;
-  border-bottom: 1px solid var(--bronze);
+  border-bottom: 1px solid var(--brass);
   border-radius: 0;
   user-select: text;
 }
 .creation .quiet {
   justify-self: start;
-  border: 1px solid var(--line);
+  color: var(--ivory);
+  background: #151414cd;
+  border: 1px solid var(--brass);
 }
 .creation .begin {
   justify-self: end;
   min-width: 200px;
   min-height: 54px;
-  font-size: 22px;
-  color: #fff6e2;
-  background: #6d2417;
-  border: 1px solid var(--bronze);
+  font: 600 18px var(--display);
+  color: var(--ivory);
+  background: linear-gradient(#286162, #122e30);
+  box-shadow: var(--rim);
+  border: 1px solid var(--brass);
 }
 .creation .begin:hover {
-  background: #842d1d;
+  background: linear-gradient(#317575, #184549);
 }
 .creation .begin:disabled {
-  color: var(--dim);
+  color: var(--muted);
   cursor: default;
   background: rgb(0 0 0 / 45%);
-  border-color: var(--line);
+  border-color: var(--rule);
 }
 
 /* Where the hero will stand at first, then small above the button that has to wait for it. */
@@ -255,7 +284,7 @@
   translate: -50% 0;
   text-align: center;
   font-size: 14px;
-  color: var(--dim);
+  color: var(--muted);
   transition: opacity 0.6s;
 }
 .creation.open .loading {
@@ -272,13 +301,13 @@
 .creation .bar {
   height: 2px;
   margin-bottom: 8px;
-  background: var(--line);
+  background: var(--rule);
 }
 .creation .bar i {
   display: block;
   width: 0;
   height: 100%;
-  background: var(--bronze);
+  background: var(--brass);
   transition: width 0.25s;
 }
 
@@ -291,7 +320,29 @@
   }
   .creation .tall button {
     min-height: 44px;
-    font-size: 21px;
+    font-size: 18px;
+  }
+}
+
+@media (max-width: 900px), (max-height: 520px) {
+  .creation :is(.people, .options) {
+    padding: 16px;
+  }
+  .creation .tall button {
+    flex-direction: column;
+    gap: 6px;
+    font-size: clamp(13px, 3vw, 16px);
+    padding: 8px 0;
+  }
+  .creation .choice[aria-pressed="true"] {
+    box-shadow: inset 0 -2px var(--gold);
+  }
+  .creation .name {
+    font-size: 19px;
+  }
+  .creation .begin {
+    font-size: 15px;
+    padding-inline: 6px;
   }
 }
 
@@ -326,11 +377,10 @@
   }
   .creation .tall {
     grid-template-columns: repeat(3, 1fr);
-    border: 1px solid var(--line);
+    border: 1px solid var(--rule);
   }
   .creation .tall button {
     min-height: 46px;
-    font-size: 19px;
     text-align: center;
     border: 0;
   }
@@ -389,7 +439,7 @@
   }
   .creation .tall {
     grid-template-columns: repeat(3, 1fr);
-    border: 1px solid var(--line);
+    border: 1px solid var(--rule);
   }
   .creation .tall button {
     text-align: center;
@@ -409,7 +459,8 @@
     width: 30%;
   }
   .creation .begin {
-    min-width: 110px;
+    min-width: 94px;
+    font-size: 14px;
     min-height: 46px;
   }
 }

@@ -56,15 +56,49 @@ export function pluck(side, height) {
     sample(pose, t) {
       const lean = pulse(t, 0, 0.64, 0.88, 1.54)
       const reach = pulse(t, 0.12, 0.76, 0.88, 1.43)
-      const pull = pulse(t, 0.87, 1.1, 1.14, 1.52)
+      const pull = ease((t - 0.87) / 0.4)
       pose.drop = lean * (0.14 + 0.52 * (1 - height))
       pose.shift = -0.07 * lean
-      pose.lean = 0.42 * lean - 0.08 * pull
+      pose.lean = 0.42 * lean - 0.08 * pull * lean
       pose.pelvis = -sign * lean * 0.43
-      pose.twist = -sign * (reach * 0.32 - pull * 0.19)
+      pose.twist = -sign * (reach * 0.32 - pull * 0.19 * lean)
       pose.hands[side] = {
-        point: [sign * (0.08 + 0.17 * pull), height + 0.1 * pull, 0.54 - 0.3 * pull],
-        weight: pulse(t, 0.1, 0.66, 1.09, 1.65),
+        point: [sign * (0.08 + 0.23 * pull), height + (1 - height) * pull, 0.54 - 0.38 * pull],
+        weight: pulse(t, 0.1, 0.66, 1.28, 1.65),
+        bundle: 1,
+      }
+    },
+  }
+}
+
+// Establish the stance before reaching past the knee. Start lifting the
+// hand just ahead of the hips and draw it in towards the belt on the rise.
+export function scoop(side, ground) {
+  const sign = side === 'L' ? 1 : -1
+  return {
+    duration: 1.68, contact: 0.8,
+    sample(pose, t) {
+      const squat = pulse(t, 0, 0.72, 0.86, 1.56)
+      const hinge = pulse(t, 0.06, 0.76, 0.9, 1.63)
+      const reach = pulse(t, 0, 0.42, 1.4, 1.68)
+      const lower = ease((t - 0.09) / 0.7)
+      const lift = ease((t - 0.82) / 0.6)
+      pose.drop = (0.49 + 0.026 - ground) * squat
+      pose.shift = -0.16 * squat
+      pose.kneeOut = 0.14 * squat
+      pose.hinge = 0.85 * hinge
+      pose.roll = -sign * 0.44 * hinge
+      pose.lean = 0.73 * hinge
+      pose.twist = -sign * 0.18 * hinge
+      pose.hands[side] = {
+        point: [
+          sign * (0.36 + 0.1 * pulse(t, 0, 0.42, 0.42, 0.78) - 0.04 * lift),
+          ground + (0.94 - ground) * (1 - lower + lift),
+          0.15 + 0.23 * lower - 0.24 * lift,
+        ],
+        pitch: 2.25 - 0.12 * lift,
+        weight: reach,
+        bundle: ease((t - 0.8) / 0.34),
       }
     },
   }

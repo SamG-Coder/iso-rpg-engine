@@ -49,7 +49,10 @@ export class Npc {
     this.actor.hidden = distance > 64
     if (this.actor.hidden) return
     const { walker, route } = this
-    if (engaged || distance < 1.5) {
+    if (walker.sparring) {
+      // Sparring owns the pursuit path. Walker turns toward the partner.
+      this.#wait = 3
+    } else if (engaged || distance < 1.5) {
       if (walker.path.length) walker.stop()
       const heading = Math.atan2(hero.position[0] - x, hero.position[2] - z)
       const delta = heading - this.actor.heading
