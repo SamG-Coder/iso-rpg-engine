@@ -11,7 +11,7 @@ import bpy
 
 rng = random.Random(120)
 # The first UV coordinate identifies the finish for the game's procedural relief.
-PLASTER, STONE, TILE, TIMBER, PAVING, WATER, CLOTH, MOSAIC = range(1, 9)
+PLASTER, STONE, TILE, TIMBER, PAVING, WATER, CLOTH, MOSAIC, COVER = range(1, 10)
 cream = ('e5cfaa', PLASTER)
 lime = ('f1e2bc', STONE)
 ashlar = ('c7ad87', STONE)
@@ -28,9 +28,14 @@ dark = ('34221c', TIMBER)
 shadow = ('251c19', PLASTER)
 tiles = [('bb532e', TILE), ('a7452b', TILE), ('cf673b', TILE), ('98432c', TILE)]
 ridge = ('db7845', PLASTER)
-pool = ('469799', WATER)
 linen = ('fee5b2', CLOTH)
 fabric = [('bf452c', CLOTH), ('39817f', CLOTH), ('e4a03f', CLOTH), ('954332', CLOTH)]
+
+
+def basin(depth):
+    # The second UV coordinate gives the optical depth in metres below the
+    # waterline. The colour is the tile before absorption and reflection.
+    return ('84c2bb', WATER, depth)
 
 
 def linear(hex_value):
@@ -110,11 +115,13 @@ class Model:
         bm.free()
         colours = mesh.color_attributes.new('Col', 'FLOAT_COLOR', 'CORNER')
         uv = mesh.uv_layers.new(name='Finish')
-        for face, (tone, finish) in zip(mesh.polygons, self.finishes):
+        for face, material in zip(mesh.polygons, self.finishes):
+            tone, finish = material[:2]
+            depth = material[2] if len(material) == 3 else 0
             colour = (*linear(tone), 1)
             for index in face.loop_indices:
                 colours.data[index].color = colour
-                uv.data[index].uv = (finish, 0)
+                uv.data[index].uv = (finish, depth)
         return mesh
 
 
@@ -134,24 +141,46 @@ def column(m, x, z, low, high, r, fancy=False):
             rings.append(ring)
         m.bridge(*rings, marble)
     else:
-        m.round(x, z, r, low + r, high - r, marble, r*.84, 20)
+        m.round(x, z, r, low + r, low + r*2.6, red, r*.98, 20)
+        m.round(x, z, r*.98, low + r*2.6, high - r, marble, r*.84, 20)
     m.round(x, z, r, high - r, high - r*.82, gold if fancy else lime)
     m.round(x, z, r*.95, high - r*.82, high - r*.29, marble, r*1.35)
     m.box(x, z, r*2.85, r*2.85, high - r*.29, high, marble)
 
 
-def roof(m, width, depth, eave, rise, tile, x=0, z=0):
+def ridge_caps(m, width, height, along_z=False):
+    # Each fired cap flares out over the narrow end of the next.
+    count = round(width/.56)
+    for i in range(count):
+        rings = []
+        for end, radius in [(i, .165), (i+1, .198)]:
+            u = width*(end/count - .5)
+            ring = []
+            for angle in sequence(0, math.pi, 9):
+                v = math.cos(angle)*radius
+                h = height + math.sin(angle)*radius
+                ring.append((v, u, h) if along_z else (u, v, h))
+            rings.append(ring)
+        m.bridge(*rings, ridge if i%4 else ('bf5d36', PLASTER))
+
+
+def roof(m, width, depth, eave, rise, tile):
     half = depth/2
+    peak = eave + rise
+    channels = math.floor((width/2 - .11)/.38)
     for side in [-1, 1]:
-        edge = z + side * half
-        m.span(x, width, [(edge, eave), (z, eave + rise), (z, eave + rise + .16),
-                          (edge, eave + .16)], tile)
-        m.box(x, edge, width + .05, .12, eave - .09, eave + .015, cedar)
-        # Half-round imbrices continue over the lip of the eaves.
-        for u in sequence(x - width/2 + .1, x + width/2 - .1, round(width/.33)):
-            m.box(u, edge, .092, .17, eave + .015, eave + .18, ridge)
-    m.span(x, width + .16, [(z - .17, eave + rise + .09), (z, eave + rise + .32),
-                            (z + .17, eave + rise + .09)], ridge)
+        edge = side*half
+        m.span(0, width, [(edge, eave), (0, peak), (0, peak + .16), (edge, eave + .16)], tile)
+        m.box(0, edge, width + .05, .12, eave - .09, eave + .015, cedar)
+        # Half-round imbrices cover the joints between the flat tiles. The
+        # material supplies the overlapping courses down each continuous run.
+        for i in range(-channels, channels+1):
+            profile = [(i*.38 + .098*math.cos(a), .104*math.sin(a))
+                       for a in sequence(0, math.pi, 6)]
+            m.bridge([(x, side*.07, peak + .12 + h) for x, h in profile],
+                     [(x, edge + side*.08, eave + .13 + h) for x, h in profile],
+                     (tile[0], COVER))
+    ridge_caps(m, width + .16, peak + .12)
 
 
 def doorway(m, x, z, width=1.35):
@@ -320,7 +349,7 @@ def temple():
         m.facade(0, 16, [(s*6.92, 8.96), (0, 11.47), (0, 11.8), (s*6.92, 9.31)], tiles[0])
         m.facade(0, 16.18, [(s*6.94, 8.91), (0, 11.46), (0, 11.69), (s*6.94, 9.14)], marble)
         m.round(s*6.65, 7.84, .21, 9.39, 9.94, gold, .035)
-    m.box(0, 0, .27, 16.3, 11.71, 11.96, ridge)
+    ridge_caps(m, 16.3, 11.762, along_z=True)
     return m
 
 
@@ -342,20 +371,29 @@ def portico():
 
 def fountain():
     m = Model('Nymphaeum')
+    # A lozenge border interrupts the square meander at the basin.
+    m.round(0, 0, 3.32, -.02, .026, oxblood, n=64)
+    m.round(0, 0, 3.24, .026, .032, dark, n=64)
+    m.round(0, 0, 3.12, .032, .038, marble, n=64)
+    for i in range(32):
+        a = i*math.pi/16
+        diamond = [(r*math.cos(t), r*math.sin(t)) for r, t in
+                   [(2.55,a), (2.8,a-.084), (3.05,a), (2.8,a+.084)]]
+        m.bridge(*[[(x,z,y) for x,z in diamond] for y in [.038, .043]], oxblood if i%4 == 0 else dark)
     # A stepped footprint follows the round basin into its four corners.
     for width, depth in [(4.88, 1.6), (4.28, 2.8), (3.56, 3.56), (2.8, 4.28), (1.6, 4.88)]:
         m.block(0, 0, width, depth, .69)
     m.block(0, 0, 1.5, 1.5, 2.7)
     m.round(0, 0, 2.47, -.04, .21, ashlar, n=32)
     m.round(0, 0, 2.33, .21, .52, bronze, n=32)
-    m.round(0, 0, 2.1, .52, .58, pool, n=32)
+    m.round(0, 0, 2.1, .52, .58, basin(.39), n=32)
     for i in range(32):
         a, b = i*math.pi/16, (i+1)*math.pi/16
         rim = [(r*math.cos(t), r*math.sin(t)) for r, t in [(2.07,a), (2.07,b), (2.38,b), (2.38,a)]]
         m.bridge(*[[(x,z,y) for x,z in rim] for y in [.52, .69]], marble if i%2 else lime)
     m.turned(0, 0, [(.58,.47), (.8,.47), (.88,.32), (1.28,.22), (1.42,.41),
                     (1.66,1.04), (1.75,1.08), (1.81,1.08)], marble, 24)
-    m.round(0, 0, .96, 1.81, 1.83, pool, n=24)
+    m.round(0, 0, .96, 1.81, 1.83, basin(.18), n=24)
     m.turned(0, 0, [(1.83,.24), (2.09,.14), (2.22,.26), (2.45,.19), (2.7,.035)], bronze)
     for i in range(8):
         angle = i*math.pi/4
@@ -397,11 +435,68 @@ def bath_pool():
     m = Model('Natatio')
     m.block(0, 0, 12.5, 5.5, .44)
     m.box(0, 0, 12.5, 5.5, -.01, .32, ashlar)
-    m.box(0, 0, 11.92, 4.92, .32, .36, pool)
+    m.box(0, 0, 11.92, 4.92, .32, .36, basin(.92))
     for s in [-1, 1]:
         m.box(0, s*2.6, 12.5, .3, .32, .47, marble)
         m.box(s*6.1, 0, .3, 4.9, .32, .47, marble)
     return m
+
+
+def produce(m):
+    for x, tint in zip([-1.14, 0, 1.14], ['b33721', 'ebb33c', '879537']):
+        m.box(x, .65, 1.06, .75, 1.02, 1.1, cedar)
+        for side in [-1, 1]:
+            m.box(x, .65 + side*.35, 1.06, .05, 1.1, 1.19, oak)
+            m.box(x + side*.51, .65, .04, .65, 1.1, 1.19, oak)
+        # A loose second layer breaks the straight rows of each fruit crate.
+        for i in range(5):
+            for j in range(3):
+                u = x + (i-2)*.19
+                v = .45 + j*.20
+                radius = rng.uniform(.079, .096)
+                lift = rng.uniform(.16, .205)
+                m.round(u, v, radius, 1.1, 1.1 + lift, (tint, PLASTER), .061, n=8)
+                if i < 4 and j < 2:
+                    m.round(u+.092, v+.10, .092, 1.24, 1.37, (tint, PLASTER), .05, n=8)
+
+
+def pottery(m, glazed):
+    clay = [('ba5a30', PLASTER), ('85432a', PLASTER), ('d07a48', PLASTER)]
+    for i, x in enumerate(sequence(-1.39, 1.39, 5)):
+        hue = bronze if glazed and i%2 else clay[i%3]
+        size = [1, .76, 1.17, .82, .98][i]
+        m.turned(x, .49, [(1.02 + y*size, r*size) for y, r in [
+            (0,.11), (.08,.13), (.27,.21), (.38,.20), (.48,.09),
+            (.62,.088), (.64,.116), (.68,.116)]], hue, 12)
+        m.round(x, .49, .09*size, 1.02 + .68*size, 1.02 + .69*size, shadow)
+        for y in [.276, .337]:
+            m.round(x, .49, .212*size, 1.02 + y*size, 1.02 + (y+.026)*size,
+                    ocher if glazed else dark)
+        for side in [-1, 1]:
+            handle = [(.08,.55), (.19,.61), (.25,.57), (.26,.48), (.19,.36),
+                      (.165,.39), (.22,.49), (.21,.55), (.18,.56), (.08,.51)]
+            m.facade(.49, .052*size, [(x + side*u*size, 1.02 + y*size) for u, y in handle], hue)
+    for i, x in enumerate(sequence(-1.18, 1.18, 4)):
+        for layer in range(1 + i%3):
+            y = 1.02 + layer*.057
+            m.round(x, .883, .10, y, y+.125, bronze if glazed else cream, .174)
+            m.round(x, .883, .174, y+.125, y+.148, gold if glazed else oxblood)
+            m.round(x, .883, .139, y+.148, y+.152, cedar)
+
+
+def textiles(m):
+    for i, tone in enumerate([linen, fabric[1], fabric[3], fabric[2], linen, fabric[0]]):
+        x = (i - 2.5)*.548
+        for layer in range(2 + i%3):
+            y = 1.024 + layer*.116
+            m.span(x, .51, [(.29,y), (.99,y), (1.045,y+.04), (1.045,y+.08),
+                            (.99,y+.116), (.29,y+.116)], tone)
+            for side in [-1, 1]:
+                m.box(x + side*.182, 1.046, .034, .01, y+.026, y+.094, gold)
+        for v in [.39, .66, .93]:
+            m.round(x, v, .094, y+.116, y+.38, tone)
+            m.round(x, v, .096, y+.27, y+.302, ocher)
+            m.round(x, v, .045, y+.38, y+.384, cedar)
 
 
 def stall(index):
@@ -409,6 +504,8 @@ def stall(index):
     m.block(0, 0, 3.84, 2.28, 2.8)
     for a, b in CORNERS:
         m.box(a*1.81, b*1.04, .12, .12, -.04, 2.84 - b*.24, oak)
+        for y in [1.09, 2.42 - b*.24]:
+            m.round(a*1.81, b*1.04, .088, y, y+.083, ocher)
     m.box(0, .64, 3.52, .76, .08, .97, cedar)
     m.box(0, .64, 3.64, .86, .94, 1.02, oak)
     for u in sequence(-1.6, 1.6, 11):
@@ -421,27 +518,22 @@ def stall(index):
     for i in range(-2, 3):
         x = centre + .15*i
         m.facade(1.11, .016, [(x-.068,.57), (x,.47), (x+.068,.57), (x,.67)], fabric[index])
+    for v, h in [(-1.04, 3.00), (1.04, 2.53)]:
+        m.box(0, v, 4.24, .086, h-.07, h+.055, cedar)
     for i in range(9):
         u = .46*(i-4)
         tone = fabric[index] if i%2 == 0 else linen
-        m.span(u, .46, [(-1.27, 3.12), (0, 2.68), (1.28, 2.56),
-                        (1.28, 2.61), (0, 2.73), (-1.27, 3.17)], tone)
-        m.facade(1.28, .04, [(u-.23, 2.59), (u-.21, 2.37), (u, 2.29),
-                            (u+.21, 2.37), (u+.23, 2.59)], tone)
-    if index%2:
-        for i in range(6):
-            x = i*.54-1.35
-            m.turned(x, .65, [(1.02,.12), (1.19,.19), (1.36,.17), (1.43,.07),
-                     (1.55,.077), (1.59,.1)], tiles[(i+index)%4] if i%2 else bronze, 12)
-            m.round(x, .65, .076, 1.59, 1.594, dark)
-            m.round(x, .65, .187, 1.24, 1.272, ocher, .183)
+        cloth = [(v, 2.68 - .22*v + .102*v*v) for v in sequence(-1.27, 1.28, 9)]
+        m.span(u, .46, cloth + [(v, y+.044) for v, y in reversed(cloth)], tone)
+        for v, y in [cloth[0], cloth[-1]]:
+            hem = [(u + .226*math.cos(a), y - .09 - .163*math.sin(a)) for a in sequence(0, math.pi, 9)]
+            m.facade(v, .04, [(u+.23,y+.02), *hem, (u-.23,y+.02)], tone)
+    if index == 0:
+        produce(m)
+    elif index == 2:
+        textiles(m)
     else:
-        for u, tint in zip([-1.14, 0, 1.14], ['b74326', 'c59930', '8c9d43']):
-            m.box(u, .65, 1.05, .74, 1.02, 1.14, ocher)
-            for i in range(5):
-                for j in range(3):
-                    m.round(u + (i-2)*.184, .46+j*.185, .09, 1.14, rng.uniform(1.23, 1.31),
-                            (tint, PLASTER), .042, n=7)
+        pottery(m, glazed=index == 1)
     return m
 
 
@@ -465,6 +557,29 @@ def garden():
     for s in [-1, 1]:
         m.box(0, s*1.22, 2.68, .24, .34, .49, lime)
         m.box(s*1.22, 0, .24, 2.2, .34, .49, lime)
+    # Keep the trunk socket clear for the tree supplied by the game.
+    flowers = random.Random(74)
+    for i in range(24):
+        angle = math.tau*i/24
+        radius = flowers.uniform(.76, .93)/max(abs(math.cos(angle)), abs(math.sin(angle)))
+        x, z = radius*math.cos(angle), radius*math.sin(angle)
+        height = flowers.uniform(.61, .82)
+        for j in range(8):
+            a = j*math.pi/4 + angle
+            dx, dz = math.cos(a), math.sin(a)
+            reach = flowers.uniform(.14, .32)
+            tip = height - reach*.45
+            leaf = [(x, z, .385), (x+.12*dx-.076*dz, z+.12*dz+.076*dx, tip),
+                    (x+reach*dx, z+reach*dz, tip+.05),
+                    (x+.12*dx+.076*dz, z+.12*dz-.076*dx, tip)]
+            m.bridge(leaf, [(u,v,h+.021) for u,v,h in leaf],
+                     (flowers.choice(['45602c','728333','42572b','788f4a']), PLASTER))
+        m.round(x, z, .021, .39, height, ('556438', PLASTER), n=6)
+        bloom = [fabric[0], marble, ocher][(i//3)%3]
+        for j in range(5):
+            a = j*math.tau/5
+            m.round(x+.052*math.cos(a), z+.052*math.sin(a), .023, height-.022, height+.045, bloom, .05, n=5)
+        m.round(x, z, .036, height-.02, height+.06, gold, n=6)
     return m
 
 

@@ -207,9 +207,10 @@ fn bedLight(pixel: vec2i, spot: vec3f, ripples: Ripples, wind: f32) -> vec3f {
 
 // Where the view ray of a pixel meets the water. The bed below says which water that is. Streams
 // slope a little, so the first guess is made once more from where it landed.
-fn waterPoint(pixel: vec2i) -> vec3f {
+fn waterPoint(pixel: vec2i, basin: bool) -> vec3f {
   let depth = toDepth(textureLoad(normalBuffer, pixel, 0).a);
   let bed = worldPosition(vec2f(pixel) + 0.5 + view.jitter, depth);
+  if (basin) { return bed; }
   var spot = bed;
   for (var i = 0; i < 2; i++) {
     let level = waterLevel(spot.xz);
@@ -289,9 +290,10 @@ fn withSwash(pixel: vec2i, land: vec3f) -> vec3f {
 }
 
 fn drawWater(pixel: vec2i) -> vec3f {
-  let spot = waterPoint(pixel);
   let water = textureLoad(waterBuffer, pixel, 0);
-  let wind = world.ripple * windAt(spot.xz);
+  let basin = water.w > 0.5;
+  let spot = waterPoint(pixel, basin);
+  let wind = world.ripple * windAt(spot.xz) * select(1.0, 0.62, basin);
   let ripples = ripplesAt(spot.xz, water.y, wind);
   let reflected = min(fresnel(dot(waterNormal(ripples.slope), view.toEye)) * world.reflectivity, 1.0);
 

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { Matrix4 } from 'three'
 import { viewBasis } from '../../engine/camera.js'
 import { CHUNK } from '../../engine/chunk.js'
+import { loadModel } from '../../engine/model.js'
+import { RigidBatch } from '../../engine/rigid.js'
 import { Walker } from '../characters/walker.js'
 import { atGoldacre, behindBuilding, FORUM, gardens, GRADE, wallDistance } from './goldacre.js'
 import { Land } from './land.js'
@@ -99,6 +102,24 @@ test('only trees outside the raised planters offer gathering actions', () => {
   for (const tree of gardens) {
     assert.equal(pick(tree), undefined)
     assert.equal(pick({ ...tree, x, y: GRADE, z })?.kind, 'tree')
+  }
+})
+
+test('visible basins keep water active on dry land, even when the visible list is unchanged', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => new Response(readFileSync(url)))
+  const { meshes } = await loadModel(new URL('../assets/city/goldacre.glb', import.meta.url))
+  const batch = new RigidBatch({ createBindGroup() {} }, { getBindGroupLayout() {} })
+  batch.place = () => {}
+  const camera = { ...viewBasis(0), focus: [0, 0, 0] }
+  batch.placeStatic(meshes.Forum, [new Matrix4()])
+  batch.placeStatic(meshes.Nymphaeum, [new Matrix4().makeTranslation(20, 0, 0)])
+  batch.placeStatic(meshes.Natatio, [new Matrix4().makeTranslation(50, 0, 0)])
+  for (const x of [20, 50]) {
+    camera.focus = [x, 0, 0]
+    assert.equal(batch.cull(camera, 6, 5), true)
+    assert.equal(batch.cull(camera, 6, 5), true)
+    camera.focus = [0, 0, 0]
+    assert.equal(batch.cull(camera, 6, 5), false)
   }
 })
 

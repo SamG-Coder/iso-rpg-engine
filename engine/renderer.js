@@ -283,9 +283,9 @@ export class Renderer {
     const { culling, size } = this
     const [width, height] = size.map((pixels) => pixels / (2 * camera.pixelsPerMetre))
     culling.update(this.world, camera, width, height)
-    this.rigid.cull(camera, width, height)
+    const basins = this.rigid.cull(camera, width, height)
     this.device.queue.writeBuffer(this.visible, 0, culling.ids, 0, culling.total)
-    this.waterInView = culling.chunks.some(({ wet }) => wet)
+    this.waterInView = Boolean(this.world.water) && (basins || culling.chunks.some(({ wet }) => wet))
   }
 
   // The bindings of a species' card, made when it is first seen.

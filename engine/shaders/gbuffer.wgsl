@@ -14,7 +14,7 @@
 @group(1) @binding(0) var<storage, read> tiles: array<u32>; // of one species, see tile.wgsl
 
 struct Pixel {
-  @location(0) albedo: vec4f, // square-root encoded, leaf mask in alpha
+  @location(0) albedo: vec4f, // square-root encoded, leaf mask or basin depth in alpha
   @location(1) normal: vec4f, // height toward the eye in alpha, so the filter reads one texture less
 }
 
@@ -203,6 +203,7 @@ struct Rigid {
   @location(3) local: vec4f,
   @location(4) @interpolate(flat) finish: u32,
   @location(5) @interpolate(flat) tangent: vec3f,
+  @location(6) @interpolate(flat) basinDepth: f32,
 }
 
 @vertex
@@ -218,7 +219,7 @@ fn rigidVertex(
   let swapAxes = select(abs(normal.x) > 0.65, abs(normal.x) > abs(normal.z), finish == 3u);
   let along = select(x.xyz, z.xyz, swapAxes);
   return Rigid(clipPosition(point), sqrt(colour.rgb), basis * normal.xyz,
-               dot(point - view.focus, view.toEye), vec4f(position, f32(swapAxes)), finish, along);
+               dot(point - view.focus, view.toEye), vec4f(position, f32(swapAxes)), finish, along, uv.y);
 }
 
 // Surface coordinates remain fixed to the building through camera turns.
@@ -235,11 +236,14 @@ fn grain(p: vec2f) -> f32 {
 
 // A meander border in dark basalt and ochre tesserae follows the forum steps.
 fn forumBorder(p: vec2f, stone: vec3f) -> vec3f {
-  let edge = vec2f(29.0, 8.5) - abs(p);
+  // Frame the four quadrants, leaving the two through routes open.
+  let outer = vec2f(29.0, 8.5) - abs(p);
+  let inner = abs(p) - 3.05;
+  let edge = min(outer, inner);
   let inset = min(edge.x, edge.y);
-  if (inset < 0.18 || inset > 1.02) { return stone; }
+  if (inset < 0.0 || inset >= 1.05) { return stone; }
   let along = select(p.x, p.y, edge.x < edge.y);
-  let pieces = vec2f(along, inset - 0.18) / 0.04;
+  let pieces = vec2f(along, inset) / 0.05;
   let uv = floor(pieces);
   let x = u32(uv.x - 18.0 * floor(uv.x / 18.0));
   let y = u32(uv.y);
@@ -249,9 +253,10 @@ fn forumBorder(p: vec2f, stone: vec3f) -> vec3f {
             (x >= 14u && x < 16u && y >= 4u && y <= 16u) ||
             (y >= 9u && y <= 15u && x >= 9u && x < 11u) ||
             (y >= 9u && y <= 10u && x >= 5u && x < 11u);
-  let pigment = select(vec3f(0.98, 0.89, 0.68), vec3f(0.34, 0.31, 0.28), key || y == 2u || y == 18u);
+  let pigment = select(vec3f(0.98, 0.89, 0.68), vec3f(0.24, 0.23, 0.22), key || y == 2u || y == 18u);
   let border = select(pigment, vec3f(0.71, 0.38, 0.24), y == 0u || y == 20u);
-  return stone * border * (0.9 + 0.2 * fleck(uv));
+  let detail = smoothstep(5.0, 19.0, view.pixelsPerMetre);
+  return stone * mix(vec3f(0.72, 0.64, 0.51), border * (0.9 + 0.2 * fleck(uv)), detail);
 }
 
 @fragment
@@ -279,44 +284,70 @@ fn rigidFragment(in: Rigid) -> Pixel {
   if (in.finish == 2u || in.finish == 5u || in.finish == 8u) {
     // Staggered travertine, with a sliver of bevel on either side of a joint.
     let road = in.finish != 2u;
-    let size = select(vec2f(0.62, 0.31), vec2f(0.87, 0.56), road);
+    let forum = in.finish == 8u;
+    let slab = select(vec2f(0.78, 0.52), vec2f(1.22, 0.84), forum);
+    let size = select(vec2f(0.62, 0.31), slab, road);
     var q = p / size;
     q.x += floor(q.y) * 0.5 + 0.2 * fleck(vec2f(0.0, floor(q.y)));
     q += vec2f(fine, grain(p * 23.0)) * 0.028;
+    if (road) {
+      q += vec2f(mottling, grain(p * 3.8)) * select(0.09, 0.035, forum);
+    }
     let block = fleck(q);
     let joint = (0.5 - abs(fract(q) - 0.5)) * size;
     let seam = min(joint.x, joint.y) + fine * 0.012;
     let bevel = sign(fract(q) - 0.5) * (1.0 - smoothstep(vec2f(0.0), vec2f(0.029), joint));
     normal = normalize(normal + (tangent * bevel.x + across * bevel.y) * 0.22 * detail);
-    colour *= (0.91 + block * 0.18) * (1.0 - (0.13 + 0.22 * detail) * (1.0 - smoothstep(0.0, 0.019, seam)));
+    let wear = select(0.18, 0.29, road);
+    let grout = select(0.019, 0.042, road);
+    colour *= (1.0 + (block - 0.5) * wear) * (1.0 - (0.13 + 0.38 * detail) * (1.0 - smoothstep(0.0, grout, seam)));
     if (road) {
       let weather = grain(p * 0.36) + 0.45 * mottling + fine;
       let dust = smoothstep(-0.6, 0.8, weather);
       colour *= mix(vec3f(0.69, 0.63, 0.57), vec3f(1.07, 1.04, 1.0), dust);
       normal = normalize(normal + detail * vec3f(fine, 0.0, mottling) * 0.19);
-      // Paired shallow ruts along the two carriageways.
-      let rut = min(abs(abs(p.y) - 0.72), abs(abs(p.x) - 0.72));
-      colour *= 0.91 + 0.09 * smoothstep(0.0, 0.12, rut + fine * 0.03);
-      let gutter = min(abs(abs(p.x) - 3.15), abs(abs(p.y) - 3.15));
-      if (gutter < 0.16 && min(abs(p.x), abs(p.y)) > 2.99) {
-        colour *= vec3f(0.69, 0.64, 0.61) * (0.87 + 0.2 * smoothstep(0.0, 0.05, gutter));
+      if (forum) {
+        colour = forumBorder(p, colour);
+      } else {
+        // Basalt on the gate roads, pale kerbs and smaller setts in the side streets.
+        let offset = min(abs(p.x), abs(p.y));
+        let rut = abs(offset - 0.72 + mottling * 0.045);
+        let wheel = 0.84 + 0.16 * smoothstep(0.0, 0.16, rut);
+        let basalt = vec3f(0.48, 0.53, 0.59) * wheel;
+        let kerb = 1.0 - smoothstep(0.15, 0.19, abs(offset - 3.15));
+        let surface = mix(basalt, vec3f(0.74, 0.72, 0.71), step(3.15, offset));
+        colour *= mix(surface, vec3f(1.12, 1.06, 0.96), kerb);
       }
-      if (in.finish == 8u) { colour = forumBorder(p, colour); }
     }
-  } else if (roof && horizontal) {
-    // Interleaved tegulae and rounded covers, ribs running down the pitch.
-    let tiles = p / vec2f(0.33, 0.46);
-    let phase = fract(tiles.x);
-    let rib = (1.0 - smoothstep(0.05, 0.21, abs(phase - 0.5)));
-    let lap = smoothstep(0.0, 0.08, fract(abs(tiles.y)));
-    colour *= (0.88 + 0.2 * fleck(tiles)) * (0.82 + 0.18 * lap + 0.10 * rib);
-    normal = normalize(normal + tangent * (phase - 0.5) * rib * 4.2 * detail);
+  } else if ((roof && horizontal) || in.finish == 9u) {
+    // The cover tiles curve across their width. Use the building axes even
+    // on their steep sides so the seams wrap across the whole profile.
+    let cover = in.finish == 9u;
+    let course = select(p, in.local.xz, cover) / vec2f(0.38, 0.49);
+    let channel = floor(course.x + select(0.0, 0.5, cover));
+    let down = abs(course.y) + fleck(vec2f(channel, 0.0)) * 0.14;
+    let clay = fleck(vec2f(channel, floor(down)));
+    let seam = 1.0 - smoothstep(0.0, 0.16, fract(down));
+    let toe = smoothstep(0.84, 1.0, fract(down));
+    let hollow = 1.0 - smoothstep(0.16, 0.47, abs(fract(course.x) - 0.5));
+    let relief = select(0.55 + 0.39 * hollow, 1.07, cover);
+    let weight = smoothstep(4.0, 16.0, view.pixelsPerMetre);
+    colour *= mix(0.88, relief * (1.0 - 0.46 * seam + 0.13 * toe), weight);
+    colour *= vec3f(0.82, 0.76, 0.74) + vec3f(0.32, 0.41, 0.37) * clay;
   } else if (in.finish == 4u) {
     colour *= 1.0 + grain(p * vec2f(51.0, 3.0)) * detail * 0.29;
   } else if (in.finish == 6u) {
-    let waves = grain(p * vec2f(5.0, 19.0));
-    colour *= 1.0 + waves * 0.54;
-    normal = normalize(normal + vec3f(0.14 * waves, 0.0, 0.12 * fine));
+    if (normal.y > 0.99 && in.basinDepth > 0.0) {
+      // The waterline carries the submerged lining for the lake pass.
+      let cells = p / 0.24;
+      let edge = abs(fract(cells) - 0.5);
+      let grout = smoothstep(0.43, 0.50, max(edge.x, edge.y));
+      colour *= 0.87 + 0.22 * fleck(cells) - 0.21 * grout;
+      let depth = min(in.basinDepth, 1.27) * BASIN_SCALE;
+      return Pixel(vec4f(colour, depth), vec4f(normal, in.height));
+    }
+    // Falling streams catch the light as they descend from the upper bowl.
+    colour *= 1.0 + grain(vec2f(p.x * 5.0, p.y * 19.0 + view.time * 22.0)) * 0.54;
   } else if (in.finish == 7u) {
     colour *= 1.0 + 0.04 * sin(p.x * 37.0);
   }

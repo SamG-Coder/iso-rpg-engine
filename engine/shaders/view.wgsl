@@ -48,6 +48,9 @@ fn fireLight(point: vec3f, normal: vec3f) -> vec3f {
 const WATER_NONE = 0.0; // no water on screen
 const WATER_NEW = 1.0; // water came into view, so nothing is known about it yet
 const WATER_FOLLOWED = 2.0;
+// Albedo alpha is 0 on land and 1 on leaves. Codes 1..127 of rgba8unorm
+// hold centimetres of water beneath a rigid surface, below the leaf threshold.
+const BASIN_SCALE = 100.0 / 255.0;
 
 const PI = 3.14159265;
 const DEPTH_RANGE = 512.0; // metres covered by the depth buffer, centred on the focus plane
