@@ -2,7 +2,7 @@
 // Props are authored with +Y along the handle and +Z out of the decorated face.
 import { Matrix4, Quaternion, Ray, Vector3 } from 'three'
 import { VERTEX_BYTES } from '../../engine/model.js'
-import { Inventory, SIDES } from './inventory.js'
+import { Inventory, SIDES, otherHand } from './inventory.js'
 
 const X = new Vector3(1, 0, 0)
 const Y = new Vector3(0, 1, 0)
@@ -27,12 +27,27 @@ function smooth(t) {
 // same grip as the sword. Large, broad props ride higher with less arm swing.
 const low = { drop: 0.52, forward: 0.12, swing: 0.095, pitch: 1.05, yaw: 0.32, grip: 0 }
 const high = { drop: 0.47, forward: 0.13, swing: 0.04, pitch: 0.64, yaw: -0.06, grip: 0.29 }
+const shared = { drop: 0.29, forward: 0.36, advance: 0.025, swing: 0.024, pitch: 0.74, yaw: 0.28, grip: 0 }
 export const PROPS = {
   sword: {
     name: 'Sword',
     mesh: 'sword',
     carry: low,
     rest: { side: 0.46, forward: 0.28, height: 0.032, face: 1, span: 0.12, end: 0.68 },
+  },
+  longsword: {
+    name: 'Longsword',
+    mesh: 'longsword',
+    carry: { ...low, swing: 0.065, pitch: 1.14 },
+    rest: { side: 0.46, forward: 0.28, height: 0.032, face: 1, span: 0.115, end: 0.89 },
+  },
+  greatsword: {
+    name: 'Two-handed sword',
+    mesh: 'greatsword',
+    twoHanded: true,
+    support: [0, -0.14, 0],
+    carry: shared,
+    rest: { side: 0.46, forward: 0.28, height: 0.032, face: 1, span: 0.17, rear: 0.29, end: 1.01 },
   },
   shield: {
     name: 'Shield',
@@ -98,7 +113,7 @@ function carryPose(actor, shoulder, side, carry, forward, scale, turnRate) {
   }
   const beat = swing * side
   const lift = 0.16 * run + carry.swing * 0.2 * beat
-  const point = new Vector3(side * 0.14 - turnRate * 0.035, lift - carry.drop, carry.forward + carry.swing * beat + 0.13 * run)
+  const point = new Vector3(side * 0.14 - turnRate * 0.035, lift - carry.drop, carry.forward + carry.swing * beat + (carry.advance ?? 0.13) * run)
   point.multiplyScalar(scale).applyQuaternion(forward).add(shoulder)
   const hand = forward.clone().multiply(turn(Y, side * carry.yaw - turnRate * 0.17))
   hand.multiply(turn(X, Math.PI / 2 + carry.pitch - carry.swing * 1.3 * beat - 0.46 * run)).multiply(turn(Y, Math.PI))
@@ -127,14 +142,19 @@ function onSlope(centre, orientation, origin, slope, height, contact, settle) {
   orientation.premultiply(new Quaternion().slerp(tilt, settle))
 }
 
-function slotFor(actor, side, instance, part) {
-  const { prop } = instance
+function armFor(actor, side, prop) {
   const sign = side === 'L' ? 1 : -1
   const arm = ['upperarm', 'forearm', 'hand', 'fingers', 'tips'].map((bone) =>
     actor.skeleton.names.indexOf(bone + '.' + side),
   )
   const grip = turn(Z, -sign * prop.carry.grip).multiply(turn(X, Math.PI / 2)).multiply(turn(Y, -sign * Math.PI / 2))
-  return { side, prop, instance, arm, sign, part, grip }
+  return { side, arm, sign, grip }
+}
+
+function slotFor(actor, side, instance, part) {
+  const { prop } = instance
+  const support = prop.twoHanded ? armFor(actor, otherHand(side), prop) : null
+  return { ...armFor(actor, side, prop), prop, instance, part, support }
 }
 
 // Transform the click ray once per rigid mesh. Rigid transforms preserve
@@ -344,7 +364,7 @@ export class Hands {
     for (const { prop, sign } of slots) {
       const { side, forward, span, end } = prop.rest
       for (const x of [-span, 0, span]) {
-        for (const z of [-span, 0, end]) samples.push([side * sign + x / scale, forward + z / scale])
+        for (const z of [-(prop.rest.rear ?? span), 0, end]) samples.push([side * sign + x / scale, forward + z / scale])
       }
     }
     return samples
@@ -396,15 +416,25 @@ export class Hands {
     const slots = [...this.inventory.slots.values()]
     if (this.#single?.pickup) slots.push(this.#single.slot)
     for (const slot of slots) {
-      const { prop, sign, arm, part, grip } = slot
+      const { prop, sign, arm, part, grip, support } = slot
       let t = this.#progress - (slot.sign < 0 && this.inventory.slots.has('L') ? 1 : 0)
       if (this.#single) t = slot === this.#single.slot ? this.#progress : 0
       const shoulder = position(bones[arm[0]])
-      const { point, hand } = carryPose(actor, shoulder, sign, prop.carry, forward, sizes.length[arm[0]], turnRate)
+      const scale = sizes.length[arm[0]]
+      const { point, hand } = carryPose(actor, shoulder, sign, prop.carry, forward, scale, turnRate)
+      // Both hands follow one moving frame. Free the supporting arm as the
+      // body lowers so the existing brace and reach clips can take over.
+      const height = (bones[0].elements[13] - origin.y) / sizes.legs
+      const together = support ? (actor.groundSlope ? smooth((height - 0.54) / 0.3) : 1) : 0
+      if (support) {
+        const middle = position(bones[support.arm[0]]).sub(shoulder).multiplyScalar(0.5)
+        middle.addScaledVector(X.clone().applyQuaternion(forward), -sign * 0.11 * scale)
+        point.addScaledVector(middle, together)
+      }
       if (actor.groundSlope) {
         const lateral = X.clone().applyQuaternion(forward).multiplyScalar(sign)
         const clearance = 0.34 - point.clone().sub(origin).dot(lateral)
-        point.addScaledVector(lateral, Math.max(0, clearance))
+        point.addScaledVector(lateral, Math.max(0, clearance) * (1 - together))
       }
       const ground = placement(slot, origin, forward, this.#restScale)
       hand.slerp(ground.hand, smooth(t / 0.47))
@@ -418,9 +448,13 @@ export class Hands {
       const centre = weight ? armPose(bones, arm, sign, point, hand, forward, weight, reachDown) : ground.point
       centre.lerp(ground.point, smooth((t - CONTACT) / (RELEASE - CONTACT)))
       const orientation = hand.multiply(grip)
+      if (together) {
+        const target = new Vector3(...prop.support).applyQuaternion(orientation).add(centre)
+        const palm = orientation.clone().multiply(turn(Y, Math.PI)).multiply(support.grip.clone().invert())
+        armPose(bones, support.arm, support.sign, target, palm, forward, together, 0)
+      }
       if (actor.groundSlope) {
         // Match the support plane without shearing the rigid mesh.
-        const height = (bones[0].elements[13] - origin.y) / sizes.legs
         const contact = Math.min(1, Math.max(0, (0.88 - height) / 0.36))
         const settle = smooth(t / 0.48)
         onSlope(centre, orientation, origin, actor.groundSlope, prop.rest.height, contact, settle)

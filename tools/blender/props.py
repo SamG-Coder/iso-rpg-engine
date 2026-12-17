@@ -33,7 +33,7 @@ def shade(obj, value):
             colour.data[loop].color = (tone, tone, tone, 0.59)
 
 
-def sword():
+def sword(name='sword', stretch=1, width=1, tail=0):
     # One continuous, rounded silhouette with a flared crosspiece.
     profile = [
         (-.148, .014, .014), (-.139, .033, .027), (-.118, .037, .032), (-.100, .029, .026),
@@ -42,11 +42,22 @@ def sword():
         (.134, .118, .022), (.147, .054, .020), (.160, .041, .017), (.180, .038, .014),
         (.573, .032, .012), (.626, .028, .011), (.674, .014, .009), (.681, .006, .006),
     ]
-    obj = loft('sword', [[z, radius, -depth, depth] for z, radius, depth in profile], exponent=3)
+    sections = []
+    for z, radius, depth in profile:
+        if z > .18:
+            z = .18 + (z - .18) * stretch
+        if z < 0:
+            z -= tail
+        if z > .10:
+            radius *= width
+        sections.append([z, radius, -depth, depth])
+    obj = loft(name, sections, exponent=3)
 
     def bands(p):
-        if abs(p.z) < .08:
+        if -.08 - tail < p.z < .08:
             return .29
+        if name != 'sword' and p.z > .18 and int(p.z * 28) in (6, 8, 9):
+            return .4
         if p.z < .16:
             return .43 if .10 < p.z < .136 or p.z < -.10 else .94
         return .98 if abs(p.x) > .024 else .72
@@ -101,7 +112,7 @@ def build(folder, scene=None):
     folder.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     print(bl_shape.preflight())
-    props = [sword(), shield()]
+    props = [sword(), sword('longsword', 1.4, .9), sword('greatsword', 1.65, 1.38, .14), shield()]
     check = bl_shape.preflight()
     if check['risks']:
         raise ValueError(check)
@@ -111,7 +122,7 @@ def build(folder, scene=None):
                               export_vertex_color='ACTIVE', export_animations=False)
     if scene:
         preview = painted('Finish preview')
-        for obj, x in zip(props, (-.24, .24)):
+        for obj, x in zip(props, (-.62, -.28, .08, .62)):
             obj.location.x = x
             obj.data.materials.append(preview)
             obj.color = (.63, .31, .096, 1)
