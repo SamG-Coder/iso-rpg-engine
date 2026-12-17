@@ -339,10 +339,12 @@ fn rigidFragment(in: Rigid) -> Pixel {
   } else if (in.finish == 6u) {
     if (normal.y > 0.99 && in.basinDepth > 0.0) {
       // The waterline carries the submerged lining for the lake pass.
-      let cells = p / 0.24;
+      let cells = p / 0.34;
       let edge = abs(fract(cells) - 0.5);
-      let grout = smoothstep(0.43, 0.50, max(edge.x, edge.y));
-      colour *= 0.87 + 0.22 * fleck(cells) - 0.21 * grout;
+      let grout = smoothstep(0.41, 0.50, max(edge.x, edge.y));
+      let tile = fleck(cells);
+      colour *= mix(vec3f(0.72, 0.77, 0.86), vec3f(1.12, 1.08, 1.0), tile);
+      colour *= 1.0 - 0.33 * grout * detail;
       let depth = min(in.basinDepth, 1.27) * BASIN_SCALE;
       return Pixel(vec4f(colour, depth), vec4f(normal, in.height));
     }

@@ -293,9 +293,12 @@ fn drawWater(pixel: vec2i) -> vec3f {
   let water = textureLoad(waterBuffer, pixel, 0);
   let basin = water.w > 0.5;
   let spot = waterPoint(pixel, basin);
-  let wind = world.ripple * windAt(spot.xz) * select(1.0, 0.62, basin);
+  let wind = world.ripple * windAt(spot.xz) * select(1.0, 0.8, basin);
   let ripples = ripplesAt(spot.xz, water.y, wind);
-  let reflected = min(fresnel(dot(waterNormal(ripples.slope), view.toEye)) * world.reflectivity, 1.0);
+  // Keep the physical Fresnel response on shallow tiled basins. Boosting
+  // reflections for open water can obscure the lining in the shade.
+  let reflectivity = select(world.reflectivity, min(1.0, world.reflectivity), basin);
+  let reflected = min(fresnel(dot(waterNormal(ripples.slope), view.toEye)) * reflectivity, 1.0);
 
   let flashes = GLITTER * (GLOW + (1.0 - GLOW) * sparks(spot.xz));
   var sparkle = flashes * view.sunColour * glint(spot, ripples, view.sunDirection, 2.0 * view.sunRadius)
