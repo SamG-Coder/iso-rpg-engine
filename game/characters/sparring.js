@@ -13,7 +13,7 @@ function approach(walker, target) {
   for (const step of [0, 1, -1, 2, -2, 3, -3, 4]) {
     const heading = toward + step * Math.PI / 4
     const goal = [tx - DISTANCE * Math.sin(heading), tz - DISTANCE * Math.cos(heading)]
-    if (!land.isFree(...goal) || !Number.isFinite(land.lineCost(goal, [tx, tz]))) continue
+    if (!land.isFree(...goal) || land.depth(...goal) > 0.01 || !Number.isFinite(land.lineCost(goal, [tx, tz]))) continue
     const path = land.findPath([x, z], goal)
     const last = path.at(-1)
     if (last && Math.hypot(last[0] - goal[0], last[1] - goal[1]) < 0.001) return { goal, heading, path }

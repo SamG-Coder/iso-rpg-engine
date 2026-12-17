@@ -152,6 +152,7 @@ export class Skeleton {
       multiply(world, i * 16, parent < 0 ? place : world, Math.max(0, parent) * 16, matrices, i * 16)
     }
     // Adjust the joint frames before applying skin widths so rigid parts keep their shape.
+    rig?.fitFeet?.(this, place, sizes.legs)
     rig?.pose(this, place, sizes)
     for (let i = 0; i < this.names.length; i++) {
       stretch(world, i * 16, sizes.width[i], sizes.length[i])

@@ -15,7 +15,10 @@ struct ActorTile {
   hair: vec2f, // lateral swing and trailing ends
   mantle: vec4f, // left and right sleeve displacement in chest space (out, forward)
   wet: array<vec4f, 2>, // wetness of eight bands, from the soles up, see wading.js
-  water: vec4f, // depth, rest (0 standing, 1 entering, 2 grounded), slope in x and z
+  // Depth, pose (-1 afloat, 0 standing, 1 entering rest, 2 grounded),
+  // then the ground slope in x and z or the bed offset and zero when afloat.
+  water: vec4f,
+  bankSlope: vec2f,
 }
 
 fn groundContact(tile: ActorTile) -> f32 {
@@ -23,7 +26,7 @@ fn groundContact(tile: ActorTile) -> f32 {
 }
 
 fn centreHeight(tile: ActorTile) -> f32 {
-  return mix(1.12, 0.45, groundContact(tile));
+  return mix(1.12, 0.45, groundContact(tile)) + 0.4 * min(0.0, tile.water.y);
 }
 
 struct ActorList {

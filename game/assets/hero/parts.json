@@ -169,6 +169,22 @@
     "kneel-right": {
       "seconds": 1.5,
       "speed": 0
+    },
+    "launch": {
+      "seconds": 0.8,
+      "speed": 0
+    },
+    "swim": {
+      "seconds": 1.8,
+      "speed": 0
+    },
+    "tread": {
+      "seconds": 1.5,
+      "speed": 0
+    },
+    "tread-deep": {
+      "seconds": 1.5,
+      "speed": 0
     }
   }
 }

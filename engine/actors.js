@@ -17,7 +17,7 @@ const MAX_JOINTS = 32 // keep these in step with actors.wgsl
 // Match centreHeight in actors.wgsl, including the ground item case.
 const MIDDLE = 1.12
 const LOWER = MIDDLE - 0.45
-const ACTOR_FLOATS = 28 // ActorTile in actors.wgsl
+const ACTOR_FLOATS = 32 // ActorTile in actors.wgsl, rounded to vec4 alignment
 const MATERIAL = { skin: 1, cloth: 2, leather: 3, wood: 4 } // wood shares the ordinary lighting model
 
 export const VERTEX_LAYOUT = {
@@ -40,6 +40,9 @@ export class Actor {
   parts = [] // from ActorLayer.createPart
   sizes = undefined // from Skeleton.sizesFor, or the usual ones
   groundSlope = null // [dy/dx, dy/dz] for poses in contact with the ground
+  afloat = 0 // share of the transition from a supported stance to swimming
+  bedOffset = 0 // bed height relative to the floating origin
+  bankSlope = null // bed gradient under a wading or launching actor
   rig = null // optional pose adjustment for attachments
   attachments = []
   constructor(skeleton) {
@@ -162,7 +165,13 @@ export class ActorLayer {
         info[start + 1] -= LOWER * low
         info[start + 25] = 1 + low
         info.set(actor.groundSlope, start + 26)
+      } else if (actor.afloat) {
+        // Lower the tile around the submerged limbs without activating rest.
+        info[start + 1] -= 0.4 * actor.afloat
+        info[start + 25] = -actor.afloat
+        info[start + 26] = actor.bedOffset
       }
+      if (actor.bankSlope && !actor.groundSlope) info.set(actor.bankSlope, start + 28)
       wading.follow(actor, time)
       info.set(actor.soak.bands, start + 16)
       info[start + 24] = actor.soak.depth

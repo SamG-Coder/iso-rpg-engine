@@ -1,6 +1,7 @@
 // Moves a character along a path or in a direction, and blends standing, walking and running so
 // that the feet keep pace with the ground.
 import { drag } from '../scene/walking.js'
+import { Swimming } from './swimming.js'
 
 const RUN_SPEED = 4.6 // metres per second
 const WALK_SPEED = 1.7
@@ -30,6 +31,7 @@ export class Walker {
   #approach = null
   #stride = 0 // phase of walk and run, 0 to 1
   #breath = 0
+  #swim = new Swimming()
 
   constructor(actor, motions, land, walkClip = 'walk') {
     Object.assign(this, { actor, motions, land, walkClip })
@@ -37,6 +39,10 @@ export class Walker {
 
   get moving() {
     return this.speed > 0.05
+  }
+
+  get plant() {
+    return this.#swim.plant
   }
 
   get #usual() {
@@ -153,6 +159,7 @@ export class Walker {
   }
 
   stop() {
+    this.#swim.stop()
     this.#approach = null
     this.path = []
     this.steer = null
@@ -181,26 +188,36 @@ export class Walker {
     }
     const [x, , z] = actor.position
     if (this.#approach && (this.path !== this.#approach.path || this.steer)) this.#approach = null
+    const manual = !this.#approach && !this.path.length
     const { way, pace } = this.#direction(x, z)
-    const fastest = RUN_SPEED / drag(land.depth(x, z))
+    const depth = land.depth(x, z)
+    const fastest = this.#swim.pace * RUN_SPEED / drag(depth)
     this.speed = approach(this.speed, Math.min(pace, fastest), PICK_UP, seconds)
+    // Commit the weight to the feet before pushing off or walking out.
+    if (actor.afloat) this.speed = Math.min(this.speed, fastest)
     let running = false
-    const facing = way ?? this.#approach?.heading ?? actor.heading
+    const travel = this.#swim.coast(way, manual, this.speed)
+    const facing = travel ?? this.#approach?.heading ?? actor.heading
     const turn = Math.atan2(Math.sin(facing - actor.heading), Math.cos(facing - actor.heading))
     this.turnRate = approach(this.turnRate, Math.max(-1, Math.min(1, turn)), TURN, seconds)
-    actor.heading += turn * (1 - Math.exp(-TURN * seconds))
-    if (way !== null) {
+    // A swimmer turns the entire outstretched body through the water.
+    const turning = TURN - 8 * (actor.afloat ?? 0)
+    const angle = turn * (1 - Math.exp(-turning * seconds))
+    actor.heading += this.#swim.turn(angle, seconds, depth, actor.sizes?.legs)
+    let distance = 0
+    if (travel !== null) {
       let step = this.speed * seconds
-      if (this.#approach && this.path.length === 1) {
-        const [tx, tz] = this.#approach.goal
+      if (this.path.length === 1) {
+        const [tx, tz] = this.path[0]
         step = Math.min(step, Math.hypot(tx - x, tz - z))
       }
-      const next = land.slide([x, z], [x + Math.sin(way) * step, z + Math.cos(way) * step])
-      actor.position = [next[0], land.height(...next), next[1]]
-      const distance = Math.hypot(next[0] - x, next[1] - z)
+      const next = land.slide([x, z], [x + Math.sin(travel) * step, z + Math.cos(travel) * step])
+      actor.position = [next[0], actor.position[1], next[1]]
+      distance = Math.hypot(next[0] - x, next[1] - z)
       running = pace > WALK_SPEED && distance > WALK_SPEED * seconds
       if (this.path.length && distance < step * 0.2) this.path = [] // stuck
     }
+    this.#swim.update(actor, land, this.motions, seconds, way !== null && distance > 0.05 * seconds)
     this.#energy(seconds, running)
     this.#animate(seconds)
     if (this.#approach && !this.path.length && Math.abs(turn) < 0.01 && !this.moving) {
@@ -222,11 +239,15 @@ export class Walker {
         : { way: Math.atan2(...this.steer), pace: push < 0.6 ? WALK_SPEED : this.#usual }
     }
     const arrival = this.#approach ? 0.001 : ARRIVED
-    while (
-      this.path.length &&
-      Math.hypot(this.path[0][0] - x, this.path[0][1] - z) < (this.path.length > 1 ? 0.5 : arrival)
-    )
+    while (this.path.length) {
+      const [tx, tz] = this.path[0]
+      const last = this.path.length === 1
+      const distance = Math.hypot(tx - x, tz - z)
+      if (distance >= (last ? arrival : 0.5)) break
+      // Even a short final step can be the one that starts a swim or a rise.
+      if (last && distance > 0 && this.#swim.crossesThreshold(this.land.depth(tx, tz), this.actor.sizes?.legs)) break
       this.path.shift()
+    }
     if (!this.path.length) return { way: null, pace: 0 }
     const [tx, tz] = this.path[0]
     let left = Math.hypot(tx - x, tz - z)
@@ -257,5 +278,6 @@ export class Walker {
       { clip: this.walkClip, phase: this.#stride, weight: going * (1 - running) },
       { clip: runClip, phase: this.#stride, weight: going * running },
     ]
+    this.#swim.blend(this.actor.motion)
   }
 }

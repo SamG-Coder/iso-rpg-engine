@@ -56,6 +56,7 @@ fn posed(v: Vertex) -> Drawn {
   var normal = v.normal.xyz;
   let tile = actors.tiles[v.actor];
   let contact = groundContact(tile);
+  let swimming = max(0.0, -tile.water.y);
   if (contact > 0.0 && look.material == f32(SKIN) && point.z > 0.082 && abs(point.y - 1.672) < 0.02) {
     // Close the fitted lids as the head settles sideways. The upper lid
     // travels farther. Both rims move out over the globe as they meet.
@@ -80,12 +81,21 @@ fn posed(v: Vertex) -> Drawn {
     normal.y += dot(normal, fold) * panel * (6.0 * fall * (1.0 - fall) / 0.20);
   }
   var inverseLength = look.inverseLength;
-  let longSkirt = look.pin > 0.0 && look.train == 0.0 && look.hair == 0.0 && inverseLength < 1.0 / 0.39;
-  if (longSkirt && abs(point.x) < 0.34) {
+  let skirt = look.pin > 0.0 && look.train == 0.0 && look.hair == 0.0;
+  if (skirt && (swimming > 0.0 || inverseLength < 1.0 / 0.39) && abs(point.x) < 0.34) {
     // The extra length below the knee gathers up as the legs separate.
     // Reuse the train's stride clearance, which is tracked even without a cape.
     let length = 1.0 / inverseLength;
-    let gather = min(1.0, max(tile.cloak.w * 3.9, contact)) * (length - 0.38);
+    let stride = select(0.0, min(1.0, max(tile.cloak.w * 3.9, contact)), length > 0.39);
+    let lift = smoothstep(0.0, 0.55, swimming);
+    let gather = max(stride * (length - 0.38), lift * (length - 0.26));
+    // Make room at the hips, opening the front pleats for the knees only
+    // during the tuck. The waist remains pinned under the belt.
+    let hips = smoothstep(0.59, 0.79, point.y) * (1.0 - smoothstep(1.0, 1.08, point.y));
+    let tuck = lift * (1.0 - smoothstep(0.67, 0.98, swimming));
+    let front = smoothstep(0.014, 0.084, point.z);
+    let flare = normalize(point.xz + vec2f(1e-6)) * (0.036 * lift * hips);
+    point += vec3f(flare.x, 0.0, flare.y + 0.14 * tuck * front * hips);
     point.y += gather * clamp((0.94 - point.y) / (length - 0.05), 0.0, 1.0);
     inverseLength = 1.0 / (length - gather);
   }
@@ -128,13 +138,14 @@ fn posed(v: Vertex) -> Drawn {
     // stays vertical in world space when the head or torso leans.
     let down = m[1].xyz - vec3f(0.0, 1.0, 0.0);
     let free = select(0.24, 0.75, look.hair > 0.5);
-    p += down * (free * t * t / inverseLength);
+    p += down * (free * (1.0 - swimming) * t * t / inverseLength);
   }
   // Keep the soles above the support plane through clip blends as well as
-  // kneeling. Only ground poses have a slope correction for cloth and hair.
-  let floorY = tile.middle.y - centreHeight(tile);
+  // kneeling. The bank is a lower bound, not a tilt of the whole swimmer.
+  let floorY = tile.middle.y - centreHeight(tile) + select(0.0, tile.water.z, swimming > 0.0);
   let slope = dot(p.xz - tile.middle.xz, tile.water.zw);
-  p.y = max(p.y, floorY + 0.004) + contact * slope;
+  let bed = floorY + dot(p.xz - tile.middle.xz, tile.bankSlope);
+  p.y = max(p.y, bed + 0.004) + contact * slope;
   return Drawn(vec4f(), (m * vec4f(normal, 0.0)).xyz, v.colour, v.hair, p, v.position, wetnessAt(v.actor, v.position.y));
 }
 
