@@ -183,7 +183,8 @@ export class Walker {
     if (this.#approach && (this.path !== this.#approach.path || this.steer)) this.#approach = null
     const manual = !this.#approach && !this.path.length
     const { way, pace } = this.#direction(x, z)
-    const fastest = this.#swim.pace * RUN_SPEED / drag(land.depth(x, z))
+    const depth = land.depth(x, z)
+    const fastest = this.#swim.pace * RUN_SPEED / drag(depth)
     this.speed = approach(this.speed, Math.min(pace, fastest), PICK_UP, seconds)
     // Commit the weight to the feet before pushing off or walking out.
     if (actor.afloat) this.speed = Math.min(this.speed, fastest)
@@ -194,7 +195,8 @@ export class Walker {
     this.turnRate = approach(this.turnRate, Math.max(-1, Math.min(1, turn)), TURN, seconds)
     // A swimmer turns the entire outstretched body through the water.
     const turning = TURN - 8 * (actor.afloat ?? 0)
-    actor.heading += turn * (1 - Math.exp(-turning * seconds))
+    const angle = turn * (1 - Math.exp(-turning * seconds))
+    actor.heading += this.#swim.turn(angle, seconds, depth, actor.sizes?.legs)
     let distance = 0
     if (travel !== null) {
       let step = this.speed * seconds

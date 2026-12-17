@@ -45,6 +45,15 @@ export class Swimming {
     return way ?? this.#glide
   }
 
+  // Limit the arc swept by the outstretched hands on a sudden U-turn.
+  // Keep the limit through the rise and ease it away in shallow water.
+  turn(step, seconds, depth, scale = 1) {
+    const wet = Math.max(this.#progress, smooth(depth / (0.6 * scale)))
+    const limit = 4.5 * seconds
+    const bounded = Math.max(-limit, Math.min(limit, step))
+    return step + wet * (bounded - step)
+  }
+
   // Brake for the planted part of the push-off or rise. Keep a little
   // travel so reversing direction still lets the player cross the bank.
   get pace() {

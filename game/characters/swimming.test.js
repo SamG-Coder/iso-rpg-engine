@@ -60,6 +60,19 @@ test('a mid-launch reversal and a second push-off keep the current tuck', () => 
   assert.equal(weight('tread'), 1)
 })
 
+test('turning back during the launch limits the arc of the reaching arms', () => {
+  const { actor, walker, advance } = shoreline(() => -1)
+  walker.steer = [0, 1]
+  advance(21)
+  walker.steer = [0, -1]
+  for (let i = 0; i < 60; i++) {
+    const before = actor.heading
+    advance(1)
+    assert.ok(Math.abs(actor.heading - before) < 0.08)
+  }
+  assert.ok(Math.abs(actor.heading) > 2.7)
+})
+
 test('a click within the arrival radius still crosses the entry and exit depths', () => {
   const { actor, walker, land, advance } = shoreline((x, z) => -0.92 - z * 0.5)
   walker.path = land.findPath([0, 0], [0, 0.08])
