@@ -150,7 +150,12 @@ struct CardPixel {
 fn openingAt(pixel: vec2f, height: f32) -> f32 {
   if (view.cut.w <= 0.0) { return 0.0; }
   let away = distance(pixel, view.cut.xy) / view.cut.z;
-  if (away >= 1.0 || worldPosition(pixel, toDepth(height)).y < view.cutFeet + 0.6) { return 0.0; }
+  if (away >= 1.0) { return 0.0; }
+  // Keep the ground and the far side of the street intact. The cut centre
+  // comes from the unjittered camera, while the fragment includes jitter.
+  let chest = worldPosition(view.cut.xy + view.jitter, toDepth(view.cutDepth));
+  let offset = worldPosition(pixel, toDepth(height)) - chest;
+  if (offset.y < -0.3 || dot(offset.xz, view.toEye.xz) <= 0.0) { return 0.0; }
   return view.cut.w * (1.0 - smoothstep(0.55, 1.0, away));
 }
 

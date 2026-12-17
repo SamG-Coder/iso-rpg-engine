@@ -317,6 +317,7 @@ export class Renderer {
 
     const encoder = device.createCommandEncoder()
     this.moveActors(encoder, camera, time)
+    const cutDepth = dot(cut.position, camera.toEye) - dot(camera.focus, camera.toEye)
     this.viewData.set([
       ...[...camera.right, camera.pixelsPerMetre],
       ...[...camera.up, past.pixelsPerMetre],
@@ -330,7 +331,7 @@ export class Renderer {
       ...[...sky.horizon, sky.exposure],
       ...[...lantern.position, lantern.radius],
       ...[...lantern.colour, debugView],
-      ...[time, water, cut.feet, cut.moved ? 1 : 0],
+      ...[time, water, cutDepth, cut.moved ? 1 : 0],
       ...[...this.toScreen(camera, cut.position), cut.radius * camera.pixelsPerMetre, cut.strength],
       ...[camera.target[0], camera.target[2]].map((metres) => Math.floor(metres / CACHE_CELL) - CACHE_SIDE / 2),
       ...[softness, nearby.length],

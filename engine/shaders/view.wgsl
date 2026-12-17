@@ -14,7 +14,7 @@ struct View {
   lantern: vec4f, // position and radius
   lanternColour: vec3f, debugView: f32,
   time: f32, water: f32, // seconds, and one of the states below
-  cutFeet: f32, cutMoved: f32, // ground height of who stands behind the cut, and whether it moves
+  cutDepth: f32, cutMoved: f32, // chest depth in metres from the focus plane, and whether the cut moves
   cut: vec4f, // a see-through circle: middle and radius in pixels, and how open it is
   cacheCorner: vec2f, // of the light cache, in whole cells
   softness: f32, // radius in pixels by which everything but the characters is blurred
