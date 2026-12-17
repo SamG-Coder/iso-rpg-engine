@@ -53,6 +53,21 @@ test('the walker clears the temple corners and the narrow passages between colum
   }
 })
 
+test('a click around a courtyard corner works in either direction through the 70 cm alley', () => {
+  const alley = atGoldacre(-62.8, -46.7)
+  const street = atGoldacre(-65.8, -49.8)
+  for (const [start, goal] of [[alley, street], [street, alley]]) {
+    assert.equal(land.lineCost(start, goal), Infinity)
+    const path = land.findPath(start, goal)
+    assert.deepEqual(path.at(-1), goal)
+    let previous = start
+    for (const corner of path) {
+      assert.ok(Number.isFinite(land.lineCost(previous, corner)))
+      previous = corner
+    }
+  }
+})
+
 test('the camera opens up behind a wall and crops stay outside the city', () => {
   const [x, z] = atGoldacre(0, 59)
   assert.ok(behindBuilding([x, GRADE, z], viewBasis(1)))

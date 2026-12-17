@@ -1,7 +1,7 @@
 // What a walker needs to know about the land: how high it is, what stands in the way, and how to
 // get around it.
 import { CHUNK, WINDOW_CHUNKS } from '../../engine/chunk.js'
-import { buildingAt } from './goldacre.js'
+import { atGoldacre, buildingAt, townCoordinates, wallDistance } from './goldacre.js'
 import { HALF } from './map.js'
 import { STEEPEST, WADE, drag, travelHeight } from './walking.js'
 
@@ -15,6 +15,7 @@ const BEYOND = 8 // metres behind an obstacle in which to look for a free spot
 const DETOUR = 1.02 // a straight line may take this much longer than the corners it replaces
 
 const key = (i, j) => i * 73856093 + j
+const worldCoordinates = (x, z) => [x, z]
 
 export class Land {
   #cells = new Map()
@@ -186,7 +187,18 @@ export class Land {
     if (!goal) return []
     const straight = Math.hypot(goal[0] - from[0], goal[1] - from[1])
     if (this.lineCost(from, goal) <= straight * 1.1) return [goal]
-    const { corners, costs } = this.#search(from, goal)
+    const route = this.#search(from, goal)
+    // The grid through the start can miss a narrow destination alley entirely.
+    // Try the grid through the destination before settling for a partial path.
+    if (!route.complete && buildingAt(...goal, BODY + STEP)) {
+      const back = this.#search(goal, from)
+      if (back.complete) return back.path.slice(0, -1).reverse().concat([goal])
+    }
+    return route.path
+  }
+
+  #search(from, goal) {
+    const { corners, costs } = this.#gridPath(from, goal)
     const last = this.lineCost(corners.at(-1), goal)
     if (last < Infinity) {
       corners.push(goal)
@@ -198,23 +210,30 @@ export class Land {
       at = furthest(at + 1, corners.length - 1, (next) => isShortcut(at, next))
       path.push(corners[at])
     }
-    return path
+    return { path, complete: last < Infinity }
   }
 
   // The quickest way over the grid to the goal, or to the point from which it is nearest.
-  #search(from, goal) {
+  #gridPath(from, goal) {
+    // Some alleys are only a little wider than a walker. Align the grid
+    // with the walls so a step along an alley stays inside it.
+    const inTown = wallDistance(...from) <= 0 || wallDistance(...goal) <= 0
+    const local = inTown ? townCoordinates : worldCoordinates
+    const world = inTown ? atGoldacre : worldCoordinates
+    const startPoint = local(...from)
+    const endPoint = local(...goal)
     // Leave room for a detour at both ends of a long street. Keep the
     // walker exactly on a node even when the survey shifts toward the goal.
-    const offset = from.map((p, i) => {
-      const halfway = Math.round((goal[i] - p) / (2 * STEP))
+    const offset = startPoint.map((p, i) => {
+      const halfway = Math.round((endPoint[i] - p) / (2 * STEP))
       return Math.max(-MIDDLE / 2, Math.min(MIDDLE / 2, halfway))
     })
-    const centre = from.map((p, i) => p + offset[i] * STEP)
-    const grid = this.#survey(centre)
-    const place = (index) => [
+    const centre = startPoint.map((p, i) => p + offset[i] * STEP)
+    const place = (index) => world(
       centre[0] + ((index % SEARCH) - MIDDLE) * STEP,
       centre[1] + (Math.floor(index / SEARCH) - MIDDLE) * STEP,
-    ]
+    )
+    const grid = this.#survey(centre, local, place)
     const cost = new Float32Array(SEARCH ** 2).fill(Infinity)
     const parent = new Int32Array(SEARCH ** 2).fill(-1)
     const done = new Uint8Array(SEARCH ** 2)
@@ -266,27 +285,26 @@ export class Land {
 
   // The land around a spot as a grid that is worked out where somebody looks: the height, and the drag
   // of the water, which is -1 where nobody can travel.
-  #survey([x0, z0]) {
+  #survey([x0, z0], local, place) {
     const heights = new Float32Array(SEARCH ** 2).fill(NaN)
     const drags = new Float32Array(SEARCH ** 2)
     const edge = MIDDLE * STEP
     for (const { items } of [...this.#cells.values(), { items: this.placed }])
       for (const { x, z, radius } of items) {
-        const [u, v, reach] = [(x - x0 + edge) / STEP, (z - z0 + edge) / STEP, (radius + BODY) / STEP]
+        const [a, b] = local(x, z)
+        const [u, v, reach] = [(a - x0 + edge) / STEP, (b - z0 + edge) / STEP, (radius + BODY) / STEP]
         for (let j = Math.max(0, Math.ceil(v - reach)); j <= Math.min(SEARCH - 1, v + reach); j++)
           for (let i = Math.max(0, Math.ceil(u - reach)); i <= Math.min(SEARCH - 1, u + reach); i++)
             if ((i - u) ** 2 + (j - v) ** 2 < reach ** 2) drags[j * SEARCH + i] = -1
       }
-    const x = (index) => x0 + ((index % SEARCH) - MIDDLE) * STEP
-    const z = (index) => z0 + (Math.floor(index / SEARCH) - MIDDLE) * STEP
     return {
       height: (index) => {
-        if (Number.isNaN(heights[index])) heights[index] = this.#support(x(index), z(index))
+        if (Number.isNaN(heights[index])) heights[index] = this.#support(...place(index))
         return heights[index]
       },
       drag: (index) => {
         if (!drags[index]) {
-          const [px, pz] = [x(index), z(index)]
+          const [px, pz] = place(index)
           drags[index] = this.#inside(px, pz) && !buildingAt(px, pz, BODY) ? drag(this.depth(px, pz)) : -1
         }
         return drags[index]

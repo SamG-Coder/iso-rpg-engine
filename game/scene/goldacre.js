@@ -13,10 +13,15 @@ export function atGoldacre(u, v) {
   return [FORUM[0] + COS * u - SIN * v, FORUM[1] + SIN * u + COS * v]
 }
 
+export function townCoordinates(x, z) {
+  const dx = x - FORUM[0]
+  const dz = z - FORUM[1]
+  return [dx * COS + dz * SIN, dz * COS - dx * SIN]
+}
+
 // The side gates lead to short farm tracks beyond the walls.
 export function farmTrack(x, z) {
-  const u = (x - FORUM[0]) * COS + (z - FORUM[1]) * SIN
-  const v = (z - FORUM[1]) * COS - (x - FORUM[0]) * SIN
+  const [u, v] = townCoordinates(x, z)
   return Math.hypot(u, Math.max(0, Math.abs(v) - 90))
 }
 
@@ -65,15 +70,15 @@ for (const [name, u, v, turns] of plan.placements) {
 
 export function buildingAt(x, z, margin, above = 0) {
   if (wallDistance(x, z) > 4) return null
-  const u = (x - FORUM[0]) * COS + (z - FORUM[1]) * SIN
-  const v = (z - FORUM[1]) * COS - (x - FORUM[0]) * SIN
+  const [u, v] = townCoordinates(x, z)
   const boxes = cells.get(key(u, v))
   if (!boxes) return null
   for (const box of boxes) {
     if (above < box.low || above > box.height) continue
     const a = Math.min(box.right, Math.max(box.left, u))
     const b = Math.min(box.front, Math.max(box.back, v))
-    if ((a - u) ** 2 + (b - v) ** 2 > margin ** 2) continue
+    // A tangent walk along a rotated wall must stay clear through round-off.
+    if ((a - u) ** 2 + (b - v) ** 2 > Math.max(0, margin ** 2 - 1e-10)) continue
     const [px, pz] = atGoldacre(a, b)
     return { x: px, z: pz, radius: 0 }
   }
