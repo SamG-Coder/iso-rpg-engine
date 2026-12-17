@@ -229,7 +229,7 @@ test('a crafted knife works in either hand in sparring and survives every wooden
     for (let i = 0; i < 120 && !player.atContact; i++) player.advance(1 / 120)
     assert.ok(player.atContact)
     player.contact(opponent, false)
-    assert.equal(player.score, knife.power)
+    assert.equal(player.score, 1)
     for (const recipe of recipes.filter(({ tool }) => tool === knife)) {
       const [[material, cost]] = recipe.costs
       assert.equal(material, wood)

@@ -3,10 +3,15 @@ import {
   GestureTransition, evade, gestureFor, impactFor, sampleGesture,
 } from './duet.js'
 
-export const GOAL = 10
+export const GOAL = 5
 const LIMIT = 3
 const LINK = 0.73
 const RECOVER = 0.27
+
+// Each level after the first saves half a percent of the base cost.
+function costFactor(level = 1) {
+  return 1 - 0.005 * (level - 1)
+}
 
 export class Fighter {
   score = 0
@@ -22,17 +27,23 @@ export class Fighter {
   move = MOVES[0]
   impact = null
   lastOutcome = ''
+  practice = { Strength: 0, Defence: 0, Technique: 0 }
+  #lastContact
+  #secondWind = false
+  blocksFaced = 0
 
-  constructor(walker, name) {
+  constructor(walker, name, skills) {
     this.walker = walker
     this.name = name
     const { inventory } = walker.actor.rig
     this.revision = inventory.revision
     this.pose = gestureFor(inventory.slots)
-    this.power = this.pose.lead?.prop.power ?? 2
-    this.armour = this.pose.guard?.prop.guard ?? 0
+    this.passives = skills?.passives ?? new Set()
+    this.focus = skills?.focus
+    this.attackFactor = costFactor(skills?.levels.Strength)
+    this.dodgeFactor = costFactor(skills?.levels.Technique)
     this.narrow = !!this.pose.guard?.prop.twoHanded
-    this.guardCost = this.narrow ? 16 : 8
+    this.guardCost = (this.narrow ? 10 : 8) * costFactor(skills?.levels.Defence)
     this.guardDuration = this.narrow ? 0.62 : 0.95
     sampleGesture(this.pose, 0, false, null, this.move)
     this.#transition = new GestureTransition(this.pose)
@@ -60,6 +71,15 @@ export class Fighter {
     return this.walker.stamina + 1e-9 >= cost / 100
   }
 
+  #refund(amount) {
+    this.walker.stamina = Math.min(1, this.walker.stamina + amount / 100)
+  }
+
+  #attackCost(move) {
+    const saving = move.high && this.passives.has('Conditioning') ? 2 : 0
+    return move.cost * this.attackFactor - saving
+  }
+
   #begin(mode, cost = 0, duration = 0.16) {
     this.walker.stamina = Math.max(0, this.walker.stamina - cost / 100)
     this.#joining = this.mode !== 'idle'
@@ -72,7 +92,7 @@ export class Fighter {
   }
 
   canAttack(move) {
-    if (!this.afford(move.cost)) return false
+    if (!this.afford(this.#attackCost(move))) return false
     if (this.ready) return true
     return this.mode === 'attack' && !this.blocked && this.phase < LINK && this.depth + this.queue.length < LIMIT
   }
@@ -86,7 +106,7 @@ export class Fighter {
 
   #startMove(move, depth) {
     const duration = this.mode === 'idle' ? 0.1 : Math.min(0.4, move.seconds * this.pose.style.peak * 0.8)
-    this.#begin('attack', move.cost, duration)
+    this.#begin('attack', this.#attackCost(move), duration)
     this.move = move
     this.depth = depth
     this.resolved = false
@@ -95,7 +115,7 @@ export class Fighter {
 
   #link() {
     const next = this.queue.shift()
-    if (next && this.afford(next.cost)) {
+    if (next && this.afford(this.#attackCost(next))) {
       this.#startMove(next, this.depth + 1)
       return true
     }
@@ -105,6 +125,7 @@ export class Fighter {
 
   feint() {
     if (!this.canFeint) return false
+    if (this.passives.has('Economy')) this.#refund(3)
     if (!this.#link()) this.#begin('feint', 0, RECOVER)
     return true
   }
@@ -118,7 +139,7 @@ export class Fighter {
 
   canDodge(move) {
     // Finish planting the moving foot before starting another step.
-    if (!this.ready || this.pose.stepSide || !EVASIONS.includes(move) || !this.afford(move.cost)) return false
+    if (!this.ready || this.pose.stepSide || !EVASIONS.includes(move) || !this.afford(move.cost * this.dodgeFactor)) return false
     const { actor, land } = this.walker
     const [x, y, z] = actor.position
     const cos = Math.cos(actor.heading)
@@ -132,7 +153,7 @@ export class Fighter {
 
   dodge(move) {
     if (!this.canDodge(move)) return false
-    this.#begin('dodge', move.cost)
+    this.#begin('dodge', move.cost * this.dodgeFactor)
     this.evasion = move
     return true
   }
@@ -154,8 +175,13 @@ export class Fighter {
   }
 
   contact(other, simultaneous, inRange = true) {
+    if (!this.incoming) return
     this.resolved = true
     if (!inRange || other.clear) {
+      if (inRange) {
+        other.practice.Defence += 6
+        if (other.passives.has('Composure')) other.#refund(3)
+      }
       this.queue.length = 0
       this.lastOutcome = 'Miss'
       return
@@ -163,9 +189,24 @@ export class Fighter {
     this.blocked = simultaneous || (other.covers(this.move) && other.elapsed >= GUARD_RISE)
     this.impact = impactFor(this.move, this.pose, other.pose, this.blocked)
     if (this.blocked) this.queue.length = 0
-    else this.score = Math.min(GOAL, this.score + Math.max(1, this.power - other.armour))
     this.lastOutcome = simultaneous ? 'Clash' : this.blocked ? 'Blocked' : 'Hit'
     if (simultaneous) return
+    if (this.#lastContact && this.move !== this.#lastContact) this.practice.Technique += 3
+    this.#lastContact = this.move
+    if (this.blocked) {
+      this.blocksFaced++
+      other.practice.Defence += 6
+      if (this.passives.has('Endurance')) this.#refund(2)
+      if (other.passives.has('Steady Guard')) other.#refund(2)
+    } else {
+      this.blocksFaced = 0
+      this.score++
+      this.practice.Strength += this.move.high ? 4 : 2
+      if (!this.#secondWind && this.walker.stamina < 0.3 && this.passives.has('Second Wind')) {
+        this.#refund(3)
+        this.#secondWind = true
+      }
+    }
     const release = !this.blocked && other.pose.block > 0.1 ? GUARD_RISE : 0.1
     other.#begin('reaction', 0, release)
     other.queue.length = 0

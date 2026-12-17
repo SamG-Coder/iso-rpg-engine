@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { MOVES, EVASIONS } from './duet.js'
+import { CONTACT, MOVES, EVASIONS } from './duet.js'
 import { GOAL } from './fighter.js'
+import { Skills, threshold } from './skills.js'
 import { Sparring } from './sparring.js'
 import { Walker } from './walker.js'
 import { Hands, PROPS } from './hands.js'
@@ -36,9 +37,10 @@ function match(random = () => 0.8) {
   return { hero, npc, game, tick }
 }
 
-function ready(item, side = 'R', random) {
+function ready(item, side = 'R', random, skills) {
   const scene = match(random)
   const { hero, npc, game, tick } = scene
+  if (skills) game.skills = skills
   if (item) hero.actor.rig.equip(side, item)
   assert.ok(game.start(npc))
   for (let i = 0; i < 300 && !game.active; i++) tick(1 / 60)
@@ -52,10 +54,10 @@ for (const rate of [10, 60, 144]) {
     const { hero, npc, game, tick, player, opponent } = ready('greatsword')
     assert.equal(game.start(npc), false)
     for (let i = 0; i < rate * 20 && game.target; i++) tick(1 / rate)
-    assert.equal(game.result, 'Edmund wins')
-    assert.equal(opponent.score, GOAL)
-    assert.equal(opponent.serial, 4)
-    assert.ok(player.serial > 0)
+    assert.equal(game.result, 'You win')
+    assert.equal(player.score, GOAL)
+    assert.equal(opponent.score, 1)
+    assert.ok(opponent.serial > 0)
     assert.equal(hero.actor.rig.gesture, null)
     assert.equal(npc.actor.rig.gesture, null)
     assert.equal(hero.actor.attachments.length, 1)
@@ -91,13 +93,158 @@ for (const rate of [10, 60, 144]) {
     for (const move of MOVES.slice(0, 3)) assert.ok(player.attack(move))
     assert.equal(player.attack(MOVES[3]), false)
     assert.equal(hero.stamina, 0.88)
-    for (let i = 0; i < 5 * rate && game.target; i++) tick(1 / rate)
-    assert.equal(game.result, 'You win')
+    for (let i = 0; i < 3.5 * rate; i++) tick(1 / rate)
+    assert.equal(player.score, 3)
+    assert.ok(game.active)
     assert.equal(player.serial, 3)
     assert.equal(opponent.score, 0)
     assert.ok(hero.stamina < 0.8)
   })
 }
+
+test('a loss grants practice once, leaving before the result grants nothing', () => {
+  for (const leave of [true, false]) {
+    const { game, tick, player, opponent, npc } = ready()
+    player.trainer = null
+    for (let i = 0; i < 1200 && game.active; i++) tick(1 / 60)
+    assert.equal(opponent.score, GOAL)
+    assert.equal(game.skills.revision, 0)
+    if (leave) game.stop()
+    tick(1)
+    tick(1)
+    assert.equal(game.skills.revision, leave ? 0 : 1)
+    assert.equal(npc.skills.revision, 0)
+    if (leave) assert.equal(game.reward, null)
+    else {
+      assert.equal(game.result, 'Edmund wins')
+      assert.deepEqual(game.reward.gained, { Strength: 4, Defence: 4, Technique: 4 })
+    }
+  }
+})
+
+function trained(level) {
+  const xp = threshold(level)
+  return new Skills({ xp: { Strength: xp, Defence: xp, Technique: xp } })
+}
+
+test('Conditioning discounts the start and Second Wind triggers once on a clean hit', () => {
+  const { player, opponent, hero } = ready(null, 'R', undefined, trained(10))
+  hero.stamina = 0.4
+  for (const move of [MOVES[3], MOVES[2]]) {
+    const before = hero.stamina
+    assert.ok(player.attack(move))
+    const cost = move.cost * 0.955 - (move.high ? 2 : 0)
+    assert.ok(Math.abs(hero.stamina - (before - cost / 100)) < 1e-9)
+    player.advance(move.seconds * CONTACT)
+    const atContact = hero.stamina
+    player.contact(opponent, false)
+    player.contact(opponent, false)
+    assert.equal(hero.stamina, atContact + (move.high ? 0.03 : 0))
+    player.advance(move.seconds)
+  }
+  assert.equal(player.score, 2)
+  assert.deepEqual(player.practice, { Strength: 6, Technique: 3, Defence: 0 })
+})
+
+test('Steady Guard, Endurance and Counter apply on a successful block', () => {
+  const { game, npc, hero, tick } = match()
+  game.skills = trained(10)
+  npc.skills = trained(20)
+  assert.ok(game.start(npc))
+  for (let i = 0; i < 300 && !game.active; i++) tick(1 / 60)
+  const [player, opponent] = game.players
+  const move = MOVES[0]
+  assert.ok(opponent.attack(move))
+  assert.ok(player.guard(move))
+  assert.equal(hero.stamina, 1 - 8 * 0.955 / 100)
+  player.advance(move.seconds * CONTACT)
+  opponent.advance(move.seconds * CONTACT)
+  const guard = hero.stamina
+  const attack = npc.walker.stamina
+  opponent.contact(player, false)
+  assert.equal(hero.stamina, guard + 0.02)
+  assert.equal(npc.walker.stamina, attack + 0.02)
+  assert.equal(player.practice.Defence, 6)
+  player.trainer.update(0.01, player, opponent)
+  player.advance(move.seconds * (1 - CONTACT))
+  player.trainer.update(0.01, player, opponent)
+  assert.equal(player.mode, 'attack')
+})
+
+test('Composure needs a real evasion and Economy refunds only a valid feint', () => {
+  const { player, opponent, hero } = ready(null, 'R', undefined, trained(15))
+  assert.ok(player.attack(MOVES[2]))
+  const attack = hero.stamina
+  assert.ok(player.feint())
+  assert.equal(player.feint(), false)
+  assert.equal(hero.stamina, attack + 0.03)
+  assert.ok(opponent.attack(MOVES[0]))
+  assert.ok(player.dodge(EVASIONS[0]))
+  assert.equal(hero.stamina, attack + 0.03 - EVASIONS[0].cost * 0.93 / 100)
+  player.advance(0.4)
+  player.sample(opponent)
+  opponent.advance(MOVES[0].seconds * CONTACT)
+  const dodge = hero.stamina
+  opponent.contact(player, false)
+  assert.equal(player.practice.Defence, 6)
+  assert.equal(hero.stamina, dodge + 0.03)
+})
+
+test('Resolve survives regroup and Last Stand responds at match point', () => {
+  for (const level of [14, 15, 19, 20]) {
+    const { player, opponent } = ready(null, 'R', () => 0.49, trained(level))
+    if (level < 19) {
+      opponent.attack(MOVES[0])
+      opponent.advance(1)
+      opponent.contact(player, false)
+      player.trainer.regroup(0.7)
+      player.trainer.update(0.01, player, opponent)
+      player.advance(1)
+      opponent.advance(1)
+    } else {
+      opponent.score = GOAL - 1
+    }
+    opponent.attack(MOVES[1])
+    opponent.advance(0.4)
+    player.trainer.update(1.5, player, opponent)
+    assert.equal(player.mode, level === 15 || level === 20 ? 'guard' : 'attack')
+  }
+})
+
+test('Read Patterns detects alternating moves and Adapt changes a blocked opening', () => {
+  for (const level of [4, 5, 9, 10]) {
+    const { player, opponent } = ready(null, 'R', () => 0.5, trained(level))
+    if (level < 9) {
+      for (const move of [MOVES[0], MOVES[1]]) {
+        opponent.attack(move)
+        opponent.advance(0.16)
+        player.trainer.update(0.16, player, opponent)
+        opponent.feint()
+      }
+      opponent.attack(MOVES[0])
+      opponent.advance(0.4)
+      player.trainer.update(0.5, player, opponent)
+      assert.equal(player.mode, level === 5 ? 'guard' : 'attack')
+    } else {
+      player.blocksFaced = 2
+      player.trainer.random = () => 0.9
+      player.trainer.update(1, player, opponent)
+      assert.equal(player.move, level === 10 ? MOVES[2] : MOVES[3])
+    }
+  }
+})
+
+test('Momentum extends overheads and Flow extends ordinary hits', () => {
+  for (const level of [14, 15, 19, 20]) {
+    const { player, opponent, tick } = ready(null, 'R', () => 0.25, trained(level))
+    opponent.trainer.update = () => {}
+    const move = level < 19 ? MOVES[3] : MOVES[0]
+    player.attack(move)
+    tick(move.seconds * 0.8)
+    assert.equal(player.score, 1)
+    assert.equal(player.depth, level === 15 || level === 20 ? 2 : 1)
+  }
+})
 
 test('automatic sparring finds a playable stance across a walkable slope', () => {
   const { hero, npc, game, tick } = match()
@@ -231,7 +378,7 @@ test('repeating a visible move increases the NPC response probability', () => {
   tick(0.5)
   assert.equal(opponent.mode, 'attack')
   player.attack(MOVES[0])
-  tick(1.2)
+  tick(1.5)
   assert.equal(opponent.mode, 'guard')
 })
 
@@ -242,7 +389,7 @@ test('both lead hands use the narrower two-handed window and mirrored game direc
     opponent.attack(move)
     tick(move.seconds * 0.58 - 0.34)
     assert.ok(player.guard(guard))
-    assert.equal(hero.stamina, 0.84)
+    assert.equal(hero.stamina, 0.9)
     assert.equal(player.guard(guard), false)
     tick(0.4)
     assert.equal(opponent.score === 0, move.zone === guard.zone)
@@ -253,7 +400,7 @@ test('both lead hands use the narrower two-handed window and mirrored game direc
     opponent.attack(MOVES[0])
     tick(0.15)
     player.guard(MOVES[0])
-    assert.equal(hero.stamina, item === 'greatsword' ? 0.84 : 0.92)
+    assert.equal(hero.stamina, item === 'greatsword' ? 0.9 : 0.92)
     tick(0.85)
     assert.equal(opponent.score === 0, item === 'shield')
   }

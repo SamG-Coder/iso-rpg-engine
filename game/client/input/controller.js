@@ -5,7 +5,7 @@ const DEAD_ZONE = 0.16
 const BUTTONS = {
   1: ['back'],
   2: ['lantern'],
-  3: ['page', 'character'],
+  3: ['page', 'inventory'],
   4: ['turn', -1],
   5: ['turn', 1],
   6: ['switchHand'],

@@ -20,6 +20,7 @@ import { Backpack } from './screens/backpack.js'
 import { Hud } from './screens/hud.js'
 import { Names } from './screens/names.js'
 import { Scoreboard } from './screens/scoreboard.js'
+import { loadTraining } from './training.js'
 
 const ZOOM = { min: 11, max: 40, start: 20, rate: 16 } // metres of view height, and how fast it follows
 const DRAW_BACK = 2.6 // the same when the game begins and the camera leaves the close view
@@ -47,13 +48,13 @@ function createGame(engine, realm, hero, walker, input, npcs) {
   const look = camera.target.map((value) => new Glide(value))
 
   const guide = new Guide(engine, realm.land, walker)
-  const sparring = new Sparring(walker)
+  const sparring = new Sparring(walker, Math.random, loadTraining(hero.name))
   const scoreboard = new Scoreboard(sparring)
   const harvest = new Harvest(walker, realm)
   const hud = new Hud(walker, sparring, harvest)
   const backpack = new Backpack(hero.rig)
   hud.bar.append(backpack.toggle)
-  backpack.listen(input)
+  backpack.listen(input, sparring)
   const names = new Names(npcs, (npc, detail) => {
     const [x, , z] = npc.actor.position
     hud.choose(detail, () => guide.travel([x, z]), null, npc)
@@ -79,7 +80,7 @@ function createGame(engine, realm, hero, walker, input, npcs) {
   })
   input.addEventListener('page', ({ detail }) => {
     hud.dismiss()
-    if (detail === 'inventory' || detail === 'character') backpack.panel.togglePopover()
+    if (detail === 'inventory' || detail === 'character') backpack.togglePage(detail === 'character')
     else backpack.panel.hidePopover()
   })
   input.addEventListener('pace', () => hud.toggle())
@@ -163,8 +164,11 @@ async function start(screen) {
   })
 
   await realm.enter(place, (share) => screen?.report(share), screen && openScreen)
-  if (screen) document.title = `${(await screen.finished).name} · Isometric RPG`
-  else {
+  if (screen) {
+    hero.name = (await screen.finished).name
+    document.title = `${hero.name} · Isometric RPG`
+  } else {
+    hero.name = savedHero().name
     stand()
     Object.assign(engine.camera, { target: [...hero.position], viewHeight: ZOOM.start })
   }

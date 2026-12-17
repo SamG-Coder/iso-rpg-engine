@@ -1,5 +1,6 @@
 import { Walker } from './walker.js'
 import { Hands } from './hands.js'
+import { Skills } from './skills.js'
 
 // Spawn beside a walkable approach. Prefer a short, dry patrol with a clear
 // route back to the player, but a stationary NPC also fits a small clearing.
@@ -21,6 +22,7 @@ export function patrolNear(land, [x, , z]) {
 }
 
 export class Npc {
+  skills = new Skills()
   #next = 1
   #wait = 4
 

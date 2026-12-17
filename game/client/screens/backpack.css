@@ -25,24 +25,24 @@
   margin: 0;
 }
 .backpack header {
-  justify-content: center;
+  justify-content: start;
   height: 62px;
-  font-size: 22px;
-  letter-spacing: 0.04em;
+  font-size: 18px;
 }
-.backpack header::before,
-.backpack header::after {
-  content: "";
-  width: 44px;
-  height: 10px;
-  background: linear-gradient(90deg, transparent, var(--brass)) left center / 100% 1px no-repeat,
-    conic-gradient(from 45deg, var(--gold), var(--brass), var(--gold)) right center / 9px 9px no-repeat;
-  clip-path: polygon(0 45%, 80% 45%, 90% 0, 100% 50%, 90% 100%, 80% 55%, 0 55%);
+.backpack header button[aria-pressed] {
+  min-height: 42px;
+  padding: 0 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  box-shadow: none;
 }
-.backpack header::after {
-  scale: -1 1;
+.backpack header button[aria-pressed="true"] {
+  color: var(--gold);
+  border-color: var(--brass);
 }
-.backpack header button {
+.backpack header button:last-child {
   position: absolute;
   right: 7px;
   top: 8px;
@@ -226,7 +226,6 @@
 @media (max-width: 365px) {
   .hand-slots button { grid-template-columns: 30px 1fr; gap: 4px; }
   .bag-items { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .backpack header::before, .backpack header::after { width: 28px; }
 }
 @media (max-height: 540px) {
   .backpack {
@@ -234,7 +233,52 @@
     max-height: calc(100dvh - var(--bottom) - 8px);
   }
   .backpack header { height: 48px; }
-  .backpack header button { top: 3px; }
+  .backpack header button:last-child { top: 3px; }
   .bag-items button { grid-template-rows: 36px 1fr; }
   .bag-items .item-icon { height: 36px; }
 }
+
+.skill-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  text-align: center;
+}
+.skill-list button {
+  padding: 10px 3px;
+  font-size: clamp(13px, 4vw, 15px);
+}
+.skill-list strong {
+  display: block;
+  font: 600 26px var(--display);
+  color: var(--gold);
+}
+.skill-list small { font-size: 12px; }
+.skill-list progress {
+  display: block;
+  margin: 6px auto;
+  width: 90%;
+  height: 6px;
+  accent-color: #69c2ad;
+}
+.backpack p {
+  margin: 8px 0;
+  line-height: 1.3;
+}
+.backpack .training-focus {
+  width: 100%;
+  min-height: 42px;
+  color: var(--gold);
+}
+.backpack .training-focus:disabled { color: var(--muted); }
+.passive {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.passive span { font-size: 13px; }
+.passive small { width: 100%; }
+.passive.learned { color: var(--gold); }
