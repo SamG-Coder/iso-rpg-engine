@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { resourceAt, resourceKey } from '../scene/resources.js'
+import { Box3, Matrix4, Vector3 } from 'three'
+import { compose, loadModel, VERTEX_BYTES } from '../../engine/model.js'
+import { lowerBark, resourceAt, resourceKey } from '../scene/resources.js'
+import { chop, Work } from './work.js'
+import { otherHand } from './inventory.js'
 import { Fighter } from './fighter.js'
 import { MOVES } from './duet.js'
 import { Hands, PROPS } from './hands.js'
@@ -69,6 +73,113 @@ test('a bush and rocks supply the bag, tools keep their identity and only bag in
   assert.equal(count(wood), 4)
   assert.equal(inventory.at('L').instance, tool)
   assert.equal(inventory.at('R').instance, blade)
+})
+
+test('the felling stance follows the scaled, rotated bark while climbing uses the walking radius', () => {
+  const { walker, hands, inventory, harvest } = scene()
+  const bark = lowerBark({
+    positions: [0.15, 0, -1, 0.15, 2, 0, 0.15, 0, 1],
+    index: [0, 1, 2],
+  }, 0.55)
+  const source = { ...tree, radius: 0.66, size: 1.2, base: 0, rotation: Math.PI / 2, bark }
+  assert.ok(harvest.choices(source)[0].start())
+  assert.ok(Math.abs(walker.path[0][1] - (1 - 0.46 - source.radius)) < 1e-6)
+  walker.stop()
+  hands.wear(inventory.add(axe), 'R')
+  assert.ok(harvest.choices(source)[1].start())
+  assert.ok(Math.abs(walker.path[0][1] - (1 - 0.74 - 0.15 * source.size)) < 1e-6)
+})
+
+test('movement releases a late chop in place and preserves each committed reward once', () => {
+  const { walker, hands, inventory, harvest, realm, count } = scene()
+  const tool = inventory.add(axe)
+  hands.wear(tool, 'L')
+  for (const logs of [false, true]) {
+    const source = logs ? [...harvest.fallen.piles][0] : tree
+    for (const committed of [false, true]) {
+      assert.ok(harvest.choices(source)[logs ? 0 : 1].start())
+      for (let i = 0; i < 300 && walker.approaching; i++) walker.update(1 / 60)
+      const work = walker.work
+      const frames = logs ? 154 : 208
+      for (let i = 0; i < frames - 1; i++) walker.update(1 / 60)
+      assert.equal(work.committed, false)
+      if (committed) walker.update(1 / 60)
+      assert.equal(work.committed, committed)
+      const elapsed = work.elapsed
+      walker.path = [[1, 1]]
+      walker.update(0.2)
+      if (!committed) {
+        assert.equal(work.elapsed, elapsed)
+        assert.ok(work.pose.hands.L.weight < 1)
+      }
+      walker.update(committed ? 2 : 0.25)
+      assert.equal(walker.work, null)
+      assert.equal(inventory.at('L').instance, tool)
+      assert.equal(realm.removed, logs || committed ? tree : undefined)
+      assert.equal(count(wood), logs && committed ? 2 : 0)
+      if (logs) assert.equal(harvest.fallen.piles.has(source), !committed)
+    }
+  }
+})
+
+function mountedBounds(mesh, mount) {
+  const vertices = new Float32Array(mesh.vertices)
+  const transform = new Matrix4().fromArray(mount)
+  const bounds = new Box3()
+  const point = new Vector3()
+  for (let i = 0; i < vertices.length; i += VERTEX_BYTES / 4) {
+    bounds.expandByPoint(point.fromArray(vertices, i).applyMatrix4(transform))
+  }
+  return bounds
+}
+
+function ankles(skeleton) {
+  return ['foot.L', 'foot.R'].flatMap((name) => {
+    const offset = skeleton.names.indexOf(name) * 16 + 12
+    return [...skeleton.world.slice(offset, offset + 3)]
+  })
+}
+
+test('both walk rigs plant through every chop and the mounted mesh reaches each contact', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => new Response(readFileSync(url)))
+  const { skeleton } = await loadModel(new URL('../assets/hero/human.glb', import.meta.url))
+  const { meshes } = await loadModel(new URL('../assets/props/woodland.glb', import.meta.url))
+  const place = new Float32Array(16)
+  compose(place, 0, [0, 0, 0], 0, [0, 0, 0, 1], 0)
+  for (const clip of ['walk', 'walk-female']) {
+    for (const side of ['L', 'R']) {
+      const { walker, hands, inventory } = scene()
+      const scale = side === 'L' ? 0.9 : 1.1
+      const sizes = skeleton.sizesFor({ arms: scale, legs: scale, torso: scale })
+      Object.assign(walker.actor, { skeleton, sizes })
+      walker.setWalkClip(clip)
+      hands.wear(inventory.add(axe), side)
+      const other = otherHand(side)
+      const held = inventory.add(stone)
+      hands.wear(held, other)
+      const slot = inventory.at(side)
+      for (const logs of [false, true]) {
+        const frames = logs ? [76, 154] : [68, 134, 208]
+        new Work(walker, { ...chop(slot, logs, () => {}), commit() {} })
+        let planted
+        for (let frame = 1; frame <= frames.at(-1) + 18; frame++) {
+          walker.update(1 / 60)
+          skeleton.pose(walker.actor.motion, place, sizes, hands)
+          assert.ok(skeleton.world.every(Number.isFinite))
+          if (frame < 24) continue
+          const feet = ankles(skeleton)
+          planted ??= feet
+          assert.ok(feet.every((value, i) => Math.abs(value - planted[i]) < 0.001))
+          if (!frames.includes(frame)) continue
+          const bounds = mountedBounds(meshes.axe, slot.part.mount)
+          if (logs) assert.ok(Math.abs(bounds.min.y - 0.317) < 0.001)
+          else assert.ok(Math.abs(bounds.max.z - 0.74 * scale) < 0.01)
+        }
+        walker.update(2)
+        assert.equal(inventory.at(other).instance, held)
+      }
+    }
+  }
 })
 
 test('a tree on a steep bank only drops logs where all the wood can be collected', () => {

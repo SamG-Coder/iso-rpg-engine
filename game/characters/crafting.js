@@ -13,7 +13,10 @@ function good(name, mesh, end, span, height, power = 1) {
 export const stick = good('Stick', 'stick', 0.4, 0.08, 0.024)
 export const stone = good('Stone', 'stone', 0.065, 0.07, 0.047)
 export const wood = good('Wood', 'wood', 0.29, 0.06, 0.05)
-export const axe = good('Stone axe', 'axe', 0.38, 0.19, 0.05, 3)
+export const axe = {
+  ...good('Stone axe', 'axe', 0.38, 0.19, 0.05, 3),
+  carry: { ...low, mirror: false },
+}
 export const knife = good('Stone knife', 'knife', 0.24, 0.05, 0.025, 2)
 
 export const recipes = [
