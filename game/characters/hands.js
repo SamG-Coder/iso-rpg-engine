@@ -1,6 +1,7 @@
 // The rig's +Y runs down each bone. On a hand +Z points towards the thumb.
 // Props are authored with +Y along the handle and +Z out of the decorated face.
-import { Matrix4, Quaternion, Vector3 } from 'three'
+import { Matrix4, Quaternion, Ray, Vector3 } from 'three'
+import { VERTEX_BYTES } from '../../engine/model.js'
 
 const X = new Vector3(1, 0, 0)
 const Y = new Vector3(0, 1, 0)
@@ -132,6 +133,22 @@ function slotFor(actor, side, prop, part) {
   return { side, prop, arm, sign, part, grip }
 }
 
+// Transform the click ray once per rigid mesh. Rigid transforms preserve
+// distance, so the closest triangle wins even when two silhouettes overlap.
+function hitDistance(ray, mount, mesh) {
+  if (!mesh?.indices) return Infinity
+  const local = ray.clone().applyMatrix4(new Matrix4().fromArray(mount).invert())
+  const vertices = new Float32Array(mesh.vertices)
+  const triangle = [new Vector3(), new Vector3(), new Vector3()]
+  const point = new Vector3()
+  let nearest = Infinity
+  for (let i = 0; i < mesh.indices.length; i += 3) {
+    for (let j = 0; j < 3; j++) triangle[j].fromArray(vertices, mesh.indices[i + j] * (VERTEX_BYTES / 4))
+    if (local.intersectTriangle(...triangle, false, point)) nearest = Math.min(nearest, local.origin.distanceTo(point))
+  }
+  return nearest
+}
+
 export class Hands {
   #slots = new Map()
   #progress = 0
@@ -150,8 +167,12 @@ export class Hands {
     return this.#single ? BEAT : this.#slots.size * BEAT
   }
 
-  // Hit-test the whole footprint, including the far end of long items.
-  itemAt(x, z) {
+  // Only use the forgiving ground target when the pointer misses every mesh.
+  itemAt(x, z, y = this.walker.land.height(x, z), toEye = [0, 1, 0]) {
+    const direction = new Vector3(...toEye)
+    const ray = new Ray(new Vector3(x, y, z).addScaledVector(direction, 2), direction.negate())
+    let hit = null
+    let nearest = Infinity
     let closest = null
     let best = 0.14
     for (const item of this.layer.ground) {
@@ -159,6 +180,11 @@ export class Hands {
       const { span, end } = prop.rest
       const dx = x - position[0]
       const dz = z - position[2]
+      const depth = hitDistance(ray, item.part.mount, this.meshes[prop.mesh])
+      if (depth < nearest) {
+        nearest = depth
+        hit = item
+      }
       const along = dx * Math.sin(heading) + dz * Math.cos(heading)
       const across = dx * Math.cos(heading) - dz * Math.sin(heading)
       const distance = Math.hypot(across, Math.max(0, -along, along - end + span)) - span
@@ -167,7 +193,7 @@ export class Hands {
         closest = item
       }
     }
-    return closest
+    return hit ?? closest
   }
 
   freeHand(item) {

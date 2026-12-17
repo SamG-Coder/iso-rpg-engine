@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { Hands, PROPS } from './hands.js'
 import { Walker } from './walker.js'
+import { VERTEX_BYTES } from '../../engine/model.js'
 
 const { motions } = JSON.parse(readFileSync(new URL('../assets/hero/parts.json', import.meta.url)))
 
@@ -66,6 +67,20 @@ test('cancelling before contact restores the same ground item and mount', () => 
   assert.deepEqual(actor.attachments, [])
   assert.deepEqual([...ground], [item])
   assert.deepEqual(item.part.mount, mount)
+})
+
+test('a click inside one mesh wins over the padded footprint of a nearby tool', () => {
+  const { hands, ground } = scene()
+  const vertices = new ArrayBuffer(3 * VERTEX_BYTES)
+  const positions = new Float32Array(vertices)
+  positions.set([0, 0, 0])
+  positions.set([0.1, 0, 0], VERTEX_BYTES / 4)
+  positions.set([0, 0, 0.1], VERTEX_BYTES / 2)
+  hands.meshes.shield = { vertices, indices: [0, 1, 2] }
+  const mount = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -0.4, 0, 0.65, 1])
+  const shield = { position: [-0.14, 0, 0.67], heading: 0, prop: PROPS.shield, part: { mount } }
+  ground.add(shield)
+  assert.equal(hands.itemAt(-0.38, 0.67), shield)
 })
 
 test('full hands leave the item on the ground and preserve the current route', () => {

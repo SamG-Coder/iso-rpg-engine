@@ -45,8 +45,9 @@ function createGame(engine, realm, hero, walker, input) {
   input.addEventListener('walk', ({ detail }) => guide.go(detail))
   input.addEventListener('actions', ({ detail }) => {
     // Keep the ground target even if the camera follows the hero while choosing.
-    const [x, , z] = engine.pick(detail.x, detail.y)
-    hud.choose(detail, () => guide.travel([x, z]), hero.rig.itemAt(x, z))
+    const [x, y, z] = engine.pick(detail.x, detail.y)
+    const item = hero.rig.itemAt(x, z, y, camera.basis.toEye)
+    hud.choose(detail, () => guide.travel([x, z]), item)
   })
   input.addEventListener('back', () => hud.dismiss())
   input.addEventListener('page', () => hud.dismiss())
