@@ -33,13 +33,46 @@ export class Backpack {
     document.body.append(this.toggle, this.panel)
   }
 
+  get open() {
+    return this.panel.matches(':popover-open')
+  }
+
+  listen(input) {
+    const move = (vertical) => ({ detail }) => {
+      if (!this.open) return
+      // Use the displayed rows so wrapped actions and empty hands work too.
+      const current = document.activeElement
+      const enabled = this.panel.querySelectorAll('button:enabled')
+      const rows = [...Map.groupBy(enabled, (button) => button.offsetTop).values()]
+      const row = rows.findIndex((items) => items.includes(current))
+      if (row < 0) return this.panel.querySelector('[autofocus]').focus()
+      const column = rows[row].indexOf(current)
+      if (vertical) {
+        const next = rows[(row + detail + rows.length) % rows.length]
+        next[Math.min(column, next.length - 1)].focus()
+      } else {
+        const items = rows[row]
+        items[(column + detail + items.length) % items.length].focus()
+      }
+    }
+    input.addEventListener('focus', move(true))
+    input.addEventListener('change', move(false))
+    input.addEventListener('confirm', () => {
+      if (!this.open) return
+      const target = this.panel.querySelector('button:focus') ?? this.panel.querySelector('[autofocus]')
+      target?.click()
+      if (target?.instance) this.panel.querySelector('footer button:enabled')?.focus()
+    })
+  }
+
   update() {
-    if (!this.panel.matches(':popover-open')) return
+    if (!this.open) return
     const { inventory, walker } = this.hands
     if (inventory.revision !== this.#revision || walker.action !== this.#busy) this.render()
   }
 
   render() {
+    const restoreFocus = this.panel.contains(document.activeElement)
     const { inventory, walker } = this.hands
     this.#revision = inventory.revision
     this.#busy = walker.action
@@ -100,5 +133,8 @@ export class Backpack {
     const rows = [...panel.querySelectorAll('[aria-pressed]')]
     const active = rows.find((row) => row.instance === this.#selected) ?? list.querySelector('button') ?? rows[0]
     active?.click()
+    const target = active ?? close
+    target.autofocus = true
+    if (restoreFocus) target.focus()
   }
 }

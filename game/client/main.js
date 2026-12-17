@@ -49,6 +49,7 @@ function createGame(engine, realm, hero, walker, input, npcs) {
   const scoreboard = new Scoreboard(sparring)
   const hud = new Hud(walker, sparring)
   const backpack = new Backpack(hero.rig)
+  backpack.listen(input)
   const names = new Names(npcs, (npc, detail) => {
     const [x, , z] = npc.actor.position
     hud.choose(detail, () => guide.travel([x, z]), null, npc)
@@ -84,7 +85,8 @@ function createGame(engine, realm, hero, walker, input, npcs) {
   input.addEventListener('turn', ({ detail }) => camera.turn(detail))
 
   return (seconds) => {
-    walker.steer = input.steer && camera.toGround(input.steer)
+    const browsing = input.device === 'controller' && backpack.open
+    walker.steer = browsing ? null : input.steer && camera.toGround(input.steer)
     guide.update(seconds, input.lead)
     walker.update(seconds)
     sparring.update(seconds)

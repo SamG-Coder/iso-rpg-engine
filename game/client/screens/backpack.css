@@ -57,6 +57,10 @@
   color: #b09e86;
   cursor: default;
 }
+.backpack button:focus {
+  outline: 2px solid #ffe9c2;
+  outline-offset: 1px;
+}
 .backpack header button {
   font: 24px/1 sans-serif;
   padding: 4px 9px;
