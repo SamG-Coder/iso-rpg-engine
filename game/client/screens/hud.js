@@ -136,8 +136,10 @@ export class Hud {
     buttons[(index + buttons.length) % buttons.length]?.focus()
   }
 
-  confirm() {
-    if (this.open) this.menu.querySelector('button:focus')?.click()
+  confirm(event) {
+    if (!this.open) return
+    event.preventDefault()
+    this.menu.querySelector('button:focus')?.click()
   }
 
   #fuel() {

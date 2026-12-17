@@ -15,7 +15,8 @@ export class Input extends EventTarget {
   constructor(surface) {
     super()
     const report = (device) => this.#use(device)
-    const send = (name, detail) => this.dispatchEvent(new CustomEvent(name, { detail }))
+    const send = (name, detail) =>
+      this.dispatchEvent(new CustomEvent(name, { detail, cancelable: name === 'confirm' }))
     const tools = { report, send }
     this.#sources = [readController(tools), attachKeyboard(tools), attachTouch(surface, tools)]
     this.#mouse = attachPointer(surface, tools)

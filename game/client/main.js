@@ -77,7 +77,7 @@ function createGame(engine, realm, hero, walker, input, npcs, daylight) {
     choose(detail, false, [x, realm.land.height(x, z), z])
   })
   input.addEventListener('focus', ({ detail }) => hud.focus(detail))
-  input.addEventListener('confirm', () => hud.confirm())
+  input.addEventListener('confirm', (event) => hud.confirm(event))
   input.addEventListener('back', () => {
     hud.dismiss()
     backpack.panel.hidePopover()
