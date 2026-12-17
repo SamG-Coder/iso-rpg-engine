@@ -32,6 +32,53 @@ export class Hud {
     const [move, rest, cancel] = this.menu.querySelectorAll('button')
     this.move = move
     this.rest = rest
+    const hands = walker.actor.rig
+    this.slots = []
+    if (hands) {
+      const defaults = [['R', 'sword'], ['L', 'shield']]
+      for (const [side, name] of defaults) {
+        const button = document.createElement('button')
+        button.onclick = () => {
+          this.dismiss()
+          hands.equip(side, hands.held(side) ? null : name)
+        }
+        cancel.before(button)
+        this.slots.push(() => {
+          const held = hands.held(side)
+          button.textContent = held ? 'Stow ' + held.mesh : 'Equip ' + name
+          button.disabled = !!walker.action
+        })
+      }
+      for (const [side] of defaults) {
+        const drop = document.createElement('button')
+        drop.onclick = () => {
+          this.dismiss()
+          if (!hands.putDown(side)) this.#blocked()
+        }
+        cancel.before(drop)
+        this.slots.push(() => {
+          const held = hands.held(side)
+          drop.hidden = !held
+          drop.textContent = held ? 'Put down ' + held.mesh + (side === 'L' ? ' · Left' : ' · Right') : ''
+          if (held && hands.layer.groundFull) drop.textContent += ' (ground full)'
+          drop.disabled = !!walker.action || hands.layer.groundFull
+        })
+      }
+      const pickup = document.createElement('button')
+      cancel.before(pickup)
+      this.slots.push((item) => {
+        pickup.hidden = !item
+        if (!item) return
+        const side = hands.freeHand(item)
+        const blocked = hands.held('L') && hands.held('R') ? 'Hands full' : 'Out of reach'
+        pickup.textContent = side ? 'Pick up ' + item.prop.mesh + (side === 'L' ? ' · Left' : ' · Right') : blocked
+        pickup.disabled = !!walker.action || !side
+        pickup.onclick = () => {
+          this.dismiss()
+          if (!hands.pickUp(item)) this.#blocked()
+        }
+      })
+    }
     rest.onclick = () => this.#rest()
     cancel.onclick = () => this.dismiss()
     document.body.append(this.button, this.energy, this.menu)
@@ -39,7 +86,8 @@ export class Hud {
     this.update()
   }
 
-  choose({ left, top }, travel) {
+  choose({ left, top }, travel, item) {
+    for (const refresh of this.slots) refresh(item)
     this.move.onclick = () => {
       this.dismiss()
       travel()
@@ -57,13 +105,15 @@ export class Hud {
   #rest() {
     this.dismiss()
     if (this.walker.action) this.walker.wake()
-    else if (!this.walker.rest()) {
-      clearTimeout(this.#notice)
-      this.#notice = setTimeout(() => {
-        this.#notice = null
-      }, 2500)
-    }
+    else if (!this.walker.rest()) this.#blocked()
     this.update()
+  }
+
+  #blocked() {
+    clearTimeout(this.#notice)
+    this.#notice = setTimeout(() => {
+      this.#notice = null
+    }, 2500)
   }
 
   update() {
@@ -71,7 +121,9 @@ export class Hud {
     if (this.meter.value !== stamina) this.meter.value = stamina
     const percent = Math.round(stamina * 100) + '%'
     if (this.percent.value !== percent) this.percent.value = percent
-    const label = action === 'rise' ? 'Getting up' : action ? 'Wake up' : 'Rest'
+    let label = action === 'rise' ? 'Getting up' : action ? 'Wake up' : 'Rest'
+    if (action === 'pickup') label = 'Picking up'
+    if (action === 'put-down') label = 'Putting down'
     let text = label
     if (action === 'sleep') text = 'Sleeping · Wake up'
     else if (!action && this.#notice) text = 'Find clear, dry ground'
@@ -79,7 +131,7 @@ export class Hud {
     if (this.prompt.textContent === text) return
     this.prompt.textContent = text
     this.rest.textContent = label
-    this.rest.disabled = this.energy.disabled = action === 'rise'
+    this.rest.disabled = this.energy.disabled = action === 'rise' || this.walker.handlingItem
     this.energy.title = action ? label : 'Rest where you stand to regain stamina faster'
   }
 

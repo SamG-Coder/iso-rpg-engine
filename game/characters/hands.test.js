@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { Hands, PROPS } from './hands.js'
+import { Walker } from './walker.js'
+import { VERTEX_BYTES } from '../../engine/model.js'
+import { ActorLayer, MAX_ACTORS } from '../../engine/actors.js'
+
+const { motions } = JSON.parse(readFileSync(new URL('../assets/hero/parts.json', import.meta.url)))
+
+// The controller owns transfers even when the renderer skips a frame.
+function scene() {
+  const actor = { position: [0, 0, 0], heading: 0, skeleton: { names: [] } }
+  const land = {
+    height: () => 0,
+    depth: () => 0,
+    restSlope: () => [0, 0],
+    findPath: (_, goal) => [goal],
+    slide: (_, goal) => goal,
+  }
+  const ground = new Set()
+  const layer = { ground, createPart: (_, options) => options }
+  const walker = new Walker(actor, motions, land)
+  const hands = new Hands(walker, layer, { tool: {}, shield: {} })
+  actor.rig = hands
+  const tool = { ...PROPS.sword, mesh: 'tool' }
+  hands.equip('R', tool, { material: 'leather' })
+  const [part] = actor.attachments
+  assert.ok(hands.putDown('R'))
+  walker.update(hands.kneelTime)
+  const [item] = ground
+  assert.equal(item.part, part)
+  assert.equal(hands.itemAt(item.position[0], item.position[2]), item)
+  return { actor, hands, ground, item, walker }
+}
+
+for (const side of ['L', 'R']) {
+  test(`use the free ${side} hand and preserve both items when travel interrupts after contact`, () => {
+    const { actor, hands, ground, item, walker } = scene()
+    const other = side === 'L' ? 'R' : 'L'
+    hands.equip(other, 'shield')
+    const [occupied] = actor.attachments
+    actor.position = [3, 0, 2]
+    assert.ok(hands.pickUp(item))
+    for (let frame = 0; frame < 360 && !walker.action; frame++) walker.update(1 / 60)
+    assert.equal(walker.action, 'pickup')
+    walker.update(2.6)
+    walker.path = [[5, 0]]
+    walker.update(3)
+    assert.equal(walker.action, null)
+    assert.equal(ground.size, 0)
+    assert.equal(hands.held(side), item.prop)
+    assert.deepEqual(actor.attachments, [occupied, item.part])
+    assert.equal(item.part.material, 'leather')
+  })
+}
+
+test('cancelling before contact restores the same ground item and mount', () => {
+  const { hands, item, ground, walker, actor } = scene()
+  const mount = item.part.mount.slice()
+  assert.equal(hands.freeHand(item), 'R')
+  assert.ok(hands.pickUp(item))
+  walker.update(0)
+  walker.update(2)
+  walker.wake()
+  walker.update(2)
+  assert.equal(walker.action, null)
+  assert.deepEqual(actor.attachments, [])
+  assert.deepEqual([...ground], [item])
+  assert.deepEqual(item.part.mount, mount)
+})
+
+test('a click inside one mesh wins over the padded footprint of a nearby tool', () => {
+  const { hands, ground } = scene()
+  const vertices = new ArrayBuffer(3 * VERTEX_BYTES)
+  const positions = new Float32Array(vertices)
+  positions.set([0, 0, 0])
+  positions.set([0.1, 0, 0], VERTEX_BYTES / 4)
+  positions.set([0, 0, 0.1], VERTEX_BYTES / 2)
+  hands.meshes.shield = { vertices, indices: [0, 1, 2] }
+  const mount = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -0.4, 0, 0.65, 1])
+  const shield = { position: [-0.14, 0, 0.67], heading: 0, prop: PROPS.shield, part: { mount } }
+  ground.add(shield)
+  assert.equal(hands.itemAt(-0.38, 0.67), shield)
+})
+
+test('full hands leave the item on the ground and preserve the current route', () => {
+  const { hands, item, ground, walker } = scene()
+  hands.equip('R', 'shield')
+  hands.equip('L', 'shield')
+  walker.path = [[2, 0]]
+  assert.equal(hands.pickUp(item), false)
+  assert.deepEqual([...ground], [item])
+  assert.deepEqual(walker.path, [[2, 0]])
+})
+
+test('when the renderer has no ground tile left, the next item stays in hand', () => {
+  const { hands, ground, walker, actor, item } = scene()
+  hands.equip('L', 'shield')
+  const layer = Object.create(ActorLayer.prototype)
+  layer.actors = [actor]
+  layer.ground = ground
+  hands.layer = layer
+  while (ground.size < MAX_ACTORS - 1) ground.add({ ...item, position: [ground.size, 0, 1] })
+  assert.ok(layer.groundFull)
+  assert.equal(hands.putDown('L'), false)
+  assert.equal(walker.action, null)
+  assert.equal(hands.held('L'), PROPS.shield)
+  assert.equal(actor.attachments.length, 1)
+  assert.equal(ground.size, MAX_ACTORS - 1)
+  ground.delete([...ground].at(-1))
+  assert.equal(layer.groundFull, false)
+  assert.ok(hands.putDown('L'))
+})
+
+test('a ground item displaced by another actor is excluded from pointer picking', () => {
+  const { hands, actor, item } = scene()
+  const [x, , z] = item.position
+  hands.layer.shown = [actor]
+  assert.equal(hands.itemAt(x, z, 0, [0, 1, 0]), null)
+  hands.layer.shown.push(item)
+  assert.equal(hands.itemAt(x, z, 0, [0, 1, 0]), item)
+})
+
+for (const blocked of ['path', 'stance']) {
+  test(`try the other free hand when the near hand's ${blocked} is blocked`, () => {
+    const { actor, hands, item, walker } = scene()
+    actor.position = [0, 0, -2]
+    if (blocked === 'path') walker.land.findPath = (_, goal) => goal[0] === 0 ? [] : [goal]
+    else walker.land.restSlope = ([x]) => x === 0 ? null : [0, 0]
+    assert.equal(hands.freeHand(item), 'L')
+    assert.ok(hands.pickUp(item))
+    for (let frame = 0; frame < 360 && !walker.action; frame++) walker.update(1 / 60)
+    assert.equal(walker.action, 'pickup')
+    walker.update(hands.kneelTime)
+    assert.equal(hands.held('L'), item.prop)
+  })
+}

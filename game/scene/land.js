@@ -79,7 +79,7 @@ export class Land {
 
   // Fit a support plane along the reclining body. Reject water, obstacles,
   // steep banks and ledges where the head or legs would hang in the air.
-  restSlope([x, y, z], heading, scale = 1) {
+  restSlope([x, y, z], heading, scale = 1, footprint = [], kneeling = false) {
     const dx = this.height(x + 0.5, z) - this.height(x - 0.5, z)
     const dz = this.height(x, z + 0.5) - this.height(x, z - 0.5)
     if (Math.hypot(dx, dz) > 0.25) return null
@@ -91,11 +91,13 @@ export class Land {
       if (!this.isFree(x + u, z + v) || this.depth(x + u, z + v) > 0.01) return false
       return Math.abs(this.height(x + u, z + v) - y - dx * u - dz * v) <= 0.05
     }
-    for (const side of [-0.9, -0.45, 0, 0.45, 0.9]) {
+    const sides = kneeling ? [-0.2, 0, 0.2] : [-0.9, -0.45, 0, 0.45, 0.9]
+    for (const side of sides) {
       for (const forward of [-0.23, 0, 0.23]) if (!supported(side, forward)) return null
     }
     // The trailing foot reaches back during the half-kneel.
     if (!supported(-0.13, -0.55)) return null
+    for (const [side, forward] of footprint) if (!supported(side, forward)) return null
     return [dx, dz]
   }
 

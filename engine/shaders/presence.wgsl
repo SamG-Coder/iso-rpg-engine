@@ -104,12 +104,15 @@ fn surfaceHeight(p: vec2f) -> f32 { return max(groundHeight(p), waterLevel(p)); 
 
 fn withActors(pixel: vec2i, world: vec3f) -> vec3f {
   var colour = world;
+  var nearest = -1e30;
   for (var i = 0u; i < actors.count; i++) {
     let place = vec2i(vec2f(pixel) - tileCorner(actors.tiles[i]));
     if (any(place < vec2i(0)) || any(vec2f(place) >= vec2f(actors.tilePixels))) { continue; }
     let seen = textureLoad(actorColour, place, i32(i), 0);
     if (seen.a == 0.0) { continue; }
     let height = textureLoad(actorHeight, place, i32(i), 0).x;
+    if (height < nearest) { continue; }
+    nearest = height;
     var free = 1.0 - inFront(pixel, height);
     if (actors.tiles[i].water.x > 0.0) {
       // What is under water was drawn with it.

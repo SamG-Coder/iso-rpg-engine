@@ -15,7 +15,7 @@ const SUN_PIXELS = 1024
 const MAX_JOINTS = 32 // keep these in step with actors.wgsl
 const MIDDLE = 0.95 // metres above the feet
 const ACTOR_FLOATS = 28 // ActorTile in actors.wgsl
-const MATERIAL = { skin: 1, cloth: 2, leather: 3 } // two spare bits in the normal tile
+const MATERIAL = { skin: 1, cloth: 2, leather: 3, wood: 4 } // wood shares the ordinary lighting model
 
 const VERTEX_LAYOUT = {
   arrayStride: VERTEX_BYTES,
@@ -37,6 +37,8 @@ export class Actor {
   parts = [] // from ActorLayer.createPart
   sizes = undefined // from Skeleton.sizesFor, or the usual ones
   groundSlope = null // [dy/dx, dy/dz] for poses in contact with the ground
+  rig = null // optional pose adjustment for attachments
+  attachments = []
   constructor(skeleton) {
     this.skeleton = skeleton
   }
@@ -44,7 +46,13 @@ export class Actor {
 
 export class ActorLayer {
   actors = []
+  ground = new Set() // rigid parts left in world space
   version = 0 // goes up when the tiles are replaced by others
+
+  // The renderer can shrink the tiles down to the smallest size on drop.
+  get groundFull() {
+    return this.actors.length + this.ground.size >= MAX_ACTORS
+  }
 
   constructor(device, pipelines) {
     this.device = device
@@ -78,10 +86,11 @@ export class ActorLayer {
   }
 
   // Uploads a mesh. `tint` multiplies its colours, `hair` draws single hairs on its cards.
-  createPart({ vertices, indices }, { tint = [1, 1, 1], hair = false, drape, material, hood } = {}) {
+  createPart({ vertices, indices }, { tint = [1, 1, 1], hair = false, drape, material, hood, mount } = {}) {
     const { device } = this
     const part = {
       count: indices.length,
+      mount,
       drape,
       setTint: (colour) => device.queue.writeBuffer(part.look, 0, new Float32Array(colour)),
       destroy() {
@@ -91,7 +100,8 @@ export class ActorLayer {
     try {
       const fit = drape ? [drape.pin, 1 / (drape.pin - drape.edge), drape.train ? 1 : 0] : [0, 0, 0]
       const hairMode = hair ? (hood ? 2 : 1) : 0
-      const look = new Float32Array([...tint, hairMode, ...fit, MATERIAL[material] ?? 0])
+      const look = new Float32Array(24)
+      look.set([...tint, hairMode, ...fit, MATERIAL[material] ?? 0])
       part.look = createBuffer(device, look, GPUBufferUsage.UNIFORM)
       part.vertices = createBuffer(device, new Uint8Array(vertices), GPUBufferUsage.VERTEX)
       part.indices = createBuffer(device, indices, GPUBufferUsage.INDEX)
@@ -105,10 +115,21 @@ export class ActorLayer {
   // Poses everyone and tells the GPU where their tiles lie. `wading` finds out about water.
   update(camera, time, wading) {
     const wanted = 2 * Math.ceil((TILE_METRES * camera.pixelsPerMetre) / 2)
-    const pixels = TILE_PIXELS.find((size) => size >= wanted) ?? TILE_PIXELS.at(-1)
+    // Leave room for dropped items when zoomed in. Each uses a world-space
+    // tile so walking away never moves or clips it against the hero's tile.
+    const count = this.actors.length + this.ground.size
+    const budget = this.ground.size ? Math.sqrt(ALL_PIXELS / count) : Infinity
+    const sizes = TILE_PIXELS.filter((size) => size <= budget)
+    const pixels = sizes.find((size) => size >= wanted) ?? sizes.at(-1) ?? TILE_PIXELS[0]
     if (pixels !== this.mostPixels) this.#makeTiles(pixels)
     this.tilePixels = Math.min(pixels, wanted)
     this.shown = this.actors.slice(0, this.seats)
+    if (this.ground.size) {
+      const [x, , z] = camera.target
+      const distance = ({ position }) => Math.hypot(position[0] - x, position[2] - z)
+      const nearest = [...this.ground].sort((a, b) => distance(a) - distance(b))
+      this.shown.push(...nearest.slice(0, this.seats - this.shown.length))
+    }
     const { infoData: info, place } = this
     new Uint32Array(info.buffer, 0, 1)[0] = this.shown.length
     info[1] = this.tilePixels
@@ -119,10 +140,17 @@ export class ActorLayer {
       info.set(position, start)
       info[start + 1] += MIDDLE
       info[start + 3] = i
+      if (!skeleton) {
+        info[start + 1] -= 0.5
+        info[start + 25] = 2
+        this.device.queue.writeBuffer(actor.part.look, 32, actor.part.mount)
+        return
+      }
       this.turn[1] = Math.sin(heading / 2)
       this.turn[3] = Math.cos(heading / 2)
       compose(place, 0, position, 0, this.turn, 0)
-      const pose = skeleton.pose(motion, place, sizes)
+      const pose = skeleton.pose(motion, place, sizes, actor.rig)
+      for (const part of actor.attachments) this.device.queue.writeBuffer(part.look, 32, part.mount)
       if (actor.groundSlope) {
         // Follow the hips down, so the whole body fits even when lying along the view axis.
         const height = (skeleton.world[13] - position[1]) / (sizes?.legs ?? 1)
@@ -179,7 +207,8 @@ export class ActorLayer {
           const side = this.tilePixels * SUPERSAMPLE
           pass.setViewport(0, 0, side, side, 0, 1)
         }
-        for (const part of actor.parts) {
+        const parts = actor.skeleton ? actor.parts.concat(actor.attachments) : [actor.part]
+        for (const part of parts) {
           part.groups ??= new Map()
           if (!part.groups.has(pipeline)) part.groups.set(pipeline, bindGroup(device, pipeline, [part.look], 1))
           pass.setBindGroup(1, part.groups.get(pipeline))
