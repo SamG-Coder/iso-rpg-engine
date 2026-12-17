@@ -52,6 +52,7 @@ function createGame(engine, realm, hero, walker, input, npcs) {
   const harvest = new Harvest(walker, realm)
   const hud = new Hud(walker, sparring, harvest)
   const backpack = new Backpack(hero.rig)
+  hud.bar.append(backpack.toggle)
   backpack.listen(input)
   const names = new Names(npcs, (npc, detail) => {
     const [x, , z] = npc.actor.position

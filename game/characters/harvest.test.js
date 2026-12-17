@@ -163,6 +163,30 @@ test('movement reverses a reach or queues a landing, keeping dropped sticks coll
   assert.equal(count(stick), 4)
 })
 
+test('a grounded reach can reverse before contact and stows the lifted bundle once after contact', () => {
+  for (const side of ['L', 'R']) {
+    const { hands, walker, harvest, count } = scene()
+    hands.equip(side, stone)
+    const pile = { kind: 'stick', x: 0, z: 1, radius: 0, heading: 0 }
+    harvest.fallen.scatter([pile], 3, walker.land)
+    harvest.fallen.animate([pile], 1)
+    for (const contact of [false, true]) {
+      assert.ok(harvest.choices(pile)[0].start())
+      for (let i = 0; i < 300 && walker.approaching; i++) walker.update(1 / 60)
+      walker.update(walker.work.action.contact - (contact ? 0 : 0.05))
+      assert.equal(harvest.fallen.piles.has(pile), !contact)
+      assert.equal(walker.actor.attachments.length, contact ? 4 : 1)
+      assert.equal(count(stick), 0)
+      walker.path = [[1, 1]]
+      walker.update(2)
+      assert.equal(walker.work, null)
+      assert.equal(count(stick), contact ? 3 : 0)
+      assert.equal(walker.actor.attachments.length, 1)
+      assert.equal(hands.held(side), stone)
+    }
+  }
+})
+
 test('unreachable, submerged or interrupted approaches cannot grant an item', () => {
   const { walker, harvest, inventory } = scene()
   walker.land.depth = () => 1

@@ -1,100 +1,240 @@
-.bag-toggle,
 .backpack {
   position: fixed;
-  inset: auto max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) auto;
-  margin: 0;
-  font: 16px/1.2 "Palatino Linotype", Palatino, "Book Antiqua", "URW Palladio L", serif;
-  color: #fff6e2;
-  background: linear-gradient(145deg, #312419fa, #140f0bfa);
-  border: 1px solid #ab8652;
-  box-shadow: inset 0 0 0 3px #1f1711, 0 4px 18px #0007;
-  border-radius: 7px;
-}
-.bag-toggle {
-  z-index: 5;
-  min-width: 58px;
-  height: 50px;
-  cursor: pointer;
-}
-.bag-toggle:hover, .bag-toggle[aria-expanded="true"] {
-  background: #664429;
-}
-.backpack {
-  bottom: calc(max(20px, env(safe-area-inset-bottom)) + 60px);
+  inset: auto max(var(--edge), env(safe-area-inset-right)) calc(var(--bottom) + 82px) auto;
+  width: min(372px, 100vw - 2 * var(--edge));
+  max-height: calc(100dvh - var(--bottom) - 92px - env(safe-area-inset-top));
   box-sizing: border-box;
-  width: min(360px, 100vw - 32px);
-  max-height: calc(100dvh - 110px);
+  margin: 0;
+  padding: 0 clamp(12px, 4vw, 20px) 12px;
   overflow: auto;
-  padding: 14px;
+  overscroll-behavior: contain;
+  user-select: none;
+  -webkit-touch-callout: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--brass) transparent;
 }
-.backpack header, .backpack h2 {
+
+.backpack header,
+.backpack h2,
+.backpack .recipes-toggle {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  font-size: 19px;
-  font-weight: normal;
-  color: #ecce92;
-  margin: 0 0 9px;
+  gap: 10px;
+  font: 600 17px/1.2 var(--display);
+  color: var(--gold);
+  margin: 0;
 }
-.backpack h2 {
-  margin-top: 18px;
+.backpack header {
+  justify-content: center;
+  height: 62px;
+  font-size: 22px;
+  letter-spacing: 0.04em;
 }
-.hand-slots, .bag-items {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 6px;
+.backpack header::before,
+.backpack header::after {
+  content: "";
+  width: 44px;
+  height: 10px;
+  background: linear-gradient(90deg, transparent, var(--brass)) left center / 100% 1px no-repeat,
+    conic-gradient(from 45deg, var(--gold), var(--brass), var(--gold)) right center / 9px 9px no-repeat;
+  clip-path: polygon(0 45%, 80% 45%, 90% 0, 100% 50%, 90% 100%, 80% 55%, 0 55%);
 }
-.backpack button {
-  font: inherit;
-  color: #ffe9c2;
-  border: 1px solid #795f38;
-  background: #170f0ba8;
-  border-radius: 4px;
-  padding: 9px;
-  cursor: pointer;
-}
-.backpack button:disabled {
-  color: #b09e86;
-  cursor: default;
-}
-.backpack button:focus {
-  outline: 2px solid #ffe9c2;
-  outline-offset: 1px;
+.backpack header::after {
+  scale: -1 1;
 }
 .backpack header button {
-  font: 24px/1 sans-serif;
-  padding: 4px 9px;
-  background: transparent;
+  position: absolute;
+  right: 7px;
+  top: 8px;
+  width: 44px;
+  height: 44px;
+  background: none;
   border: 0;
+  font: 24px var(--text);
+  color: var(--muted);
+  box-shadow: none;
 }
-.backpack button[aria-pressed], .bag-items button {
+.backpack h2 {
+  margin: 20px 0 9px;
+}
+.backpack h2::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--rule);
+}
+.backpack h2 span,
+.recipes-toggle span {
+  font: 500 14px var(--text);
+  color: var(--muted);
+}
+.backpack h2 span {
+  order: 1;
+}
+.backpack button {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+  min-width: 0;
+  border: 1px solid #785e3e;
+  border-radius: 3px;
+  background: radial-gradient(ellipse at 50% 68%, #65513769, transparent 80%), #131211;
+  box-shadow: inset 0 0 10px #000a, 0 1px 1px #ffffff19;
+}
+.backpack button:disabled {
+  cursor: default;
+}
+.backpack button:enabled:hover,
+.backpack button[aria-pressed="true"],
+.backpack .drop-target {
+  background: var(--highlight);
+  color: var(--ivory);
+  border-color: var(--gold);
+}
+.backpack .drop-target {
+  outline: 2px solid var(--gold);
+  outline-offset: -2px;
+}
+.hand-slots, .bag-items, .recipes {
+  display: grid;
+  gap: 6px;
+}
+.hand-slots {
+  grid-template-columns: 1fr 1fr;
+}
+.hand-slots button, .recipes button {
+  display: grid;
+  grid-template-columns: 46px 1fr;
+  align-items: center;
   text-align: left;
-  color: #d0ae79;
-  font-size: 13px;
+  gap: 8px;
+  padding: 6px;
+  min-height: 68px;
+  font-weight: 600;
 }
-.bag-items button:disabled strong { color: #b09e86; }
-.backpack strong {
+.hand-slots button {
+  background: linear-gradient(110deg, #2a2d2c, #121515);
+}
+.hand-slots button[aria-pressed]::before {
+  content: "";
+  width: 100%;
+  height: 40px;
+  background: url("../../assets/ui/palm.webp") center / contain no-repeat;
+  opacity: 0.47;
+}
+.hand-slots button[data-drop="R"]::before {
+  scale: -1 1;
+}
+.backpack small {
   display: block;
-  margin-top: 4px;
-  color: #fff4df;
-  font: 16px/1.2 "Palatino Linotype", Palatino, serif;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 400;
 }
-.backpack button[aria-pressed="true"], .backpack button:enabled:hover {
-  background: #50361e;
-  border-color: #e4bc73;
+.bag-items {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  min-height: 78px;
+  gap: 4px;
 }
-.backpack footer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 14px;
+.bag-items > span {
+  grid-column: 1 / -1;
+  text-align: center;
+  align-self: center;
 }
-.backpack footer button {
-  flex: auto;
-  font-size: 15px;
-  min-height: 40px;
+.bag-items button {
+  position: relative;
+  display: grid;
+  grid-template-rows: 54px 1fr;
+  place-items: center;
+  font-size: 13px;
+  padding: 4px 2px 7px;
+  overflow-wrap: anywhere;
 }
-@media (max-width: 360px) {
-  .bag-toggle { right: 8px; min-width: 44px; }
-  .stamina { width: 150px; }
+.bag-items b {
+  position: absolute;
+  top: 2px;
+  left: 5px;
+  color: #ffe098;
+  font-size: 16px;
+  text-shadow: 0 1px 2px black, 1px 0 2px black;
+}
+.item-icon {
+  width: 100%;
+  height: 46px;
+  object-fit: contain;
+  filter: drop-shadow(1px 2px 2px #000b);
+  pointer-events: none;
+}
+.bag-items .item-icon {
+  height: 54px;
+}
+.backpack .gear {
+  cursor: grab;
+  touch-action: none;
+}
+.backpack .drag-preview {
+  position: fixed;
+  z-index: 1;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  width: 60px;
+  height: 60px;
+}
+.backpack .recipes-toggle {
+  width: 100%;
+  background: none;
+  box-shadow: none;
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin-top: 16px;
+  padding: 10px 4px 2px;
+}
+.recipes-toggle span {
+  margin-left: auto;
+}
+.recipes-toggle::before {
+  content: "";
+  width: 36px;
+  height: 34px;
+  background: url("../../assets/ui/craft.webp") center / contain no-repeat;
+}
+.recipes-toggle::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  rotate: 45deg;
+  margin: 0 4px 4px;
+}
+.recipes-toggle[aria-expanded="true"]::after {
+  rotate: 225deg;
+  margin-bottom: -4px;
+}
+.recipes {
+  margin-top: 8px;
+}
+.recipes button:disabled {
+  color: var(--muted);
+  border-color: var(--rule);
+}
+.recipes button:disabled img {
+  opacity: 0.55;
+}
+@media (max-width: 365px) {
+  .hand-slots button { grid-template-columns: 30px 1fr; gap: 4px; }
+  .bag-items { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .backpack header::before, .backpack header::after { width: 28px; }
+}
+@media (max-height: 540px) {
+  .backpack {
+    bottom: var(--bottom);
+    max-height: calc(100dvh - var(--bottom) - 8px);
+  }
+  .backpack header { height: 48px; }
+  .backpack header button { top: 3px; }
+  .bag-items button { grid-template-rows: 36px 1fr; }
+  .bag-items .item-icon { height: 36px; }
 }

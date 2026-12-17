@@ -2,7 +2,7 @@ import { SIDES } from './inventory.js'
 import { resourceAt } from '../scene/resources.js'
 import { Fallen } from '../scene/fallen.js'
 import { axe, stick, stone, wood } from './crafting.js'
-import { Work, gatherLow, pluck, climb, chop } from './work.js'
+import { Work, gatherLow, pluck, scoop, climb, chop } from './work.js'
 
 const LOG_REACH = 0.66
 
@@ -105,18 +105,45 @@ export class Harvest {
 
   #gather(source, side) {
     if (this.gathered.has(source.key)) return false
-    const rock = source.kind === 'rock'
-    const offset = side === 'L' ? 0.42 : -0.42
-    const motion = rock ? gatherLow(side) : pluck(side, Math.min(1.05, Math.max(0.58, source.size * 1.3)))
-    return this.#start(source, rock ? 0.15 : 0.49, () => ({
-      ...motion,
-      label: rock ? 'Gathering stones' : 'Gathering sticks',
+    if (source.kind === 'bush') {
+      const height = Math.min(1.05, Math.max(0.58, source.size * 1.3))
+      return this.#start(source, 0.49, () => this.#sticks(pluck(side, height), side, source))
+    }
+    return this.#start(source, 0.15, () => ({
+      ...gatherLow(side),
+      label: 'Gathering stones',
       commit: () => {
         this.gathered.add(source.key)
-        const prop = rock ? stone : stick
-        for (let i = 0; i < 2; i++) this.walker.actor.rig.inventory.add(prop)
+        for (let i = 0; i < 2; i++) this.walker.actor.rig.inventory.add(stone)
       },
-    }), rock ? offset : 0)
+    }), side === 'L' ? 0.42 : -0.42)
+  }
+
+  #sticks(motion, side, source) {
+    const hands = this.walker.actor.rig
+    const count = source.count ?? 2
+    let carrying = false
+    const stow = () => {
+      hands.stowBundle()
+      for (let i = 0; i < count; i++) hands.inventory.add(stick)
+      carrying = false
+    }
+    return {
+      ...motion, label: 'Gathering sticks',
+      sample(pose, t, walker) {
+        motion.sample(pose, t, walker)
+        if (carrying && pose.hands[side].weight < 1) stow()
+      },
+      commit: () => {
+        hands.liftBundle(stick, count, source.pieces)
+        if (source.kind === 'bush') this.gathered.add(source.key)
+        else this.fallen.remove(source)
+        carrying = true
+      },
+      finish() {
+        if (carrying) stow()
+      },
+    }
   }
 
   #shake(source) {
@@ -150,16 +177,15 @@ export class Harvest {
 
   #collect(piles, side) {
     const [pile, ...remaining] = piles
-    return this.#start(pile, 0.15, () => ({
-      ...gatherLow(side), label: 'Gathering sticks',
-      commit: () => {
-        this.fallen.remove(pile)
-        for (let i = 0; i < pile.count; i++) this.walker.actor.rig.inventory.add(stick)
-      },
-      next: () => {
+    return this.#start(pile, 0.38, ({ goal }) => {
+      const scale = this.walker.actor.sizes?.legs ?? 1
+      const ground = (pile.pieces[0].y - this.walker.land.height(...goal)) / scale
+      const action = this.#sticks(scoop(side, ground), side, pile)
+      action.next = () => {
         if (remaining.length) this.#collect(remaining, side)
-      },
-    }), side === 'L' ? 0.34 : -0.34)
+      }
+      return action
+    }, side === 'L' ? 0.36 : -0.36)
   }
 
   #cut(source, slot, logs) {

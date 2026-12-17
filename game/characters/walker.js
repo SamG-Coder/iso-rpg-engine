@@ -25,11 +25,15 @@ export class Walker {
   stamina = 1
   exhausted = false
   work = null
+  sparring = null // the partner to face, independent of travel direction
+  strideX = 0
+  strideZ = 1
   #action = null
   #elapsed = 0
   #waking = false
   #approach = null
   #stride = 0 // phase of walk and run, 0 to 1
+  gait = 0
   #breath = 0
   #swim = new Swimming()
 
@@ -191,22 +195,43 @@ export class Walker {
     const manual = !this.#approach && !this.path.length
     const { way, pace } = this.#direction(x, z)
     const depth = land.depth(x, z)
-    const fastest = this.#swim.pace * RUN_SPEED / drag(depth)
+    const partner = this.sparring?.position
+    const fastest = this.#swim.pace * (partner ? WALK_SPEED : RUN_SPEED) / drag(depth)
     this.speed = approach(this.speed, Math.min(pace, fastest), PICK_UP, seconds)
     // Commit the weight to the feet before pushing off or walking out.
     if (actor.afloat) this.speed = Math.min(this.speed, fastest)
     let running = false
     const travel = this.#swim.coast(way, manual, this.speed)
-    const facing = travel ?? this.#approach?.heading ?? actor.heading
+    const facing = partner ? Math.atan2(partner[0] - x, partner[2] - z)
+      : travel ?? this.#approach?.heading ?? actor.heading
     const turn = Math.atan2(Math.sin(facing - actor.heading), Math.cos(facing - actor.heading))
     this.turnRate = approach(this.turnRate, Math.max(-1, Math.min(1, turn)), TURN, seconds)
     // A swimmer turns the entire outstretched body through the water.
     const turning = TURN - 8 * (actor.afloat ?? 0)
     const angle = turn * (1 - Math.exp(-turning * seconds))
     actor.heading += this.#swim.turn(angle, seconds, depth, actor.sizes?.legs)
+    // Shorter lateral steps keep the planted legs from crossing. Carry the
+    // last direction through the walk-to-idle blend instead of snapping back.
+    if (partner && travel !== null) {
+      const offset = travel - actor.heading
+      const blend = 1 - Math.exp(-14 * seconds)
+      this.strideX += (Math.sin(offset) - this.strideX) * blend
+      this.strideZ += (Math.cos(offset) - this.strideZ) * blend
+    } else if (!partner) {
+      this.strideX = 0
+      this.strideZ = 1
+    }
     let distance = 0
     if (travel !== null) {
       let step = this.speed * seconds
+      if (partner) {
+        step *= 1 - 0.52 * Math.abs(this.strideX)
+        const closing = Math.cos(travel - facing)
+        if (closing > 0) {
+          const gap = Math.hypot(partner[0] - x, partner[2] - z) - 0.96
+          step = Math.min(step, Math.max(0, gap / closing))
+        }
+      }
       if (this.path.length === 1) {
         const [tx, tz] = this.path[0]
         step = Math.min(step, Math.hypot(tx - x, tz - z))
@@ -269,14 +294,15 @@ export class Walker {
     const walk = this.motions[this.walkClip]
     const running = Math.min(1, Math.max(0, (this.speed - WALK_SPEED) / (RUN_SPEED - WALK_SPEED)))
     const going = Math.min(1, this.speed / 0.9)
+    this.gait = this.sparring ? approach(this.gait, going, 16, seconds) : going
     const legs = this.actor.sizes?.legs ?? 1
     const stride = legs * (walk.speed * walk.seconds * (1 - running) + run.speed * run.seconds * running) // metres per cycle
     this.#stride = (this.#stride + (this.speed / stride) * seconds) % 1
     this.#breath = (this.#breath + seconds / idle.seconds) % 1
     this.actor.motion = [
-      { clip: idleClip, phase: this.#breath, weight: 1 - going },
-      { clip: this.walkClip, phase: this.#stride, weight: going * (1 - running) },
-      { clip: runClip, phase: this.#stride, weight: going * running },
+      { clip: idleClip, phase: this.#breath, weight: 1 - this.gait },
+      { clip: this.walkClip, phase: this.#stride, weight: this.gait * (1 - running) },
+      { clip: runClip, phase: this.#stride, weight: this.gait * running },
     ]
     this.#swim.blend(this.actor.motion)
   }

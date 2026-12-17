@@ -48,18 +48,42 @@ function ready(item, side = 'R', random) {
 }
 
 for (const rate of [10, 60, 144]) {
-  test('an idle player faces a complete NPC-initiated bout at ' + rate + ' Hz', () => {
-    const { hero, npc, game, tick, opponent } = ready('greatsword')
+  test('both participants play a complete bout without action input at ' + rate + ' Hz', () => {
+    const { hero, npc, game, tick, player, opponent } = ready('greatsword')
     assert.equal(game.start(npc), false)
     for (let i = 0; i < rate * 20 && game.target; i++) tick(1 / rate)
     assert.equal(game.result, 'Edmund wins')
     assert.equal(opponent.score, GOAL)
     assert.equal(opponent.serial, 4)
+    assert.ok(player.serial > 0)
     assert.equal(hero.actor.rig.gesture, null)
     assert.equal(npc.actor.rig.gesture, null)
     assert.equal(hero.actor.attachments.length, 1)
     assert.ok(game.start(npc))
     assert.equal(game.players[1].score, 0)
+  })
+
+  test('walking out of reach cancels contact and Edmund catches up at ' + rate + ' Hz', () => {
+    const { hero, npc, game, tick, player, opponent } = ready('sword')
+    const start = npc.actor.position[0]
+    for (let i = 0; i < rate; i++) tick(1 / rate)
+    assert.ok(opponent.incoming)
+    hero.steer = [-1, 0]
+    for (let i = 0; i < rate; i++) tick(1 / rate)
+    assert.ok(game.active)
+    assert.ok(npc.actor.position[0] < start)
+    assert.equal(opponent.lastOutcome, 'Miss')
+    assert.equal(opponent.score, 0)
+    assert.equal(player.score, 0)
+    hero.steer = null
+    hero.path = [[hero.actor.position[0], 1]]
+    for (let i = 0; i < rate * 4; i++) tick(1 / rate)
+    assert.ok(game.active)
+    assert.ok(hero.actor.position[2] > 0.85)
+    assert.ok(player.score + opponent.score > 0)
+    game.stop()
+    assert.equal(npc.walker.path.length, 0)
+    assert.equal(hero.actor.rig.gesture, null)
   })
 
   test('a three-move chain charges on start and interrupts the NPC at ' + rate + ' Hz', () => {
@@ -177,6 +201,7 @@ test('general Guard follows a later visible cue without restarting its clock', (
 test('Edmund reacts after a delay and cannot see the second buffered move', () => {
   for (const move of MOVES) {
     const { player, opponent, tick } = ready('sword', 'L', () => 0.1)
+    player.trainer = null // Script the hero's exact inputs for this exchange.
     player.attack(MOVES[1])
     player.attack(move)
     tick(0.3)
@@ -204,6 +229,7 @@ test('repeating a visible move increases the NPC response probability', () => {
 test('both lead hands use the narrower two-handed window and mirrored game directions', () => {
   for (const side of ['L', 'R']) for (const move of MOVES) for (const guard of MOVES) {
     const { hero, player, opponent, tick } = ready('greatsword', side)
+    player.trainer = null
     opponent.attack(move)
     tick(move.seconds * 0.58 - 0.34)
     assert.ok(player.guard(guard))
@@ -214,6 +240,7 @@ test('both lead hands use the narrower two-handed window and mirrored game direc
   }
   for (const item of ['greatsword', 'shield']) {
     const { hero, player, opponent, tick } = ready(item)
+    player.trainer = null
     opponent.attack(MOVES[0])
     tick(0.15)
     player.guard(MOVES[0])
@@ -292,13 +319,15 @@ test('insufficient stamina stops a chain at the link and refuses actions until r
   assert.ok(hero.stamina > 0.08)
 })
 
-test('ordinary movement replaces the approach, and equipment or Rest ends a bout', () => {
+test('ordinary movement takes over the approach, and equipment or Rest ends a bout', () => {
   const { hero, npc, game, tick } = match()
   game.start(npc)
   const path = [[0, 5]]
   hero.path = path
   tick(0.1)
-  assert.equal(game.target, null)
+  assert.ok(game.active)
+  assert.equal(hero.path, path)
+  game.stop()
   assert.equal(hero.path, path)
   for (const cancel of [() => hero.actor.rig.equip('L', 'sword'), () => hero.rest()]) {
     assert.ok(game.start(npc))

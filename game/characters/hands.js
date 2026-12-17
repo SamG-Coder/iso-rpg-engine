@@ -168,7 +168,7 @@ function carryPose(actor, shoulder, side, carry, forward, scale, turnRate) {
 
 // Both animations share a cue in stage space. Resolve it before arm IK so
 // the grip, supporting palm and attachment all use the corrected transform.
-function alignContact(pose, slot, origin, forward, point, hand) {
+function alignContact(pose, slot, origin, forward, point, hand, partner) {
   const active = slot === pose.lead ? pose.focus : 0
   const guard = slot === pose.guard ? pose.block : 0
   const weight = Math.max(active, guard)
@@ -181,6 +181,13 @@ function alignContact(pose, slot, origin, forward, point, hand) {
   const across = pose.contactX * (0.35 + 0.65 * intercept)
   const cue = new Vector3(defending ? -across : across, pose.contactY + 0.19 * stop, defending ? depth : DISTANCE - depth)
   cue.applyQuaternion(forward).add(origin)
+  if (!defending && partner) {
+    // Follow a moving partner through the scoring beat, within the reach
+    // of the authored gesture. Finish a miss without stretching the arms.
+    const offset = new Vector3().fromArray(partner).sub(origin)
+    offset.addScaledVector(Z.clone().applyQuaternion(forward), -DISTANCE)
+    cue.add(offset.clampLength(0, 0.4))
+  }
   if (wide) {
     cue.addScaledVector(Z.clone().applyQuaternion(forward), -0.12 - 0.06 * pose.bounce)
     point.lerp(cue, weight)
@@ -203,8 +210,12 @@ function alignContact(pose, slot, origin, forward, point, hand) {
     }
     const span = slot.prop.rest.end
     const reach = slot.support ? 0 : smooth((behind.length() - span) / 0.09)
+    // A moving pair can close the gap before the animation reaches its
+    // cue. Ease the hand back to keep the mesh out of the partner's face.
+    const overhang = Math.max(0.24, span - behind.length())
+    const retract = (1 - 0.24 / overhang) * intercept
     const pivot = cue.clone().add(behind.setLength(span))
-    point.lerp(pivot, (stop + reach * (1 - intercept)) * weight)
+    point.lerp(pivot, Math.max(retract, stop + reach * (1 - intercept)) * weight)
   }
   const axis = Y.clone().applyQuaternion(slot.grip).applyQuaternion(hand)
   const toward = cue.sub(point).normalize()
@@ -257,6 +268,7 @@ export class Hands {
   #progress = 0
   #restScale = 1
   #single = null
+  #bundle = []
 
   constructor(walker, layer, meshes) {
     Object.assign(this, { walker, layer, meshes })
@@ -481,6 +493,39 @@ export class Hands {
 
   #syncParts() {
     this.walker.actor.attachments = Array.from(this.inventory.slots.values(), (slot) => slot.part)
+    for (const { part } of this.#bundle) this.walker.actor.attachments.push(part)
+  }
+
+  // Carry a gathering reward only between contact and stowing. Start each
+  // piece at its exact ground transform and close the bundle around the grip.
+  liftBundle(prop, count, pieces) {
+    try {
+      for (let i = 0; i < count; i++) {
+        const part = this.layer.createPart(this.meshes[prop.mesh], { mount: new Float32Array(16) })
+        this.#bundle.push({ start: pieces?.[i].matrix ?? new Matrix4(), part })
+      }
+    } catch (error) {
+      this.stowBundle()
+      throw error
+    }
+    this.#syncParts()
+  }
+
+  stowBundle() {
+    for (const { part } of this.#bundle) part.destroy()
+    this.#bundle = []
+    this.#syncParts()
+  }
+
+  #gather(grip, forward, sign, amount) {
+    const centre = position(this.#bundle[0].start)
+    this.#bundle.forEach(({ part, start }, i) => {
+      const angle = (i - (this.#bundle.length - 1) / 2) * 0.12
+      const orientation = forward.clone().multiply(turn(Y, sign * 0.45 + angle)).multiply(turn(X, 1.12))
+      const offset = new Vector3(angle * 0.19, 0, 0).applyQuaternion(forward)
+      const point = position(start).sub(centre).lerp(offset, amount).add(grip)
+      frame(point, rotation(start).slerp(orientation, amount)).toArray(part.mount)
+    })
   }
 
   // Roll the sole onto the bank as it approaches the bed. Leave the upper
@@ -534,13 +579,14 @@ export class Hands {
 
   // Move the pelvis and bend the legs while retaining the clip's foot
   // transforms. Solve from the actual pose so both builds use their own lengths.
-  #gesturePose(skeleton, forward, scale, pose) {
+  #gesturePose(skeleton, forward, scale, pose, origin) {
     const bones = this.#bones
     const joints = this.#joints ??= Object.fromEntries(skeleton.names.map((name, i) => [name, i]))
     const shift = new Vector3(pose.lateral, -pose.drop, pose.shift).multiplyScalar(scale).applyQuaternion(forward)
     const pelvis = bones[joints.hips]
     const centre = position(pelvis)
     const yaw = turn(Y, pose.pelvis * 0.18)
+    if (pose.hinge) yaw.multiply(turn(X.clone().applyQuaternion(forward), pose.hinge))
     const base = frame(centre.clone().add(shift), yaw)
       .multiply(new Matrix4().makeTranslation(-centre.x, -centre.y, -centre.z))
     pelvis.premultiply(base)
@@ -558,6 +604,16 @@ export class Hands {
       const axis = ankle.clone().sub(hip).normalize()
       const bend = pole.clone().addScaledVector(axis, -axis.dot(pole))
       const foot = pose.feet?.[side]
+      const target = ankle.clone()
+      if (this.walker.sparring && this.walker.gait > 0.001) {
+        // Redirect the walk clip's ankle swing into the travel direction.
+        // Keep the lift, toe roll and original bend plane during a strafe.
+        const { strideX, strideZ, gait } = this.walker
+        const swing = ankle.clone().sub(origin).dot(Z.clone().applyQuaternion(forward)) * gait
+        const open = (side === 'L' ? 1 : -1) * 0.16 * scale * gait
+        const offset = new Vector3(0.48 * swing * strideX + open * Math.abs(strideX), 0, swing * (strideZ - 1))
+        target.add(offset.applyQuaternion(forward))
+      }
       if (pose.kneeOut) {
         const outward = X.clone().applyQuaternion(forward)
         bend.normalize().addScaledVector(outward, (side === 'L' ? 1 : -1) * pose.kneeOut * 1.8)
@@ -565,15 +621,19 @@ export class Hands {
       if (foot || pose.stepSide === (side === 'L' ? 1 : -1)) {
         const step = new Vector3(...(foot ?? [pose.stepX, pose.stepLift, pose.stepZ]))
           .multiplyScalar(scale).applyQuaternion(forward)
-        ankle.add(step)
+        target.add(step)
+      }
+      const solved = reach(start, target, bend, pole.length(), lower.length())
+      if (this.walker.sparring && this.walker.gait > 0.001) target.copy(solved.wrist)
+      if (!target.equals(ankle)) {
+        const offset = target.clone().sub(ankle)
         for (const name of ['foot.', 'toe.']) {
           const bone = bones[joints[name + side]]
-          bone.setPosition(position(bone).add(step))
+          bone.setPosition(position(bone).add(offset))
         }
       }
-      const solved = reach(start, ankle, bend, pole.length(), lower.length())
       align(thigh, pole, solved.elbow.clone().sub(start), start)
-      align(shin, lower, ankle.clone().sub(solved.elbow), solved.elbow)
+      align(shin, lower, target.clone().sub(solved.elbow), solved.elbow)
     }
 
     // Propagate each joint's additive transform to its children once. Keep
@@ -590,6 +650,7 @@ export class Hands {
       if (name === 'spine' || name === 'chest' || name === 'neck') {
         const share = name === 'neck' ? -0.72 : name === 'chest' ? 0.53 : 0.29
         q = turn(Y, pose.twist * share).multiply(turn(right, pose.lean * (name === 'neck' ? -0.72 : 0.5)))
+        if (pose.roll && name === 'spine') q.premultiply(turn(facing, pose.roll))
       } else if (name.startsWith('shoulder.')) {
         const sign = name.endsWith('.L') ? 1 : -1
         const leading = pose.lead?.support || sign === (pose.lead?.sign ?? -1)
@@ -603,6 +664,7 @@ export class Hands {
         const sweep = lead ? 1.12 * pose.accent + pose.lift : 0.34 * pose.ready - 0.21 * pose.follow
         q = turn(Y, 0.55 * (pose.sweep + pose.guardSide))
           .multiply(turn(right, -sweep - 1.18 * pose.block - 0.42 * pose.reaction - 0.28 * pose.guardHigh))
+        if (pose.hinge && !pose.hands[name.at(-1)]) q.premultiply(turn(right, -pose.hinge * 1.5))
       } else if (name.startsWith('forearm.') && !this.held(name.at(-1))) {
         const hinge = X.clone().transformDirection(bones[i]).transformDirection(transform)
         q = turn(hinge, -0.63 * pose.ready - 0.76 * pose.block - 0.3 * pose.accent + 0.24 * pose.extend)
@@ -628,18 +690,24 @@ export class Hands {
     const bones = this.#bones ??= skeleton.names.map(() => new Matrix4())
     for (let i = 0; i < bones.length; i++) bones[i].fromArray(skeleton.world, i * 16)
     const pose = work ?? this.gesture
-    if (pose) this.#gesturePose(skeleton, forward, sizes.legs, pose)
+    if (pose) this.#gesturePose(skeleton, forward, sizes.legs, pose, origin)
     if (work) {
       for (const side of SIDES) {
         const target = work.hands[side]
         if (!target || this.held(side)) continue
         const { sign, arm } = armFor(actor, side, { carry: low })
         const point = new Vector3(...target.point).multiplyScalar(sizes.legs).applyQuaternion(forward).add(origin)
-        const hand = forward.clone().multiply(turn(X, Math.PI / 2)).multiply(turn(Y, Math.PI))
+        // The target is the centre of the bundle. Place the curling fingers
+        // over the bark, then mount the pieces relative to the solved palm.
+        const clearance = target.bundle === undefined ? 0 : 0.045 * sizes.length[arm[2]] + 0.02
+        point.y += clearance
+        const hand = forward.clone().multiply(turn(X, target.pitch ?? Math.PI / 2)).multiply(turn(Y, Math.PI))
         // With a hand braced close to the shoulder, a backward pole
         // crosses the wrist axis. Keep the elbow out as the hand rises.
         const bend = work.feet ? new Vector3(sign, -0.75, -0.25) : null
-        armPose(bones, arm, sign, point, hand, forward, target.weight, 0, 0, bend)
+        const grip = armPose(bones, arm, sign, point, hand, forward, target.weight, 0, 0, bend)
+        grip.y -= clearance
+        if (this.#bundle.length && target.bundle !== undefined) this.#gather(grip, forward, sign, target.bundle)
       }
     }
     // Left first, leaving the right palm free for the subsequent brace.
@@ -675,7 +743,7 @@ export class Hands {
         middle.addScaledVector(X.clone().applyQuaternion(forward), -sign * 0.11 * scale)
         point.addScaledVector(middle, together)
       }
-      if (this.gesture) alignContact(this.gesture, slot, origin, forward, point, hand)
+      if (this.gesture) alignContact(this.gesture, slot, origin, forward, point, hand, this.walker.sparring?.position)
       if (actor.groundSlope) {
         const lateral = X.clone().applyQuaternion(forward).multiplyScalar(sign)
         const clearance = 0.34 - point.clone().sub(origin).dot(lateral)

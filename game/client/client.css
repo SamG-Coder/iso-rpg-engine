@@ -1,3 +1,42 @@
+@font-face {
+  font-family: Cinzel;
+  font-weight: 600;
+  src: url("../assets/ui/cinzel.woff2") format("woff2");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Source Sans 3";
+  font-weight: 200 900;
+  src: url("../assets/ui/source.woff2") format("woff2");
+  font-display: swap;
+}
+
+:root {
+  --display: Cinzel, Georgia, serif;
+  --text: "Source Sans 3", sans-serif;
+  --ivory: #fff1d4;
+  --gold: #f1cd86;
+  --muted: #c2b6a4;
+  --brass: #a1804e;
+  --rule: #ba945753;
+  --grain: url("../assets/ui/grain.webp");
+  --leather: var(--grain), radial-gradient(ellipse at top, #413125, #211a18 52%, #151414);
+  --rim: inset 0 0 0 3px #130f0c, inset 0 0 0 4px var(--rule), inset 0 0 23px #0009, 0 6px 20px #0008;
+  --highlight: linear-gradient(100deg, #184548, #112527);
+  --edge: clamp(8px, 2vw, 24px);
+  --bottom: max(var(--edge), env(safe-area-inset-bottom));
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--ivory);
+  outline-offset: -3px;
+}
+
 html,
 body {
   height: 100%;
@@ -25,10 +64,10 @@ body {
   height: 112px;
   border-radius: 50%;
   pointer-events: none;
-  background: radial-gradient(closest-side, rgb(20 15 11 / 55%), rgb(20 15 11 / 25%));
-  border: 1px solid #000;
+  background: radial-gradient(closest-side, #15141499, #15141455);
+  border: 1px solid var(--brass);
   box-sizing: border-box;
-  box-shadow: inset 0 0 0 2px rgb(201 178 122 / 55%);
+  box-shadow: var(--rim);
 }
 .stick i {
   position: absolute;
@@ -38,6 +77,6 @@ body {
   height: 46px;
   margin: -23px;
   border-radius: 50%;
-  background: radial-gradient(circle at 38% 32%, #f0d48c, #6d4d1c);
+  background: radial-gradient(circle at 38% 32%, var(--gold), #6d4d1c);
   box-shadow: 0 0 0 2px #120d08;
 }
