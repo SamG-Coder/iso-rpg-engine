@@ -281,9 +281,11 @@ export class Renderer {
   // Looks up what is on screen: chunks, cards and water.
   cull(camera) {
     const { culling, size } = this
-    culling.update(this.world, camera, size[0] / 2 / camera.pixelsPerMetre, size[1] / 2 / camera.pixelsPerMetre)
+    const [width, height] = size.map((pixels) => pixels / (2 * camera.pixelsPerMetre))
+    culling.update(this.world, camera, width, height)
+    const basins = this.rigid.cull(camera, width, height)
     this.device.queue.writeBuffer(this.visible, 0, culling.ids, 0, culling.total)
-    this.waterInView = culling.chunks.some(({ wet }) => wet)
+    this.waterInView = Boolean(this.world.water) && (basins || culling.chunks.some(({ wet }) => wet))
   }
 
   // The bindings of a species' card, made when it is first seen.
@@ -315,6 +317,7 @@ export class Renderer {
 
     const encoder = device.createCommandEncoder()
     this.moveActors(encoder, camera, time)
+    const cutDepth = dot(cut.position, camera.toEye) - dot(camera.focus, camera.toEye)
     this.viewData.set([
       ...[...camera.right, camera.pixelsPerMetre],
       ...[...camera.up, past.pixelsPerMetre],
@@ -328,7 +331,7 @@ export class Renderer {
       ...[...sky.horizon, sky.exposure],
       ...[...lantern.position, lantern.radius],
       ...[...lantern.colour, debugView],
-      ...[time, water, cut.feet, cut.moved ? 1 : 0],
+      ...[time, water, cutDepth, cut.moved ? 1 : 0],
       ...[...this.toScreen(camera, cut.position), cut.radius * camera.pixelsPerMetre, cut.strength],
       ...[camera.target[0], camera.target[2]].map((metres) => Math.floor(metres / CACHE_CELL) - CACHE_SIDE / 2),
       ...[softness, nearby.length],

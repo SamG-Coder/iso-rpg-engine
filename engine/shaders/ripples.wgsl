@@ -183,13 +183,22 @@ fn mirrorLight(pixel: vec2i, spot: vec3f, ripples: Ripples) -> vec3f {
 }
 
 // Light from the bed, bent at the surface and filtered by the water on its way.
-fn bedLight(pixel: vec2i, spot: vec3f, ripples: Ripples, wind: f32) -> vec3f {
+fn bedLight(pixel: vec2i, spot: vec3f, ripples: Ripples, wind: f32, basin: bool) -> vec3f {
   let direction = refract(-view.toEye, waterNormal(ripples.slope), 1.0 / REFRACTION);
   var depth = textureLoad(waterBuffer, pixel, 0).y;
   var at = pixel;
-  for (var i = 0; i < 2; i++) {
-    at = waterPixel(pixel, spot + direction * (depth / -direction.y));
-    depth = textureLoad(waterBuffer, at, 0).y;
+  if (basin) {
+    // A flat basin stores its lining at the waterline. Project just the
+    // horizontal travel of the refracted ray onto that plane.
+    let offset = direction.xz * (depth / -direction.y);
+    let lining = waterPixel(pixel, spot + vec3f(offset.x, 0.0, offset.y));
+    // A nearby pixel can belong to a different tier of the fountain.
+    if (abs(textureLoad(waterBuffer, lining, 0).y - depth) < 0.01) { at = lining; }
+  } else {
+    for (var i = 0; i < 2; i++) {
+      at = waterPixel(pixel, spot + direction * (depth / -direction.y));
+      depth = textureLoad(waterBuffer, at, 0).y;
+    }
   }
   let bed = textureLoad(bedBuffer, at, 0);
   let share = bed.rgb / max(textureLoad(lightBuffer, at, 0).rgb, vec3f(1e-5));
@@ -207,9 +216,10 @@ fn bedLight(pixel: vec2i, spot: vec3f, ripples: Ripples, wind: f32) -> vec3f {
 
 // Where the view ray of a pixel meets the water. The bed below says which water that is. Streams
 // slope a little, so the first guess is made once more from where it landed.
-fn waterPoint(pixel: vec2i) -> vec3f {
+fn waterPoint(pixel: vec2i, basin: bool) -> vec3f {
   let depth = toDepth(textureLoad(normalBuffer, pixel, 0).a);
   let bed = worldPosition(vec2f(pixel) + 0.5 + view.jitter, depth);
+  if (basin) { return bed; }
   var spot = bed;
   for (var i = 0; i < 2; i++) {
     let level = waterLevel(spot.xz);
@@ -289,11 +299,15 @@ fn withSwash(pixel: vec2i, land: vec3f) -> vec3f {
 }
 
 fn drawWater(pixel: vec2i) -> vec3f {
-  let spot = waterPoint(pixel);
   let water = textureLoad(waterBuffer, pixel, 0);
-  let wind = world.ripple * windAt(spot.xz);
+  let basin = water.w > 0.5;
+  let spot = waterPoint(pixel, basin);
+  let wind = world.ripple * windAt(spot.xz) * select(1.0, 0.8, basin);
   let ripples = ripplesAt(spot.xz, water.y, wind);
-  let reflected = min(fresnel(dot(waterNormal(ripples.slope), view.toEye)) * world.reflectivity, 1.0);
+  // Keep the physical Fresnel response on shallow tiled basins. Boosting
+  // reflections for open water can obscure the lining in the shade.
+  let reflectivity = select(world.reflectivity, min(1.0, world.reflectivity), basin);
+  let reflected = min(fresnel(dot(waterNormal(ripples.slope), view.toEye)) * reflectivity, 1.0);
 
   let flashes = GLITTER * (GLOW + (1.0 - GLOW) * sparks(spot.xz));
   var sparkle = flashes * view.sunColour * glint(spot, ripples, view.sunDirection, 2.0 * view.sunRadius)
@@ -304,7 +318,7 @@ fn drawWater(pixel: vec2i) -> vec3f {
   sparkle += flashes * view.lanternColour / (distance * distance) * (1.0 - hidden)
     * glint(spot, ripples, toLantern / distance, view.lantern.w / distance);
 
-  let below = withSunkActors(pixel, spot, ripples, bedLight(pixel, spot, ripples, wind));
+  let below = withSunkActors(pixel, spot, ripples, bedLight(pixel, spot, ripples, wind, basin));
   let whole = below * (1.0 - reflected) + mirrorLight(pixel, spot, ripples) * reflected + min(sparkle, vec3f(BRIGHTEST_GLINT));
   return withFoam(pixel, spot, whole);
 }

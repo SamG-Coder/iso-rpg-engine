@@ -11,6 +11,7 @@ import { Walker } from '../characters/walker.js'
 import { Wardrobe } from '../characters/wardrobe.js'
 import { Daylight } from '../scene/daylight.js'
 import { siteFor } from '../scene/firepits.js'
+import { behindBuilding } from '../scene/goldacre.js'
 import { START } from '../scene/map.js'
 import { Realm } from '../scene/realm.js'
 import { createCloseUp } from './closeup.js'
@@ -119,7 +120,7 @@ function createGame(engine, realm, hero, walker, input, npcs, daylight) {
     const goal = rests ? camera.snap(centre) : centre
     camera.target = look.map((glide, i) => glide.toward(goal[i], FOLLOW, seconds))
     names.update(engine)
-    const open = engine.isHidden(hero.position) ? 1 : 0
+    const open = engine.isHidden(hero.position) || behindBuilding(hero.position, camera.basis) ? 1 : 0
     engine.cut = {
       position: [...hero.position],
       radius: CUT.radius,

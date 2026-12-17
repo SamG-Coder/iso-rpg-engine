@@ -1,5 +1,6 @@
 // The design of the land, four kilometres on a side. Everything here is a formula of the position,
 // so any spot can be worked out on its own.
+import { GRADE, wallDistance } from './goldacre.js'
 import { LAYERS } from './ground.js'
 import { LANDFORMS } from './landforms.js'
 import { clamp, hash, hills, mix, noise, smooth, softMax, softMin } from './noise.js'
@@ -86,6 +87,9 @@ function landAt(x, z) {
     const ford = mix(-0.2, 0.42, smooth(-0.5, 3.5, water.stream))
     height = Math.max(height, water.level + ford - Math.max(0, road - 2.2) * 0.35)
   }
+  // One level terrace. Blend the foundations out into the existing fields.
+  const distance = wallDistance(x, z)
+  if (distance < 13) height = mix(GRADE, height, smooth(5, 13, distance))
   return { height, road, regions, water }
 }
 

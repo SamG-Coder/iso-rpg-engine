@@ -14,7 +14,7 @@ struct View {
   lantern: vec4f, // position and radius
   lanternColour: vec3f, debugView: f32,
   time: f32, water: f32, // seconds, and one of the states below
-  cutFeet: f32, cutMoved: f32, // ground height of who stands behind the cut, and whether it moves
+  cutDepth: f32, cutMoved: f32, // chest depth in metres from the focus plane, and whether the cut moves
   cut: vec4f, // a see-through circle: middle and radius in pixels, and how open it is
   cacheCorner: vec2f, // of the light cache, in whole cells
   softness: f32, // radius in pixels by which everything but the characters is blurred
@@ -48,6 +48,9 @@ fn fireLight(point: vec3f, normal: vec3f) -> vec3f {
 const WATER_NONE = 0.0; // no water on screen
 const WATER_NEW = 1.0; // water came into view, so nothing is known about it yet
 const WATER_FOLLOWED = 2.0;
+// Albedo alpha is 0 on land and 1 on leaves. Codes 1..127 of rgba8unorm
+// hold centimetres of water beneath a rigid surface, below the leaf threshold.
+const BASIN_SCALE = 100.0 / 255.0;
 
 const PI = 3.14159265;
 const DEPTH_RANGE = 512.0; // metres covered by the depth buffer, centred on the focus plane

@@ -1,6 +1,7 @@
 import { Ray, Vector3 } from 'three'
 import { HEADINGS } from '../../engine/camera.js'
 import { CHUNK, INSTANCE_FLOATS } from '../../engine/chunk.js'
+import { buildingAt } from './goldacre.js'
 import { SPECIES } from './species.js'
 
 // Match the precision of the packed instances, even when rebuilding a
@@ -77,6 +78,8 @@ export function resourceAt(world, [x, y, z], eye) {
         if (distance > radius + 0.1 || y + t * eye[1] < py - 0.15) continue
         const error = distance / radius + 0.05 * t
         if (error >= score) continue
+        // Raised courtyard planters keep the trunk beyond climbing and felling reach.
+        if (type.resource === 'tree' && buildingAt(px, pz, 0)) continue
         score = error
         best = {
           kind: type.resource, name: type.recipe.species, key: resourceKey(px, pz),
