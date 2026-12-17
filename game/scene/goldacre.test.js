@@ -13,6 +13,19 @@ import { roadDistance, ROAD_WIDTH } from './roads.js'
 
 const land = new Land(() => ({ covers: () => true, height: () => GRADE, groundHeight: () => GRADE }))
 
+function checkRoundTrip(a, b) {
+  for (const [start, goal] of [[a, b], [b, a]]) {
+    assert.equal(land.lineCost(start, goal), Infinity)
+    const path = land.findPath(start, goal)
+    assert.deepEqual(path.at(-1), goal)
+    let previous = start
+    for (const corner of path) {
+      assert.ok(Number.isFinite(land.lineCost(previous, corner)))
+      previous = corner
+    }
+  }
+}
+
 test('the cross streets connect all four gates and the two ends of the highway', () => {
   for (const sign of [-1, 1]) {
     const highway = atGoldacre(73 * sign, 0)
@@ -23,6 +36,16 @@ test('the cross streets connect all four gates and the two ends of the highway',
     }
     assert.equal(land.lineCost(FORUM, atGoldacre(73 * sign, 12)), Infinity)
     assert.equal(land.lineCost(FORUM, atGoldacre(13, 63 * sign)), Infinity)
+  }
+})
+
+test('routes between a city corner and the fields can detour through a gate', () => {
+  for (const x of [-1, 1]) {
+    for (const z of [-1, 1]) {
+      const corner = atGoldacre(66 * x, 56 * z)
+      const field = atGoldacre(69 * x, 70 * z)
+      checkRoundTrip(corner, field)
+    }
   }
 })
 
@@ -58,16 +81,7 @@ test('the walker clears the temple corners and the narrow passages between colum
 test('a click around a courtyard corner works in either direction through the 70 cm alley', () => {
   const alley = atGoldacre(-62.8, -46.7)
   const street = atGoldacre(-65.8, -49.8)
-  for (const [start, goal] of [[alley, street], [street, alley]]) {
-    assert.equal(land.lineCost(start, goal), Infinity)
-    const path = land.findPath(start, goal)
-    assert.deepEqual(path.at(-1), goal)
-    let previous = start
-    for (const corner of path) {
-      assert.ok(Number.isFinite(land.lineCost(previous, corner)))
-      previous = corner
-    }
-  }
+  checkRoundTrip(alley, street)
 })
 
 test('only trees outside the raised planters offer gathering actions', () => {

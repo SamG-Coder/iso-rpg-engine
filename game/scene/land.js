@@ -217,16 +217,23 @@ export class Land {
   #gridPath(from, goal) {
     // Some alleys are only a little wider than a walker. Align the grid
     // with the walls so a step along an alley stays inside it.
-    const inTown = wallDistance(...from) <= 0 || wallDistance(...goal) <= 0
+    const startsInside = wallDistance(...from) <= 0
+    const endsInside = wallDistance(...goal) <= 0
+    const inTown = startsInside || endsInside
     const local = inTown ? townCoordinates : worldCoordinates
     const world = inTown ? atGoldacre : worldCoordinates
     const startPoint = local(...from)
     const endPoint = local(...goal)
-    // Leave room for a detour at both ends of a long street. Keep the
-    // walker exactly on a node even when the survey shifts toward the goal.
+    // When crossing the walls, include the axes of both gate roads in the
+    // survey. A window centred between two nearby points can miss every gate.
+    const crossesWall = startsInside !== endsInside
+    const limit = crossesWall ? MIDDLE - 1 : MIDDLE / 2
     const offset = startPoint.map((p, i) => {
-      const halfway = Math.round((endPoint[i] - p) / (2 * STEP))
-      return Math.max(-MIDDLE / 2, Math.min(MIDDLE / 2, halfway))
+      const span = [p, endPoint[i]]
+      if (crossesWall) span.push(0)
+      const centre = (Math.min(...span) + Math.max(...span)) / 2
+      const shift = Math.round((centre - p) / STEP)
+      return Math.max(-limit, Math.min(limit, shift))
     })
     const centre = startPoint.map((p, i) => p + offset[i] * STEP)
     const place = (index) => world(
@@ -262,7 +269,7 @@ export class Land {
       const [i, j] = [index % SEARCH, Math.floor(index / SEARCH)]
       const height = grid.height(index)
       const here = place(index)
-      const nearWall = buildingAt(...here, BODY + STEP)
+      const nearObstacle = this.#hit(...here, BODY + STEP)
       for (let dj = -1; dj <= 1; dj++)
         for (let di = -1; di <= 1; di++) {
           if ((!di && !dj) || i + di < 0 || j + dj < 0 || i + di >= SEARCH || j + dj >= SEARCH) continue
@@ -271,8 +278,8 @@ export class Land {
           const step = di && dj ? STEP * Math.SQRT2 : STEP
           const total = cost[index] + step * grid.drag(next)
           if (total >= cost[next] || Math.abs(grid.height(next) - height) >= STEEPEST * step + 0.02) continue
-          // Two clear nodes can still straddle a narrow pier or a rotated corner.
-          if (nearWall && this.lineCost(here, place(next)) === Infinity) continue
+          // Two clear nodes can still straddle a pier, a corner or a roadside trunk.
+          if (nearObstacle && this.lineCost(here, place(next)) === Infinity) continue
           cost[next] = total
           parent[next] = index
           open.push(total + toGoal(next), next)
