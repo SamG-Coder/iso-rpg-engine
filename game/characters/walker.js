@@ -23,6 +23,7 @@ export class Walker {
   speed = 0
   turnRate = 0 // smoothed steering input for upper body follow-through
   stamina = 1
+  sleepSeconds = 0 // portion of the last update spent asleep
   exhausted = false
   work = null
   sparring = null // the partner to face, independent of travel direction
@@ -140,6 +141,9 @@ export class Walker {
       this.#animate(0)
       return
     }
+    // Count only the part past touchdown, before wrapping the sleep clip.
+    if (this.#action === 'sleep') this.sleepSeconds = seconds
+    else if (finished) this.sleepSeconds = Math.max(0, this.#elapsed - duration)
     if (finished) {
       this.#elapsed = Math.max(0, this.#elapsed - duration) % this.motions['sleep' + suffix].seconds
       this.#action = 'sleep'
@@ -178,6 +182,7 @@ export class Walker {
 
   update(seconds) {
     const { actor, land } = this
+    this.sleepSeconds = 0
     if (this.work) {
       const interrupted = this.path.length > 0 || (this.steer && Math.hypot(...this.steer) >= 0.12)
       this.#animate(seconds)

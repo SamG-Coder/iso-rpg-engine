@@ -8,8 +8,9 @@ export class Hud {
   #notice
 
   // `walker` is told about every change.
-  constructor(walker, sparring, harvest) {
+  constructor(walker, sparring, harvest, daylight) {
     this.walker = walker
+    this.daylight = daylight
     this.harvest = harvest
     this.button = document.createElement('button')
     this.button.className = 'pace'
@@ -148,7 +149,7 @@ export class Hud {
     if (action === 'put-down') label = 'Putting down'
     if (this.walker.work) label = this.walker.work.label
     let text = label
-    if (action === 'sleep') text = 'Sleeping · Wake up'
+    if (action === 'sleep') text = this.daylight.time + ' · Wake up'
     else if (!action && this.#notice) text = 'Find clear, dry ground'
     else if (!action && running && exhausted) text = 'Winded · Rest'
     if (this.prompt.textContent === text) return
