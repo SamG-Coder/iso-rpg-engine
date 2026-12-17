@@ -6,6 +6,18 @@ import { Daylight } from './daylight.js'
 
 const { motions } = JSON.parse(readFileSync(new URL('../assets/hero/parts.json', import.meta.url)))
 
+test('stationary light can settle while movement and sleep track each game minute', () => {
+  const clock = new Daylight()
+  for (let frame = 0; frame < 30 * 60 - 1; frame++) assert.equal(clock.advance(1 / 60), false)
+  assert.equal(clock.advance(1 / 60), true)
+  assert.equal(clock.time, '17:30')
+  assert.equal(clock.advance(1, 0, true), true)
+  assert.equal(clock.advance(1 / 24, 1 / 24), true)
+  assert.equal(clock.time, '17:32')
+  assert.equal(clock.advance(1), false)
+  assert.equal(clock.time, '17:33')
+})
+
 test('the sun sets, passes midnight and rises before returning to the starting light', () => {
   const clock = new Daylight()
   const start = clock.sun

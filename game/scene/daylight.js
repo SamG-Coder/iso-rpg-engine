@@ -2,18 +2,22 @@ const MINUTES = 24 * 60
 const SLEEP_RATE = 24 // game minutes per second, so a full stamina refill spans half a day
 const DAWN = 5 * 60
 const DUSK = 20.5 * 60
+const STILL_INTERVAL = 30 // game minutes, giving a stationary view time to finish tracing
 
 // Keep the original afternoon light in the creator. The clock starts on entering the world.
 export class Daylight {
   #minutes = 17 * 60
 
-  advance(seconds, asleep = 0) {
+  // Return whether to refresh the light. A stationary scene needs over 512
+  // frames of stable sunlight before the renderer can draw just actors and water.
+  advance(seconds, asleep = 0, moving = false) {
+    const previous = this.minute
     const awake = seconds - asleep
     this.#minutes = (this.#minutes + awake + asleep * SLEEP_RATE) % MINUTES
+    const interval = moving || asleep > 0 ? 1 : STILL_INTERVAL
+    return Math.floor(previous / interval) !== Math.floor(this.minute / interval)
   }
 
-  // Changing the sun resets the renderer's light history. Let it accumulate
-  // between game minutes, even on high refresh rate displays.
   get minute() {
     return Math.floor(this.#minutes + 1e-8) % MINUTES
   }

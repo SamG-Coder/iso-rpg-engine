@@ -85,8 +85,7 @@ function createGame(engine, realm, hero, walker, input, npcs, daylight) {
     walker.steer = browsing ? null : input.steer && camera.toGround(input.steer)
     guide.update(seconds, input.lead)
     walker.update(seconds)
-    daylight.advance(seconds, walker.sleepSeconds)
-    engine.sun = daylight.sun
+    if (daylight.advance(seconds, walker.sleepSeconds, walker.moving)) engine.sun = daylight.sun
     sparring.update(seconds)
     for (const npc of npcs) npc.update(seconds, hero, sparring.target === npc)
     scoreboard.update()
