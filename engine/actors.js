@@ -36,6 +36,7 @@ export class Actor {
   motion = [{ clip: 'idle', phase: 0, weight: 1 }]
   parts = [] // from ActorLayer.createPart
   sizes = undefined // from Skeleton.sizesFor, or the usual ones
+  groundSlope = null // [dy/dx, dy/dz] for poses in contact with the ground
   constructor(skeleton) {
     this.skeleton = skeleton
   }
@@ -122,6 +123,14 @@ export class ActorLayer {
       this.turn[3] = Math.cos(heading / 2)
       compose(place, 0, position, 0, this.turn, 0)
       const pose = skeleton.pose(motion, place, sizes)
+      if (actor.groundSlope) {
+        // Follow the hips down, so the whole body fits even when lying along the view axis.
+        const height = (skeleton.world[13] - position[1]) / (sizes?.legs ?? 1)
+        const low = Math.max(0, Math.min(1, (0.88 - height) / 0.36))
+        info[start + 1] -= 0.5 * low
+        info[start + 25] = 1 + low
+        info.set(actor.groundSlope, start + 26)
+      }
       wading.follow(actor, time)
       info.set(actor.soak.bands, start + 16)
       info[start + 24] = actor.soak.depth

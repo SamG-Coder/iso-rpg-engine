@@ -40,6 +40,13 @@ function createGame(engine, realm, hero, walker, input) {
   const hud = new Hud(walker)
 
   input.addEventListener('walk', ({ detail }) => guide.go(detail))
+  input.addEventListener('actions', ({ detail }) => {
+    // Keep the ground target even if the camera follows the hero while choosing.
+    const [x, , z] = engine.pick(detail.x, detail.y)
+    hud.choose(detail, () => guide.travel([x, z]))
+  })
+  input.addEventListener('back', () => hud.dismiss())
+  input.addEventListener('page', () => hud.dismiss())
   input.addEventListener('pace', () => hud.toggle())
   input.addEventListener('zoom', ({ detail }) => {
     zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, zoom * detail))
@@ -51,6 +58,7 @@ function createGame(engine, realm, hero, walker, input) {
     walker.steer = input.steer && camera.toGround(input.steer)
     guide.update(seconds, input.lead)
     walker.update(seconds)
+    hud.update()
     realm.follow([hero.position[0], hero.position[2]])
 
     camera.viewHeight = Math.exp(scale.toward(Math.log(zoom), rate, seconds, 1e-5))

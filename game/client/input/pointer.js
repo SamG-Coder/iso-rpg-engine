@@ -25,7 +25,11 @@ export function attachPointer(surface, { report, send }) {
   const release = () => (held = null)
   surface.addEventListener('pointerup', release)
   surface.addEventListener('pointercancel', release)
-  surface.addEventListener('contextmenu', (event) => event.preventDefault())
+  surface.addEventListener('contextmenu', (event) => {
+    event.preventDefault()
+    release()
+    send('actions', { ...at(event), left: event.clientX, top: event.clientY })
+  })
   surface.addEventListener(
     'wheel',
     (event) => {

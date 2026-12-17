@@ -46,6 +46,19 @@ fn posed(v: Vertex) -> Drawn {
   for (var i = 1; i < 4; i++) { m += joints[first + v.joint[i]] * (v.weight[i] / total); }
   var point = v.position;
   var normal = v.normal.xyz;
+  let tile = actors.tiles[v.actor];
+  let contact = groundContact(tile);
+  if (contact > 0.0 && look.material == f32(SKIN) && point.z > 0.082 && abs(point.y - 1.672) < 0.02) {
+    // Close the fitted lids as the head settles sideways. The upper lid
+    // travels farther. Both rims move out over the globe as they meet.
+    let across = (abs(point.x) - 0.031) / 0.015;
+    let seam = 1.669 + 0.001 * across + 0.002 * across * across;
+    let side = 1.0 - smoothstep(0.93, 1.25, abs(across));
+    let lid = 1.0 - smoothstep(0.009, 0.018, abs(point.y - seam));
+    let closed = side * lid * (1.0 - smoothstep(0.01, 0.32, m[1].y));
+    point.y = mix(point.y, seam, closed);
+    point.z += 0.0035 * closed;
+  }
   if (look.train > 0.5 && point.y > 1.20 && abs(point.x) > 0.105) {
     // The neckline and brooch stay pinned. Each side lifts and folds
     // forward or back over its own sleeve, most strongly at the binding.
@@ -64,13 +77,12 @@ fn posed(v: Vertex) -> Drawn {
     // The extra length below the knee gathers up as the legs separate.
     // Reuse the train's stride clearance, which is tracked even without a cape.
     let length = 1.0 / inverseLength;
-    let gather = min(1.0, actors.tiles[v.actor].cloak.w * 3.9) * (length - 0.38);
+    let gather = min(1.0, max(tile.cloak.w * 3.9, contact)) * (length - 0.38);
     point.y += gather * clamp((0.94 - point.y) / (length - 0.05), 0.0, 1.0);
     inverseLength = 1.0 / (length - gather);
   }
   let t = clamp((look.pin - point.y) * inverseLength, 0.0, 1.0);
   if (t > 0.0) {
-    let tile = actors.tiles[v.actor];
     // Quadratic bend from the pinned edge, before skinning. A long train
     // trails behind the body, a closed hem flares away from both thighs.
     var bend = vec2f(tile.hem.x, 0.0) + normalize(point.xz + vec2f(1e-6)) * tile.hem.y;
@@ -91,6 +103,7 @@ fn posed(v: Vertex) -> Drawn {
     } else {
       // The advancing knee pushes out the front pleats.
       bend.y += tile.hem.y * smoothstep(0.0, 0.14, point.z);
+      bend.y += contact * 0.065 * smoothstep(0.0, 0.1, point.z);
       slope = bend * (2.0 * t);
     }
     // Raise the lower edge as it swings out and tilt the shading normal.
@@ -108,6 +121,12 @@ fn posed(v: Vertex) -> Drawn {
     let down = m[1].xyz - vec3f(0.0, 1.0, 0.0);
     let free = select(0.24, 0.75, look.hair > 0.5);
     p += down * (free * t * t / inverseLength);
+  }
+  if (tile.water.y > 0.0) {
+    // Loose folds and locks spread against the same support plane in both render passes.
+    let floorY = tile.middle.y - centreHeight(tile);
+    let slope = dot(p.xz - tile.middle.xz, tile.water.zw);
+    p.y = max(p.y, floorY + 0.004) + contact * slope;
   }
   return Drawn(vec4f(), (m * vec4f(normal, 0.0)).xyz, v.colour, v.hair, p, v.position, wetnessAt(v.actor, v.position.y));
 }

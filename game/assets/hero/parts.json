@@ -137,6 +137,30 @@
     "run-female": {
       "seconds": 0.6666666666666666,
       "speed": 4.6
+    },
+    "lie-down": {
+      "seconds": 3.5,
+      "speed": 0
+    },
+    "sleep": {
+      "seconds": 4.0,
+      "speed": 0
+    },
+    "rise": {
+      "seconds": 3.0,
+      "speed": 0
+    },
+    "lie-down-female": {
+      "seconds": 3.5,
+      "speed": 0
+    },
+    "sleep-female": {
+      "seconds": 4.0,
+      "speed": 0
+    },
+    "rise-female": {
+      "seconds": 3.0,
+      "speed": 0
     }
   }
 }
