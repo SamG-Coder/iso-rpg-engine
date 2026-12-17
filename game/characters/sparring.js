@@ -4,17 +4,20 @@ import { DISTANCE } from './duet.js'
 
 const STEP = 1 / 120
 const REACH = DISTANCE + 0.18
+const MAX_HEIGHT_DIFFERENCE = 0.55
 
-// Test a small ring around the NPC, starting on the player's side.
+// Both the opening approach and pursuit need a stance within scoring range.
 function approach(walker, target) {
   const { land } = walker
   const [x, , z] = walker.actor.position
-  const [tx, , tz] = target.position
+  const [tx, ty, tz] = target.position
   const toward = Math.atan2(tx - x, tz - z)
   for (const step of [0, 1, -1, 2, -2, 3, -3, 4]) {
     const heading = toward + step * Math.PI / 4
     const goal = [tx - DISTANCE * Math.sin(heading), tz - DISTANCE * Math.cos(heading)]
-    if (!land.isFree(...goal) || land.depth(...goal) > 0.01 || !Number.isFinite(land.lineCost(goal, [tx, tz]))) continue
+    if (!land.isFree(...goal) || land.depth(...goal) > 0.01) continue
+    if (Math.abs(land.height(...goal) - ty) >= MAX_HEIGHT_DIFFERENCE) continue
+    if (!Number.isFinite(land.lineCost(goal, [tx, tz]))) continue
     const path = land.findPath([x, z], goal)
     const last = path.at(-1)
     if (last && Math.hypot(last[0] - goal[0], last[1] - goal[1]) < 0.001) return { goal, heading, path }
@@ -104,7 +107,7 @@ export class Sparring {
     const [x, y, z] = walker.actor.position
     const [tx, ty, tz] = this.target.actor.position
     const distance = Math.hypot(tx - x, tz - z)
-    this.#inRange = distance <= REACH && Math.abs(ty - y) < 0.55 &&
+    this.#inRange = distance <= REACH && Math.abs(ty - y) < MAX_HEIGHT_DIFFERENCE &&
       Number.isFinite(walker.land.lineCost([x, z], [tx, tz]))
     this.#follow(seconds, distance)
 

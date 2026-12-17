@@ -99,6 +99,15 @@ for (const rate of [10, 60, 144]) {
   })
 }
 
+test('automatic sparring finds a playable stance across a walkable slope', () => {
+  const { hero, npc, game, tick } = match()
+  hero.land.height = (x) => (x - 3) * 0.45
+  hero.actor.position[1] = hero.land.height(0)
+  assert.ok(game.start(npc))
+  for (let i = 0; i < 60 * 20 && game.target; i++) tick(1 / 60)
+  assert.match(game.result, /win/)
+})
+
 test('a feint cancels scoring and a queued replacement starts from the current pose', () => {
   const { player, tick } = ready('sword')
   player.attack(MOVES[0])
