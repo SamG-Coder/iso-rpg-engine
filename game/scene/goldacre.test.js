@@ -2,11 +2,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { viewBasis } from '../../engine/camera.js'
+import { CHUNK } from '../../engine/chunk.js'
 import { Walker } from '../characters/walker.js'
-import { atGoldacre, behindBuilding, FORUM, GRADE, wallDistance } from './goldacre.js'
+import { atGoldacre, behindBuilding, FORUM, gardens, GRADE, wallDistance } from './goldacre.js'
 import { Land } from './land.js'
 import { heightAt } from './map.js'
 import { Planter } from './planter.js'
+import { resourceAt } from './resources.js'
 import { roadDistance, ROAD_WIDTH } from './roads.js'
 
 const land = new Land(() => ({ covers: () => true, height: () => GRADE, groundHeight: () => GRADE }))
@@ -65,6 +67,24 @@ test('a click around a courtyard corner works in either direction through the 70
       assert.ok(Number.isFinite(land.lineCost(previous, corner)))
       previous = corner
     }
+  }
+})
+
+test('only trees outside the raised planters offer gathering actions', () => {
+  const { toEye } = viewBasis(1)
+  function pick({ species, x, y, z, scale }) {
+    const chunk = {
+      i: Math.floor(x / CHUNK), j: Math.floor(z / CHUNK),
+      draws: [{ species: 0, first: 0, count: 1 }],
+      instances: new Float32Array([x, y, z, scale, 0, 0, 0, 0]),
+    }
+    const world = { chunks: [chunk], species: [{ name: species }] }
+    return resourceAt(world, [x - 2 * toEye[0], GRADE, z - 2 * toEye[2]], toEye)
+  }
+  const [x, z] = atGoldacre(82, 12)
+  for (const tree of gardens) {
+    assert.equal(pick(tree), undefined)
+    assert.equal(pick({ ...tree, x, y: GRADE, z })?.kind, 'tree')
   }
 })
 
