@@ -183,13 +183,22 @@ fn mirrorLight(pixel: vec2i, spot: vec3f, ripples: Ripples) -> vec3f {
 }
 
 // Light from the bed, bent at the surface and filtered by the water on its way.
-fn bedLight(pixel: vec2i, spot: vec3f, ripples: Ripples, wind: f32) -> vec3f {
+fn bedLight(pixel: vec2i, spot: vec3f, ripples: Ripples, wind: f32, basin: bool) -> vec3f {
   let direction = refract(-view.toEye, waterNormal(ripples.slope), 1.0 / REFRACTION);
   var depth = textureLoad(waterBuffer, pixel, 0).y;
   var at = pixel;
-  for (var i = 0; i < 2; i++) {
-    at = waterPixel(pixel, spot + direction * (depth / -direction.y));
-    depth = textureLoad(waterBuffer, at, 0).y;
+  if (basin) {
+    // A flat basin stores its lining at the waterline. Project just the
+    // horizontal travel of the refracted ray onto that plane.
+    let offset = direction.xz * (depth / -direction.y);
+    let lining = waterPixel(pixel, spot + vec3f(offset.x, 0.0, offset.y));
+    // A nearby pixel can belong to a different tier of the fountain.
+    if (abs(textureLoad(waterBuffer, lining, 0).y - depth) < 0.01) { at = lining; }
+  } else {
+    for (var i = 0; i < 2; i++) {
+      at = waterPixel(pixel, spot + direction * (depth / -direction.y));
+      depth = textureLoad(waterBuffer, at, 0).y;
+    }
   }
   let bed = textureLoad(bedBuffer, at, 0);
   let share = bed.rgb / max(textureLoad(lightBuffer, at, 0).rgb, vec3f(1e-5));
@@ -309,7 +318,7 @@ fn drawWater(pixel: vec2i) -> vec3f {
   sparkle += flashes * view.lanternColour / (distance * distance) * (1.0 - hidden)
     * glint(spot, ripples, toLantern / distance, view.lantern.w / distance);
 
-  let below = withSunkActors(pixel, spot, ripples, bedLight(pixel, spot, ripples, wind));
+  let below = withSunkActors(pixel, spot, ripples, bedLight(pixel, spot, ripples, wind, basin));
   let whole = below * (1.0 - reflected) + mirrorLight(pixel, spot, ripples) * reflected + min(sparkle, vec3f(BRIGHTEST_GLINT));
   return withFoam(pixel, spot, whole);
 }
