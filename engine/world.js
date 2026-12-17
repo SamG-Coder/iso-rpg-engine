@@ -33,8 +33,8 @@ export class World {
   #isClose = false
 
   // The path tracer must forget both the old and new silhouette.
-  invalidate(position, radius) {
-    this.changes.push({ position, radius })
+  invalidate(position, radius, shadows = false) {
+    this.changes.push({ position, radius, shadows })
     this.motion++
   }
 
@@ -183,10 +183,10 @@ export class World {
     queue.writeBuffer(this.instances, slot * MAX_INSTANCES * INSTANCE_FLOATS * 4, instances)
     queue.writeBuffer(this.brickParts, slot * MAX_PARTS * PART_WORDS * 4, parts)
     this.#storeCells(chunk, slot)
-    // A fallen card may have stayed on screen for several frames while
-    // the worker rebuilt its chunk. Clear that history on replacement.
+    // Tilting moves only the card. Its shadow can extend far beyond it
+    // and changes only once the worker replaces the ray grid.
     const previous = this.chunks[slot]?.tilted
-    if (previous) this.invalidate(previous.position, previous.radius)
+    if (previous) this.invalidate(previous.position, previous.radius, true)
     this.chunks[slot] = { ...chunk, slot, tall: this.#tallPlants(chunk), heights: null, soil: null, parts: null }
   }
 
