@@ -4,7 +4,7 @@ import { RigidBatch, TRANSFORMS } from './rigid.js'
 import { dot } from './camera.js'
 import { MAX_INSTANCES, TEXELS, WINDOW_CHUNKS } from './chunk.js'
 import { Culling } from './culling.js'
-import { GPUTimer, bindGroup, computePipeline } from './gpu.js'
+import { GPUTimer, bindGroup, computePipeline, createBuffer } from './gpu.js'
 import { Drops } from './drops.js'
 import { Wading } from './wading.js'
 import { Wake } from './wake.js'
@@ -47,6 +47,20 @@ const CACHE_CELL_BYTES = 64
 const WATER = { none: 0, new: 1, followed: 2 } // keep in step with view.wgsl
 const EMPTY_QUEUE = new Uint32Array([0, 1, 1, 0]) // dispatch size, then the number of pixels
 
+// Reuse the same grid for every chunk, in terrainVertex's triangle order.
+function terrainIndices(device) {
+  const indices = new Uint16Array(CHUNK_VERTICES)
+  const stride = TEXELS + 1
+  for (let y = 0; y < TEXELS; y++) {
+    for (let x = 0; x < TEXELS; x++) {
+      const a = y * stride + x
+      const b = a + stride
+      indices.set([a, b, a + 1, a + 1, b, b + 1], (y * TEXELS + x) * 6)
+    }
+  }
+  return createBuffer(device, indices, GPUBufferUsage.INDEX)
+}
+
 const halton = (index, base) => {
   let result = 0
   for (let f = 1 / base; index > 0; index = Math.floor(index / base), f /= base) result += f * (index % base)
@@ -62,6 +76,9 @@ export class Renderer {
     this.device = device
     this.canvas = canvas
     this.world = world
+    this.phone = navigator.userAgentData?.mobile ?? Boolean(
+      window.matchMedia?.('(pointer: coarse) and (hover: none)').matches && Math.min(screen.width, screen.height) <= 600,
+    )
     this.context = canvas.getContext('webgpu')
     this.format = navigator.gpu.getPreferredCanvasFormat()
     this.context.configure({ device, format: this.format, alphaMode: 'opaque' })
@@ -80,10 +97,10 @@ export class Renderer {
     const raster = device.createShaderModule({
       code: viewCode + worldCode + terrainCode + soilCode + tileCode + gbufferCode,
     })
-    const surfacePipeline = (name, topology, buffers = []) =>
+    const surfacePipeline = (name, topology, buffers = [], vertex = name) =>
       device.createRenderPipelineAsync({
         layout: 'auto',
-        vertex: { module: raster, entryPoint: `${name}Vertex`, buffers },
+        vertex: { module: raster, entryPoint: `${vertex}Vertex`, buffers },
         fragment: {
           module: raster,
           entryPoint: `${name}Fragment`,
@@ -107,7 +124,7 @@ export class Renderer {
         fragment: { module, entryPoint, targets: [{ format }], constants },
       })
     const compiling = {
-      terrainPipeline: surfacePipeline('terrain', 'triangle-list'),
+      terrainPipeline: surfacePipeline('terrain', 'triangle-list', [], this.phone ? 'grid' : 'terrain'),
       cardPipeline: surfacePipeline('card', 'triangle-strip'),
       rigidPipeline: surfacePipeline('rigid', 'triangle-list', [VERTEX_LAYOUT, TRANSFORMS]),
       bridgePipeline: computePipeline(device, viewCode + bridgeCode),
@@ -116,7 +133,9 @@ export class Renderer {
       lightPipeline: computePipeline(device, rays + surfaceCode + radianceCode + materialCode + lightCode),
       waterPipeline: computePipeline(device, rays + surfaceCode + radianceCode + waterCode, { STOP_ABOVE: 1 }),
       filterPipelines: Promise.all(
-        FILTER_SPACINGS.map((SPACING) => computePipeline(device, viewCode + filterCode, { SPACING })),
+        FILTER_SPACINGS.map((SPACING) =>
+          computePipeline(device, viewCode + filterCode, { SPACING, PAIRED: Number(this.phone) }),
+        ),
       ),
       waves: Waves.create(device),
       wake: Wake.create(device),
@@ -133,7 +152,8 @@ export class Renderer {
   // Bindings that stay the same for the life of the world.
   createWorldBindings() {
     const { device, world } = this
-    this.actors = new ActorLayer(device, this.actorPipelines)
+    this.actors = new ActorLayer(device, this.actorPipelines, this.phone)
+    if (this.phone) this.terrainIndices = terrainIndices(device)
     this.wading = new Wading(world, this.wake, this.drops)
     const buffer = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST })
     this.viewData = new Float32Array(76 + 4 * MAX_FIRES)
@@ -429,7 +449,9 @@ export class Renderer {
     )
     dispatch(this.lightPipeline, [this.rayGroup, groups.light], ...screen)
     if (this.waterInView) dispatch(this.waterPipeline, [this.waterRayGroup, groups.water], ...screen)
-    this.filterPipelines.forEach((pipeline, i) => dispatch(pipeline, [this.filterGroups[i]], ...screen))
+    // All tap spacings divide the 8-row workgroup, including the last partial group.
+    const rows = this.phone ? Math.ceil(screen[1] / 2) : screen[1]
+    this.filterPipelines.forEach((pipeline, i) => dispatch(pipeline, [this.filterGroups[i]], screen[0], rows))
     compute.end()
   }
 
@@ -458,7 +480,12 @@ export class Renderer {
     pass.setPipeline(this.terrainPipeline)
     pass.setBindGroup(0, this.terrainGroup)
     const [left, back] = this.world.origin
-    for (const { i, j } of chunks) pass.draw(CHUNK_VERTICES, 1, 0, (j - back) * WINDOW_CHUNKS + i - left)
+    if (this.terrainIndices) pass.setIndexBuffer(this.terrainIndices, 'uint16')
+    for (const { i, j } of chunks) {
+      const chunk = (j - back) * WINDOW_CHUNKS + i - left
+      if (this.terrainIndices) pass.drawIndexed(CHUNK_VERTICES, 1, 0, 0, chunk)
+      else pass.draw(CHUNK_VERTICES, 1, 0, chunk)
+    }
     pass.end()
   }
 
