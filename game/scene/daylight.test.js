@@ -43,6 +43,21 @@ test('the sun sets, passes midnight and rises before returning to the starting l
 })
 
 for (const hz of [10, 60, 144]) {
+  test(`stationary sunlight moves gradually across midnight and sleep tracks the clock at ${hz} Hz`, () => {
+    const clock = new Daylight()
+    clock.advance(17, 17)
+    assert.equal(clock.time, '23:48')
+    const before = clock.light
+    for (let i = 0; i < 12 * hz; i++) clock.advance(1 / hz)
+    assert.equal(clock.time, '00:00')
+    const midnight = clock.sun
+    assert.ok(clock.light.azimuth < before.azimuth && clock.light.azimuth > midnight.azimuth)
+    for (let i = 0; i < hz; i++) clock.advance(1 / hz)
+    assert.deepEqual(clock.light, midnight)
+    clock.advance(20, 20)
+    assert.deepEqual(clock.light, clock.sun)
+  })
+
   test(`only time asleep accelerates, including partial frames and movement wake at ${hz} Hz`, () => {
     const clock = new Daylight()
     const actor = { position: [0, 0, 0], heading: 0 }

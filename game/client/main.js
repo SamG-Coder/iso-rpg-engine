@@ -12,7 +12,6 @@ import { Wardrobe } from '../characters/wardrobe.js'
 import { Daylight } from '../scene/daylight.js'
 import { siteFor } from '../scene/firepits.js'
 import { behindBuilding } from '../scene/goldacre.js'
-import { START } from '../scene/map.js'
 import { Realm } from '../scene/realm.js'
 import { createCloseUp } from './closeup.js'
 import { Glide, settle } from './ease.js'
@@ -23,13 +22,13 @@ import { Backpack } from './screens/backpack.js'
 import { Hud } from './screens/hud.js'
 import { Names } from './screens/names.js'
 import { Scoreboard } from './screens/scoreboard.js'
+import { chooseArea, coordinates } from './screens/starting.js'
 import { loadTraining } from './training.js'
 
 const ZOOM = { min: 11, max: 40, start: 20, rate: 16 } // metres of view height, and how fast it follows
 const DRAW_BACK = 2.6 // the same when the game begins and the camera leaves the close view
 const FOLLOW = 10 // how fast the camera follows, per second
 const CUT = { radius: 2.7, rate: 7 } // the see-through circle in metres, and how fast it opens
-const PLACE = new URLSearchParams(location.search).get('at')?.split(',').map(Number) // ?at=x,z starts there at once
 
 // The game itself: the hero walks, the world follows, and the camera keeps both in view. Returns what
 // has to be done every frame.
@@ -101,7 +100,8 @@ function createGame(engine, realm, hero, walker, input, npcs, daylight) {
     walker.steer = browsing ? null : input.steer && camera.toGround(input.steer)
     guide.update(seconds, input.lead)
     walker.update(seconds)
-    if (daylight.advance(seconds, walker.sleepSeconds, walker.moving)) engine.sun = daylight.sun
+    daylight.advance(seconds, walker.sleepSeconds, walker.moving)
+    engine.sun = { ...daylight.light, gradual: !walker.sleepSeconds }
     fires.advance(daylight.elapsed)
     if (!walker.action) fires.resting = null
     sparring.update(seconds)
@@ -131,14 +131,34 @@ function createGame(engine, realm, hero, walker, input, npcs, daylight) {
   }
 }
 
-async function start(screen) {
+async function start() {
   const canvas = document.getElementById('view')
+  const input = new Input(canvas)
+  let view = null
+  const advance = (seconds) => {
+    input.update(seconds)
+    view?.(seconds)
+  }
+  let last = performance.now()
+  requestAnimationFrame(function frame(now) {
+    advance(Math.min(0.1, (now - last) / 1000))
+    last = now
+    requestAnimationFrame(frame)
+  })
+
+  const point = coordinates(location.search)
+  const loading = document.getElementById('loading')
+  if (!point) loading.remove()
+  const area = point ? null : await chooseArea(input)
+  const place = point ?? area.at
+  const screen = area && new CreationScreen(area.title)
+  const saved = point && savedHero()
   const engine = await Engine.create(canvas)
   const daylight = new Daylight()
   engine.sun = daylight.sun
   const realm = new Realm(engine)
-  const place = PLACE ?? START
-  const look = screen?.look ?? { ...DEFAULT_LOOK, ...savedHero().look }
+  const look = screen?.look ?? { ...DEFAULT_LOOK, ...saved.look }
+  if (point) loading.textContent = 'Preparing terrain and hero'
   const [person, equipment, goods] = await Promise.all([
     loadCharacter(look), loadModel(props), loadModel(woodland), realm.prepare(place),
   ])
@@ -149,11 +169,11 @@ async function start(screen) {
   hero.rig = new Hands(walker, engine.renderer.actors, meshes)
   for (const prop of Object.values(PROPS)) hero.rig.inventory.add(prop)
   const wardrobe = new Wardrobe(engine, walker, look)
-  const input = new Input(canvas)
-  let view = null // what is done every frame, once there is something to see
 
   const stand = () => {
-    const [x, z] = realm.land.nearestFree(...place) ?? place
+    const spot = realm.land.nearestFree(...place)
+    if (!spot) throw Error('No free ground near this location')
+    const [x, z] = spot
     hero.position = [x, realm.land.height(x, z), z]
   }
 
@@ -166,23 +186,16 @@ async function start(screen) {
     screen.open()
   }
 
-  const advance = (seconds) => {
-    input.update(seconds)
-    view?.(seconds)
+  const report = (share) => {
+    if (screen) screen.report(share)
+    else loading.textContent = `Loading world · ${Math.round(share * 100)}%`
   }
-  let last = performance.now()
-  requestAnimationFrame(function frame(now) {
-    advance(Math.min(0.1, (now - last) / 1000))
-    last = now
-    requestAnimationFrame(frame)
-  })
-
-  await realm.enter(place, (share) => screen?.report(share), screen && openScreen)
+  await realm.enter(place, report, screen && openScreen)
   if (screen) {
     hero.name = (await screen.finished).name
     document.title = `${hero.name} · Isometric RPG`
   } else {
-    hero.name = savedHero().name
+    hero.name = saved.name
     stand()
     Object.assign(engine.camera, { target: [...hero.position], viewHeight: ZOOM.start })
   }
@@ -199,11 +212,18 @@ async function start(screen) {
     )
   }
   view = createGame(engine, realm, hero, walker, input, npcs, daylight)
+  loading.remove()
   Object.assign(window, { engine, hero, walker, land: realm.land, realm, advance, wardrobe }) // for the console
 }
 
-const screen = PLACE ? null : new CreationScreen()
-start(screen).catch((error) => {
+start().catch((error) => {
   console.error(error)
-  screen?.fail(error.message)
+  const message = document.createElement('main')
+  message.className = 'starting'
+  message.role = 'alert'
+  const retry = document.createElement('a')
+  retry.href = location.pathname
+  retry.textContent = 'Choose a starting area'
+  message.append(error.message, retry)
+  document.body.replaceChildren(message)
 })

@@ -1,5 +1,5 @@
 // Grows TreeGen recipes off the main thread and hands back plain typed arrays.
-import { createTree, createGrassTile, groundSettings, generateGroundMaps } from 'threejs-tree-gen'
+import { createTree, createMeshLOD, createGrassTile, groundSettings, generateGroundMaps } from 'threejs-tree-gen'
 import { cardFrame } from '../engine/cardframe.js'
 import { makeMips } from '../engine/mips.js'
 import { meshBounds, voxelize } from '../engine/voxelize.js'
@@ -30,13 +30,62 @@ function part(geometry, leaf, maps = {}) {
   }
 }
 
+// Share the smaller levels of the capture maps. Only one tree needs these
+// textures on the GPU, while the hero is working on it.
+function smaller(map, limit) {
+  const skip = Math.ceil(Math.log2(Math.max(map.width, map.height) / limit))
+  if (skip <= 0) return map
+  return {
+    width: Math.max(1, map.width >> skip), height: Math.max(1, map.height >> skip),
+    data: map.mips[skip - 1], mips: map.mips.slice(skip),
+  }
+}
+
+// TreeGen preserves branch attachments and leaf weights when reducing
+// the mesh. Pack the retained vertices for tree.js here in the worker.
+function movingPart({ attributes, index }, material) {
+  const { position, normal, color, uv, wind } = attributes
+  const vertices = new Float32Array(position.count * 8)
+  const bytes = new Uint8Array(vertices.buffer)
+  for (let i = 0; i < position.count; i++) {
+    const at = i * 8
+    for (let j = 0; j < 3; j++) {
+      vertices[at + j] = position.array[i * 3 + j]
+      bytes[at * 4 + 12 + j] = Math.round(127 * normal.array[i * 3 + j])
+      bytes[at * 4 + 24 + j] = Math.round(255 * Math.min(1, color.array[i * 3 + j]))
+    }
+    vertices[at + 4] = uv.array[i * 2]
+    vertices[at + 5] = uv.array[i * 2 + 1]
+    bytes[at * 4 + 27] = material.leaf ? 255 : 0
+    if (wind) bytes.set(wind.array.subarray(i * 4, i * 4 + 4), at * 4 + 28)
+  }
+  // WebGPU buffer writes must cover whole words, even for an odd triangle count.
+  const indices = index.array.byteLength % 4 ? Uint32Array.from(index.array) : index.array
+  return {
+    vertices, index: indices, leaf: material.leaf,
+    albedo: smaller(material.albedo, 512),
+    normal: smaller(material.normal, 256),
+    orm: smaller(material.orm, 128),
+  }
+}
+
 const jobs = {
-  plant(recipe) {
+  plant(recipe, animated) {
     const tree = createTree(recipe)
     const scenery = tree.parameters.asset === 'nature'
-    return tree.children
+    const parts = tree.children
       .filter((mesh) => mesh.geometry.index.count)
       .map((mesh) => part(mesh.geometry, mesh.name === 'leaf' && !scenery, tree.maps[mesh.name]))
+    if (animated) {
+      const reduced = createMeshLOD(tree, 0.14)
+      for (const mesh of reduced.children) {
+        if (!mesh.geometry.index.count) continue
+        const source = parts.find((part) => part.leaf === (mesh.name === 'leaf'))
+        source.moving = movingPart(mesh.geometry, source)
+      }
+      reduced.dispose()
+    }
+    return parts
   },
   grass(recipe) {
     const blades = createGrassTile(recipe, 64).children.find((mesh) => mesh.name === 'Grass')
@@ -63,9 +112,9 @@ function roundTile(tile, radius) {
   return { ...tile, index: index.filter((_, i) => kept[index[i - (i % 3)]]) }
 }
 
-function buildModel({ kind, recipe }) {
+function buildModel({ kind, recipe, animated }) {
   const { light, ...form } = recipe
-  const parts = jobs[kind](form)
+  const parts = jobs[kind](form, animated)
   return {
     parts,
     frame: cardFrame(parts),

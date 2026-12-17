@@ -131,6 +131,13 @@ function brickTurn({ x, y, z, scale, heading }, { min, voxel }) {
   }
 }
 
+// A moving tree can cross any number of cells. Trace its entire brick
+// separately until the worker replaces the standing one.
+export function wholeBrick(item, brick) {
+  const high = brick.size.map((size) => size - 1)
+  return packParts([{ ...brickTurn(item, brick), brick, low: [0, 0, 0], high }])
+}
+
 function packParts(parts) {
   const floats = new Float32Array(parts.length * PART_WORDS)
   const words = new Uint32Array(floats.buffer)

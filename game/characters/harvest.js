@@ -253,7 +253,7 @@ export class Harvest {
       const piles = this.fallen.sites(source, plan, false, this.walker.land)
       if (!piles.length) return
       let landed = false
-      const motion = climb((angle) => world.tilt(source.chunk, source.index, angle, plan.heading + Math.PI / 2))
+      const motion = climb((pose) => world.tilt(source.chunk, source.index, plan.heading + Math.PI / 2, pose))
       return {
         ...motion,
         sample: (pose, t, walker) => {
@@ -295,8 +295,10 @@ export class Harvest {
       const sites = logs ? null : this.fallen.sites(source, plan, true, this.walker.land, canCut)
       if (!logs && !sites.length) return
       const logCentre = logs ? source.pieces.at(-1).y - this.walker.land.height(...plan.goal) : 0
-      const motion = chop(slot, logs, (shake, fall) => {
-        if (!logs) world.tilt(source.chunk, source.index, shake + fall * Math.PI / 2, plan.heading)
+      const scale = this.walker.actor.sizes?.legs ?? 1
+      const cut = this.walker.land.height(...plan.goal) - (source.base ?? 0) + TREE_HEIGHT * scale
+      const motion = chop(slot, logs, (pose) => {
+        world.tilt(source.chunk, source.index, plan.heading, pose && { ...pose, cut, radius: source.radius })
       }, logCentre)
       return {
         ...motion,

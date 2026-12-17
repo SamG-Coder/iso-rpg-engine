@@ -8,8 +8,14 @@ export const DRY = -1000 // the water level where there is none
 export const SHORE = 24 // metres from the water at which its level still matters
 const REACH = 420 // metres around a stream that its valley may shape
 
+// The original woodland demo's lake, moved beside the highway east of the garden.
+export const FOREST_LAKE = {
+  title: 'Forest Lake', x: -480, z: 132, level: 9.5, radius: 10, stretch: 4 / 3, turn: -Math.PI / 4,
+}
+
 // Uneven ovals: middle, surface height, size, how long they are and which way they point.
 export const LAKES = [
+  FOREST_LAKE,
   { title: 'Cloudmirror Tarn', x: -270, z: -1560, level: 33, radius: 62, stretch: 1.9, turn: 1.2 },
   { title: 'Stillmere', x: -640, z: 60, level: 8, radius: 66, stretch: 1.5, turn: 0.5 },
   { title: 'Black Eye', x: -1130, z: -1080, level: 29, radius: 27, stretch: 1.2, turn: 1 },
@@ -114,6 +120,14 @@ function lakeEdge({ x, z, radius, stretch, turn }, px, pz) {
   return (far - radius) * mix(1, stretch, 0.4)
 }
 
+// Keep the old rippled outline in its original local coordinates.
+function forestEdge(x, z) {
+  const u = (x - FOREST_LAKE.x - 3) * 1.1
+  const v = (z - FOREST_LAKE.z + 21) * 1.1
+  const ripple = Math.sin(u * 0.31 + Math.sin(v * 0.17) * 1.7) + Math.sin(v * 0.37 - u * 0.13 + 2)
+  return lakeEdge(FOREST_LAKE, x, z) + 0.55 * ripple
+}
+
 // How high the land may rise near water, relative to its surface. Shores start flat and steepen
 // with distance, which cuts valleys wherever a stream meets high ground.
 const beach = (edge, gentle, deepest) =>
@@ -146,7 +160,7 @@ export function waterAt(x, z) {
     meet(edge, level, beach(edge, 0.42, -0.32 * Math.sqrt(width)))
   }
   for (const lake of LAKES) {
-    const edge = lakeEdge(lake, x, z) + wobble * Math.min(1, lake.radius / 30)
+    const edge = lake === FOREST_LAKE ? forestEdge(x, z) : lakeEdge(lake, x, z) + wobble * Math.min(1, lake.radius / 30)
     if (edge < REACH) meet(edge, lake.level, beach(edge, 0.34, -2.1))
   }
   const south = southernShore(x) - z + wobble * 3

@@ -1,5 +1,5 @@
 // The view while a hero is created. It is the world and the camera of the game, only nearer: the hero
-// stands in the garden where the game begins and can be turned around.
+// stands at the chosen starting place and can be turned around.
 import { settle } from './ease.js'
 
 const WHOLE = { metres: 4.3, height: 0.95 } // shown from top to bottom, and what is in the middle

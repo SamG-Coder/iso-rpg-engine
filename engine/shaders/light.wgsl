@@ -66,29 +66,29 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (!onScreen(pixel)) { return; }
   if (textureLoad(depthBuffer, pixel, 0) >= 1.0) {
     textureStore(lightOut, pixel, vec4f(0.0));
-    textureStore(albedoOut, pixel, vec4f(1.0));
+    textureStore(albedoOut, pixel, vec4f(1.0, 1.0, 1.0, 0.0));
     textureStore(irradianceOut, pixel, vec4f(0.0));
     textureStore(carriedOut, pixel, vec4f(0.0));
     return;
   }
   let source = previousPixel(pixel);
   var history = vec4f(0.0);
-  var albedo = vec3f(0.0);
+  var albedo = vec4f(0.0);
   var carried = vec4f(0.0);
   if (onScreen(source) && isZooming()) {
     let place = previousPlace(pixel);
     history = between(previousLight, place);
-    albedo = between(previousAlbedo, place).rgb;
+    albedo = between(previousAlbedo, place);
     carried = between(previousCarried, place);
   } else if (onScreen(source)) {
     history = textureLoad(previousLight, source, 0);
-    albedo = textureLoad(previousAlbedo, source, 0).rgb;
+    albedo = textureLoad(previousAlbedo, source, 0);
     carried = textureLoad(previousCarried, source, 0);
   }
   if (isFinished(history.a, pixel)) {
     textureStore(lightOut, pixel, history);
-    textureStore(albedoOut, pixel, vec4f(albedo, 1.0));
-    textureStore(irradianceOut, pixel, vec4f(history.rgb / max(albedo, vec3f(0.01)), history.a));
+    textureStore(albedoOut, pixel, albedo);
+    textureStore(irradianceOut, pixel, vec4f(history.rgb / max(albedo.rgb, vec3f(0.01)), history.a));
     textureStore(carriedOut, pixel, carried);
     return;
   }
@@ -131,9 +131,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
   let count = past + 1.0;
   light = mix(history.rgb, light, 1.0 / count);
-  albedo = mix(albedo, surface.albedo, 1.0 / count);
+  // Accumulate coverage alongside colour so tiny leaf edges don't flicker with the jitter.
+  let leaf = select(0.0, 1.0, textureLoad(albedoBuffer, pixel, 0).a > 0.9);
+  albedo = mix(albedo, vec4f(surface.albedo, leaf), 1.0 / count);
   textureStore(lightOut, pixel, vec4f(light, count));
-  textureStore(albedoOut, pixel, fairHalf(vec4f(albedo, 1.0)));
-  textureStore(irradianceOut, pixel, vec4f(light / max(albedo, vec3f(0.01)), count));
+  textureStore(albedoOut, pixel, fairHalf(albedo));
+  textureStore(irradianceOut, pixel, vec4f(light / max(albedo.rgb, vec3f(0.01)), count));
   textureStore(carriedOut, pixel, fairHalf(carried));
 }

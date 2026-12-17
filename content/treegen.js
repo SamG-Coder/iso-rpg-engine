@@ -36,7 +36,7 @@ function dispatch() {
   worker.postMessage(job)
 }
 
-export const growTree = (recipe) => run({ kind: 'plant', recipe: { ...MAX_DETAIL, ...recipe } })
+export const growTree = (recipe) => run({ kind: 'plant', animated: true, recipe: { ...MAX_DETAIL, ...recipe } })
 export const growPlant = (recipe) => run({ kind: 'plant', recipe: { detail: 'closeup', resolution: 1024, ...recipe } })
 export const growGrass = (recipe) => run({ kind: 'grass', recipe: { quality: 'high', size: 3, ...recipe } })
 export const makeGround = (recipe) => run({ kind: 'ground', recipe, size: 1024 })

@@ -8,6 +8,7 @@
 
 import { FORUM } from './goldacre.js'
 import { noise, smooth } from './noise.js'
+import { FOREST_LAKE } from './water.js'
 
 // One of great size, set up the screen from the middle so that it does not hide the hero.
 const giant = (species, scale, behind = 8) => ({ species, count: 1, behind, scale: [scale, scale], ring: true })
@@ -35,6 +36,17 @@ export const PLACES = {
       clump('cornflower', 8, [2.7, -0.5], 0.8, [0.6, 0.85]),
       clump('poppy', 6, [-2.1, -1.1], 0.9, [0.5, 0.7]),
       clump('hazel', 1, [-3.4, -0.35], 0, [0.65, 0.65]),
+    ],
+  },
+  forest: {
+    title: FOREST_LAKE.title,
+    at: [FOREST_LAKE.x + 8, FOREST_LAKE.z + 8],
+    features: [
+      clump('boulder', 1, [-4, 0], 0, [0.9, 0.9]),
+      clump('ladyfern', 4, [-3.5, 0.2], 0.6, [0.7, 1.1]),
+      clump('hazel', 1, [4, -1], 0, [0.8, 0.8]),
+      clump('birch', 3, [-14, 17], 4, [0.8, 1]),
+      clump('oak', 1, [5, 25], 0, [1, 1]),
     ],
   },
   shore: {

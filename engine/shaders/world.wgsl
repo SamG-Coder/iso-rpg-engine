@@ -25,7 +25,7 @@ fn windowEdge(p: vec2f) -> f32 {
 
 struct Instance {
   position: vec3f, scale: f32,
-  heading: f32, species: f32, tint: f32, tilt: f32,
+  heading: f32, species: f32, tint: f32, pad: f32,
 }
 
 struct Species {

@@ -114,18 +114,8 @@ fn cardVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index
   let corner = mix(species.rect.xy, species.rect.zw, side) * item.scale;
   var point = item.position + view.right * corner.x + view.up * corner.y;
   var height = dot(item.position - view.focus, view.toEye);
-  if (item.tilt != 0.0) {
-    let h = corner.y / view.up.y;
-    // Rotate the card width as well as its centre line. Otherwise the
-    // whole crown collapses into one scanline in a side-on fall.
-    let axis = vec3f(view.tiltDirection.x, 0.0, view.tiltDirection.y);
-    let across = corner.x * dot(axis, view.right);
-    let shift = h * sin(item.tilt) + across * (cos(item.tilt) - 1.0);
-    let drop = h * (cos(item.tilt) - 1.0) - across * sin(item.tilt);
-    let delta = axis * shift + vec3f(0.0, drop, 0.0);
-    point += delta;
-    height += dot(delta, view.toEye);
-  }
+  // Collapse the four corners of the instance drawn as a live mesh.
+  if (id + 1u == u32(view.tree.x)) { point = item.position; }
 
   if (species.followsGround > 0.5) {
     // Shear low plants along the slope. Valid because they hug the ground plane.
@@ -201,7 +191,9 @@ fn cardFragment(in: Card) -> CardPixel {
   let n = vec2f(dot(place, surface.normalX), dot(place, surface.normalY));
   let normal = normalize(view.right * n.x + view.up * n.y + view.toEye * sqrt(max(1.0 - dot(n, n), 4e-4)));
   let colour = mix(surface.dark, surface.bright, seen.blend) * sqrt(mix(vec3f(1.0), in.tint, surface.leaf));
-  return CardPixel(vec4f(colour, surface.leaf), vec4f(normal, height), toDepth(height));
+  // Reserve full alpha for leaves that need wind in the presentation pass.
+  let mask = surface.leaf * select(1.0, 0.75, in.grass > 0.5);
+  return CardPixel(vec4f(colour, mask), vec4f(normal, height), toDepth(height));
 }
 
 struct Rigid {

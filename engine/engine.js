@@ -12,6 +12,7 @@ import { World } from './world.js'
 
 const STILL_FRAMES = 256 // samples after which a pixel rests. Keep in step with view.wgsl
 const MOVING_FRAMES = 12 // history kept while the light changes
+const DAYLIGHT_FRAMES = 96 // keep settled pixels above the denoising threshold in present.wgsl
 
 const CUT_FRAMES = 14 // frames a see-through circle counts as moving after it stopped
 const CHEST = 0.9 // metres above the feet
@@ -30,7 +31,8 @@ export class Engine {
   marker = null // { position: [x, z], radius, strength }: a ring on the ground, in metres
   softness = 0 // how far everything but the characters is blurred, as a share of the image height
   debugView = 0
-  #lighting = ''
+  #sun = ''
+  #lamp = ''
   #picture = ''
   #cutPlace = ''
   #sinceLight = 0
@@ -62,7 +64,8 @@ export class Engine {
   async addSpecies(name, { parts, frame, brick }, { followsGround = false, closeDensity } = {}) {
     const densities = closeDensity ? [TEXELS_PER_METRE, closeDensity] : [TEXELS_PER_METRE]
     const [card, closeCard] = await this.baker.bake(parts, frame, densities)
-    return this.world.addSpecies(name, { card, closeCard, brick, followsGround })
+    const moving = parts.map((part) => part.moving).filter(Boolean)
+    return this.world.addSpecies(name, { card, closeCard, brick, followsGround, moving })
   }
 
   // Each part pairs a mesh with its tint, material and optional hair or drape settings.
@@ -86,8 +89,8 @@ export class Engine {
     actor.parts = next
   }
 
-  // Draws one frame. Returns false once the image is finished. From then on only water and
-  // characters move, which costs next to nothing. Without either, nothing is drawn at all.
+  // Returns false once lighting is finished. Water, foliage and characters
+  // keep moving in the presentation pass.
   render(time = performance.now() / 1000) {
     const { canvas, camera, renderer } = this
     const scale = window.devicePixelRatio
@@ -101,7 +104,7 @@ export class Engine {
     if (shadowsChanged) this.#sinceLight = 0
     const finished = this.#samples > STILL_FRAMES
     const frame = JSON.stringify([view.shift, this.marker, this.softness])
-    if (finished && !renderer.waterInView && !renderer.actors.actors.length &&
+    if (finished && !renderer.waterInView && !renderer.leavesInView && !renderer.actors.actors.length &&
         !this.fires.some((fire) => fire.strength) && frame === this.#frame) return false
     this.#frame = frame
 
@@ -143,22 +146,29 @@ export class Engine {
   }
 
   #trackChanges(view, width) {
-    const lighting = JSON.stringify([this.sun, this.lantern])
+    const sun = JSON.stringify([this.sun.elevation, this.sun.azimuth])
+    const lamp = JSON.stringify(this.lantern)
     const cut = JSON.stringify(this.cut?.strength ? this.cut : null)
     const picture = JSON.stringify([
       { ...view, shift: null, target: null },
       width,
       this.debugView,
-      lighting,
+      sun,
+      lamp,
       cut,
       this.world.version,
       this.world.motion,
     ])
     this.#sinceCut = cut === this.#cutPlace ? this.#sinceCut + 1 : 0
     this.#cutPlace = cut
-    this.#sinceLight = lighting === this.#lighting ? this.#sinceLight + 1 : 0
+    // Gradual solar motion needs new rays, but restarting the wide spatial
+    // filter at each clock tick makes the entire landscape pulse out of focus.
+    if (lamp !== this.#lamp) this.#sinceLight = 0
+    else if (sun === this.#sun) this.#sinceLight++
+    else this.#sinceLight = this.sun.gradual ? Math.min(this.#sinceLight + 1, 2 * DAYLIGHT_FRAMES) : 0
     this.#sincePicture = picture === this.#picture ? this.#sincePicture + 1 : 0
-    this.#lighting = lighting
+    this.#sun = sun
+    this.#lamp = lamp
     this.#picture = picture
   }
 

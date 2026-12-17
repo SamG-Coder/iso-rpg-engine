@@ -11,14 +11,6 @@
 @group(0) @binding(8) var<storage, read> brickParts: array<BrickPart>;
 @group(0) @binding(10) var<storage, read> directories: array<u32>; // what each block of a brick holds
 
-// The piece of one plant's voxel brick that lies inside one grid cell.
-struct BrickPart {
-  corner: vec3f, cosine: f32, // the turn is scaled, so it converts metres to voxels
-  sine: f32, voxelMetres: f32,
-  low: u32, // occupied bounds in blocks, 3 x 5 bits. Then the start of the directory
-  high: u32, // the upper bounds. Then the width and height of the brick in blocks, 5 bits each
-}
-
 // Rays carry only what finds the surface again. `matterAt` works out the rest for the last hit.
 struct Hit {
   distance: f32, // negative on a miss
@@ -33,6 +25,7 @@ struct Matter {
 
 const MISS = Hit(-1.0, 0u, 0u);
 const GROUND = 0xffffffffu; // as a source
+const MOVING_TREE = 0x02000000u; // brick index outside the grid
 const FAR = 400.0;
 const SOLID = 217u; // opacity of 255 above which a voxel counts as a surface
 override STOP_ABOVE = false; // pays off in small shaders only, the light pass gets slower
@@ -149,15 +142,38 @@ fn matterAt(hit: Hit, p: vec3f) -> Matter {
   let texel = unpack4xU8(hit.texel);
   let colour = vec3f(texel.rgb) / 255.0;
   if (texel.a <= SOLID) { return Matter(colour * colour, vec3f(0.0)); }
-  let part = brickParts[hit.source >> 6u];
+  let index = hit.source >> 6u;
+  var part = view.treeBrick;
+  if (index != MOVING_TREE) { part = brickParts[index]; }
   let n = 1.0 - vec3f((vec3u(hit.source) >> vec3u(0u, 2u, 4u)) & vec3u(3u)); // against the ray
   let turn = vec2f(part.cosine, part.sine) * part.voxelMetres;
-  return Matter(colour * colour, vec3f(turn.x * n.x + turn.y * n.z, n.y, turn.x * n.z - turn.y * n.x));
+  var normal = vec3f(turn.x * n.x + turn.y * n.z, n.y, turn.x * n.z - turn.y * n.x);
+  if (index == MOVING_TREE) { normal = leanTree(normal, view.tiltDirection, view.tree.z + view.tree.y); }
+  return Matter(colour * colour, normal);
 }
 
 // Steps through the flat grid. Everything inside a cell is tested before moving on, so the
 // first cell with a hit ends the ray. With `anyHit` the first blocker found ends it.
 fn traceRay(origin: vec3f, along: vec3f, limit: f32, anyHit: bool) -> Hit {
+  // Transform the ray back into the standing tree's frame. Its crown can
+  // now shadow cells well outside its original footprint.
+  var treeHit = MISS;
+  if (view.tree.x > 0.0) {
+    let pivot = view.root.xyz + hinge(view.tree.z);
+    let angle = -view.tree.z - view.tree.y;
+    let start = view.root.xyz + hinge(0.0) + leanTree(origin - pivot, view.tiltDirection, angle);
+    let ray = leanTree(along, view.tiltDirection, angle);
+    var near = 0.0;
+    var far = limit;
+    if (view.tree.z > 0.0) {
+      // Only the wood above the cut follows the rotating frame.
+      let plane = (view.root.y + view.trunk.x - start.y) / select(ray.y, 1e-6, abs(ray.y) < 1e-6);
+      if (ray.y < 0.0) { far = min(far, plane); }
+      else { near = max(near, plane); }
+    }
+    treeHit = traceBrick(MOVING_TREE, view.treeBrick, start, ray, near, far);
+    if (anyHit && treeHit.distance >= 0.0) { return treeHit; }
+  }
   let direction = select(along, vec3f(1e-5), abs(along) < vec3f(1e-5));
   let p = origin.xz / CELL;
   let low = vec2i(world.corner / CELL);
@@ -166,7 +182,8 @@ fn traceRay(origin: vec3f, along: vec3f, limit: f32, anyHit: bool) -> Hit {
   let delta = abs(CELL / direction.xz);
   var next = (vec2f(cell) + vec2f(direction.xz > vec2f(0.0)) - p) * CELL / direction.xz;
   // Distance at which a climbing ray clears the tallest tree.
-  let clear = select(limit, min(limit, (world.top - origin.y) / direction.y), direction.y > 0.0);
+  let end = select(limit, treeHit.distance, treeHit.distance >= 0.0);
+  let clear = select(end, min(end, (world.top - origin.y) / direction.y), direction.y > 0.0);
   // A ray that climbs faster than the steepest slope leaves the ground for good.
   let mayDescend = direction.y < world.steepest * length(direction.xz);
   var t = 0.0;
@@ -197,7 +214,16 @@ fn traceRay(origin: vec3f, along: vec3f, limit: f32, anyHit: bool) -> Hit {
         let part = brickParts[index];
         // The tallest come first. Once the ray passes over one, it passes over the rest.
         if (STOP_ABOVE && lowest > part.corner.y + f32(unpackBlocks(part.high).y) * part.voxelMetres) { break; }
-        let found = traceBrick(index, part, origin, direction, t, nearest);
+        var near = t;
+        var far = nearest;
+        if (view.tree.x > 0.0 && all(abs(part.corner - view.treeBrick.corner) < vec3f(0.001))) {
+          if (view.tree.z <= 0.0) { continue; }
+          // Keep just the stump in the standing tree's grid cells.
+          let plane = (view.root.y + view.trunk.x - origin.y) / direction.y;
+          if (direction.y < 0.0) { near = max(near, plane); }
+          else { far = min(far, plane); }
+        }
+        let found = traceBrick(index, part, origin, direction, near, far);
         if (found.distance >= 0.0) {
           if (anyHit) { return found; }
           hit = found;
@@ -211,7 +237,7 @@ fn traceRay(origin: vec3f, along: vec3f, limit: f32, anyHit: bool) -> Hit {
     cell += select(vec2i(0, forward.y), vec2i(forward.x, 0), alongX);
     next += select(vec2f(0.0, delta.y), vec2f(delta.x, 0.0), alongX);
   }
-  return MISS;
+  return treeHit;
 }
 
 fn visibility(origin: vec3f, direction: vec3f, limit: f32) -> f32 {

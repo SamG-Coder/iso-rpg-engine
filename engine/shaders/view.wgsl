@@ -1,5 +1,13 @@
 // Shared by every frame pass: the view, the sky and small maths helpers.
 
+// Bounds of a voxel brick, shared by the grid and the moving tree.
+struct BrickPart {
+  corner: vec3f, cosine: f32, // scaled to convert metres to voxels
+  sine: f32, voxelMetres: f32,
+  low: u32, // occupied bounds in blocks, 3 x 5 bits. Then the start of the directory
+  high: u32, // upper bounds, then width and height in blocks, 5 bits each
+}
+
 struct View {
   right: vec3f, pixelsPerMetre: f32,
   up: vec3f, previousPixelsPerMetre: f32,
@@ -24,7 +32,33 @@ struct View {
   tiltDirection: vec2f,
   wake: vec4f, // the grid of wake.wgsl: its corner and width in metres, and whether anything is on it
   changed: vec4f, // bounds of moving world objects in pixels
+  tree: vec4f, // instance id plus one, shake, fall and crown bend in radians
+  root: vec4f, // base of the trunk and total height
+  treeBrick: BrickPart,
+  trunk: vec2f, // cut height above the roots, radius
   fires: array<vec4f, 8>, // centre and strength, MAX_FIRES in sizes.js
+}
+
+// Rotate in the vertical plane through the trunk and the direction of fall.
+fn leanTree(p: vec3f, direction: vec2f, angle: f32) -> vec3f {
+  let along = dot(p.xz, direction);
+  let shift = p.y * sin(angle) + along * (cos(angle) - 1.0);
+  return vec3f(p.x + direction.x * shift, p.y * cos(angle) - along * sin(angle), p.z + direction.y * shift);
+}
+
+fn hinge(fall: f32) -> vec3f {
+  let slide = smoothstep(1.2, 1.57, fall);
+  let along = view.tiltDirection * (view.trunk.y * 2.0 * slide);
+  return vec3f(along.x, mix(view.trunk.x, view.trunk.y, slide), along.y);
+}
+
+// A travelling gust with a shorter crosswind. Anchor both to the same
+// world coordinates at every camera heading.
+fn breeze(p: vec3f) -> vec3f {
+  let phase = dot(p.xz, vec2f(0.81, 0.59)) - view.time * 2.2;
+  let gust = sin(phase * 0.63 + p.y * 0.47) + 0.46 * sin(phase * 1.41 - p.z);
+  let eddy = sin(phase * 2.9 + p.y * 4.0 + 2.0 * p.x);
+  return vec3f(0.022, 0.004, 0.013) * gust + vec3f(-0.006, 0.009, 0.008) * eddy;
 }
 
 // Local light is added after temporal filtering so the flame can flicker
@@ -48,7 +82,8 @@ fn fireLight(point: vec3f, normal: vec3f) -> vec3f {
 const WATER_NONE = 0.0; // no water on screen
 const WATER_NEW = 1.0; // water came into view, so nothing is known about it yet
 const WATER_FOLLOWED = 2.0;
-// Albedo alpha is 0 on land and 1 on leaves. Codes 1..127 of rgba8unorm
+// Albedo alpha is 0 on land, 1 on leaves and 0.75 on grass and live mesh foliage.
+// Codes 1..127 of rgba8unorm
 // hold centimetres of water beneath a rigid surface, below the leaf threshold.
 const BASIN_SCALE = 100.0 / 255.0;
 
