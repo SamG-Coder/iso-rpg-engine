@@ -9,7 +9,6 @@ import props from '../assets/props/props.glb?url'
 import woodland from '../assets/props/woodland.glb?url'
 import { Walker } from '../characters/walker.js'
 import { Wardrobe } from '../characters/wardrobe.js'
-import { Daylight } from '../scene/daylight.js'
 import { siteFor } from '../scene/firepits.js'
 import { behindBuilding } from '../scene/goldacre.js'
 import { Realm } from '../scene/realm.js'
@@ -32,8 +31,9 @@ const CUT = { radius: 2.7, rate: 7 } // the see-through circle in metres, and ho
 
 // The game itself: the hero walks, the world follows, and the camera keeps both in view. Returns what
 // has to be done every frame.
-function createGame(engine, realm, hero, walker, input, npcs, daylight) {
+function createGame(engine, realm, hero, walker, input, npcs) {
   const { camera } = engine
+  const { daylight } = realm
   let zoom = ZOOM.start
   let rate = DRAW_BACK
   const scale = new Glide(Math.log(camera.viewHeight)) // zooming multiplies, so it glides in logarithms
@@ -89,6 +89,7 @@ function createGame(engine, realm, hero, walker, input, npcs, daylight) {
     else backpack.panel.hidePopover()
   })
   input.addEventListener('pace', () => hud.toggle())
+  input.addEventListener('torch', () => hud.toggleTorch())
   input.addEventListener('zoom', ({ detail }) => {
     zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, zoom * detail))
     rate = ZOOM.rate
@@ -103,15 +104,15 @@ function createGame(engine, realm, hero, walker, input, npcs, daylight) {
     daylight.advance(seconds, walker.sleepSeconds, walker.moving)
     engine.sun = { ...daylight.light, gradual: !walker.sleepSeconds }
     fires.advance(daylight.elapsed)
-    if (!walker.action) fires.resting = null
     sparring.update(seconds)
+    engine.torch = hero.rig.litTorch
     for (const npc of npcs) npc.update(seconds, hero, sparring.target === npc)
     scoreboard.update()
     hud.update()
     backpack.update()
     realm.follow([hero.position[0], hero.position[2]])
 
-    const camp = fires.resting
+    const camp = walker.camp?.pit
     const height = camp ? Math.max(3.6, 3.4 * innerHeight / innerWidth) : zoom
     camera.viewHeight = Math.exp(scale.toward(Math.log(height), camp ? DRAW_BACK : rate, seconds, 1e-5))
     const rests = !walker.moving && !scale.velocity
@@ -154,9 +155,8 @@ async function start() {
   const screen = area && new CreationScreen(area.title)
   const saved = point && savedHero()
   const engine = await Engine.create(canvas)
-  const daylight = new Daylight()
-  engine.sun = daylight.sun
   const realm = new Realm(engine)
+  engine.sun = realm.daylight.sun
   const look = screen?.look ?? { ...DEFAULT_LOOK, ...saved.look }
   if (point) loading.textContent = 'Preparing terrain and hero'
   const [person, equipment, goods] = await Promise.all([
@@ -211,7 +211,7 @@ async function start() {
       }),
     )
   }
-  view = createGame(engine, realm, hero, walker, input, npcs, daylight)
+  view = createGame(engine, realm, hero, walker, input, npcs)
   loading.remove()
   Object.assign(window, { engine, hero, walker, land: realm.land, realm, advance, wardrobe }) // for the console
 }

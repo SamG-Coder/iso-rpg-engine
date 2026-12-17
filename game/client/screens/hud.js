@@ -6,6 +6,7 @@ const SAVED = 'pace' // where the choice is kept in this browser
 
 export class Hud {
   #notice
+  #noticeTimer
 
   // `walker` is told about every change.
   constructor(walker, sparring, harvest, daylight) {
@@ -27,10 +28,13 @@ export class Hud {
     this.menu.className = 'ground-actions'
     this.menu.popover = 'auto'
     this.menu.innerHTML = `<strong>Choose action</strong>
-      <button>Move here</button><button>Rest</button><button>Cancel</button>`
-    const [move, rest, cancel] = this.menu.querySelectorAll('button')
+      <button>Move here</button><button>Rest</button><button>Light torch</button><button>Cancel</button>`
+    const [move, rest, torch, cancel] = this.menu.querySelectorAll('button')
     this.move = move
     this.rest = rest
+    this.torch = torch
+    this.cancel = cancel
+    torch.onclick = () => this.toggleTorch()
     const hands = walker.actor.rig
     this.slots = []
     if (sparring) {
@@ -96,8 +100,15 @@ export class Hud {
 
   choose({ left, top }, travel, item, npc, source) {
     this.pit = source?.kind === 'firepit' ? source : null
+    this.lit = !!this.pit?.fuel
     this.rest.hidden = !!this.pit && !this.walker.action
     this.move.hidden = !!this.pit
+    this.torch.hidden = source?.kind !== 'site' && !this.pit
+    if (!this.torch.hidden) {
+      const { label, reason } = this.walker.actor.rig.torchChoice()
+      this.torch.textContent = reason ? label + ' · ' + reason : label
+      this.torch.disabled = !!reason
+    }
     this.menu.querySelector('strong').textContent = npc?.name ?? source?.name ?? 'Choose action'
     this.#fuel()
     for (const old of this.menu.querySelectorAll('.harvest')) old.remove()
@@ -162,16 +173,29 @@ export class Hud {
     this.update()
   }
 
-  #blocked() {
-    clearTimeout(this.#notice)
-    this.#notice = setTimeout(() => {
+  #blocked(message = 'Find clear, dry ground') {
+    clearTimeout(this.#noticeTimer)
+    this.#notice = message
+    this.#noticeTimer = setTimeout(() => {
       this.#notice = null
     }, 2500)
   }
 
   update() {
-    if (this.pit && this.open) this.#fuel()
     const { action, stamina, running, exhausted } = this.walker
+    if (this.pit && this.open) {
+      if (this.lit !== !!this.pit.fuel || this.rest.hidden !== !action) {
+        // A fire can go out or the hero can wake while choosing. Keep Confirm
+        // on the same action, or Cancel if that action is no longer available.
+        const selected = document.activeElement?.textContent
+        const bounds = this.menu.getBoundingClientRect()
+        this.dismiss()
+        this.choose(bounds, null, null, null, this.pit)
+        const buttons = [...this.menu.querySelectorAll('button:enabled:not([hidden])')]
+        const target = buttons.find((button) => button.textContent === selected) ?? this.cancel
+        target.focus()
+      } else this.#fuel()
+    }
     if (this.meter.value !== stamina) this.meter.value = stamina
     const percent = Math.round(stamina * 100) + '%'
     if (this.percent.value !== percent) this.percent.value = percent
@@ -180,14 +204,24 @@ export class Hud {
     if (action === 'put-down') label = 'Putting down'
     if (this.walker.work) label = this.walker.work.label
     let text = label
-    if (action === 'sleep') text = this.daylight.time + ' · Wake up'
-    else if (!action && this.#notice) text = 'Find clear, dry ground'
+    if (action === 'sleep') {
+      const warmth = this.walker.camp?.pit.fuel ? 'Warm · ' : ''
+      text = warmth + this.daylight.time + ' · Wake up'
+    } else if (!action && this.#notice) text = this.#notice
     else if (!action && running && exhausted) text = 'Winded · Rest'
     if (this.prompt.textContent === text) return
     this.prompt.textContent = text
     this.rest.textContent = label
     this.rest.disabled = this.energy.disabled = action === 'rise' || this.walker.handlingItem || !!this.walker.work
     this.energy.title = action ? label : 'Rest where you stand to regain stamina faster'
+  }
+
+  toggleTorch() {
+    const choice = this.walker.actor.rig.torchChoice()
+    if (choice.reason) return this.#blocked(choice.reason)
+    if (this.open) this.dismiss()
+    choice.start()
+    this.#notice = null
   }
 
   toggle() {

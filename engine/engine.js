@@ -26,6 +26,7 @@ export class Engine {
   camera = new IsoCamera()
   sun = { elevation: 0.75, azimuth: 2.4 }
   lantern = null // { position, radius, colour }
+  torch = null // moving attachment, sampled after posing the actor
   fires = [] // { x, y, z, strength } at ground level
   cut = null // { position, radius, strength }: a circle in which plants in front of it open up
   marker = null // { position: [x, z], radius, strength }: a ring on the ground, in metres
@@ -113,6 +114,7 @@ export class Engine {
       finished,
       sky: skyFor(this.sun),
       lantern: this.lantern ?? DARK,
+      torch: this.torch,
       fires: this.fires,
       cut: { ...this.#cutOnScreen(), moved: this.#sinceCut < CUT_FRAMES },
       debugView: this.debugView,

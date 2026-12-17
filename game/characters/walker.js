@@ -1,5 +1,6 @@
 // Moves a character along a path or in a direction, and blends standing, walking and running so
 // that the feet keep pace with the ground.
+import { SLEEP_RATE } from '../scene/daylight.js'
 import { drag } from '../scene/walking.js'
 import { Swimming } from './swimming.js'
 
@@ -12,6 +13,7 @@ const FAR = 2.5 // metres, below this a path is walked
 const ENDURANCE = 180 // seconds of running on a full bar
 const IDLE_RECOVERY = 90 // seconds to refill while standing
 const SLEEP_RECOVERY = 30
+const WARM_RECOVERY = 20
 const BLEND = 0.25 // seconds to settle into or out of the standing pose
 
 const approach = (from, to, rate, seconds) => from + (to - from) * (1 - Math.exp(-rate * seconds))
@@ -24,6 +26,7 @@ export class Walker {
   turnRate = 0 // smoothed steering input for upper body follow-through
   stamina = 1
   sleepSeconds = 0 // portion of the last update spent asleep
+  camp = null
   exhausted = false
   work = null
   sparring = null // the partner to face, independent of travel direction
@@ -83,13 +86,14 @@ export class Walker {
     return this.#action === 'pickup' || this.#action === 'put-down'
   }
 
-  rest() {
+  rest(camp = null) {
     if (this.action) return false
     const { position, heading, sizes, rig } = this.actor
     const slope = this.land.restSlope(position, heading, sizes?.legs, rig?.footprint())
     if (!slope) return false
     this.stop()
     rig?.beginRest()
+    this.camp = camp
     this.actor.groundSlope = slope
     this.#action = 'lie-down'
     this.#elapsed = 0
@@ -108,16 +112,28 @@ export class Walker {
     }
   }
 
-  #energy(seconds, running) {
+  #energy(seconds, running, warm = 0) {
     if (this.sparring) return
-    const refill = this.#action === 'sleep' ? SLEEP_RECOVERY : IDLE_RECOVERY
-    const rate = running ? -1 / ENDURANCE : 1 / refill
-    this.stamina = Math.max(0, Math.min(1, this.stamina + seconds * rate))
+    const recovery = (seconds - this.sleepSeconds) / IDLE_RECOVERY
+      + (this.sleepSeconds - warm) / SLEEP_RECOVERY + warm / WARM_RECOVERY
+    this.stamina = Math.max(0, Math.min(1, this.stamina + (running ? -seconds / ENDURANCE : recovery)))
     // Wait for a useful reserve before automatically resuming the chosen pace.
     if (this.stamina < 1e-9) {
       this.stamina = 0
       this.exhausted = true
     } else if (this.stamina >= 0.1) this.exhausted = false
+  }
+
+  #campSleep(seconds) {
+    const { pit, daylight, until } = this.camp
+    // Lying down spends ordinary minutes before accelerated sleep starts.
+    const awake = seconds - this.sleepSeconds
+    const remaining = until - daylight.minutes - awake
+    if (remaining <= this.sleepSeconds * SLEEP_RATE + 1e-8) {
+      this.sleepSeconds = Math.min(this.sleepSeconds, Math.max(0, remaining / SLEEP_RATE))
+      this.wake()
+    }
+    return Math.min(this.sleepSeconds, Math.max(0, pit.fuel - awake) / SLEEP_RATE)
   }
 
   #restPose(seconds) {
@@ -135,6 +151,7 @@ export class Walker {
     if ((reversing && this.#elapsed <= 1e-9) || ((single || this.#action === 'rise') && finished)) {
       if (single) rig.finishKneel(finished)
       this.#action = null
+      this.camp = null
       this.actor.groundSlope = null
       rig?.transfer(null)
       this.speed = 0
@@ -191,8 +208,9 @@ export class Walker {
     }
     if (this.#action) {
       if (this.path.length || (this.steer && Math.hypot(...this.steer) >= 0.12)) this.wake()
-      this.#energy(seconds, false)
       this.#restPose(seconds)
+      const warm = this.camp && !this.#waking ? this.#campSleep(seconds) : 0
+      this.#energy(seconds, false, warm)
       return
     }
     const [x, , z] = actor.position

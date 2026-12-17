@@ -17,7 +17,7 @@ const ACTIONS = {
   i: ['page', 'inventory'],
   c: ['page', 'character'],
   escape: ['page', 'menu'],
-  l: ['lantern'],
+  l: ['torch'],
   r: ['pace'],
 }
 

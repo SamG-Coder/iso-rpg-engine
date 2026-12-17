@@ -43,6 +43,17 @@ fn plume(p: vec2f, t: f32) -> vec3f {
 
 fn withFlames(pixel: vec2i, colour: vec3f, height: f32) -> vec3f {
   var result = colour;
+  if (view.torch.w > 0.0) {
+    let offset = (vec2f(pixel) + 0.5 - screenPosition(view.torch.xyz)) / view.pixelsPerMetre;
+    let p = vec2f(offset.x, -offset.y / view.up.y);
+    let front = height - dot(view.torch.xyz - view.focus, view.toEye) - p.y * view.toEye.y;
+    if (abs(p.x) < 0.25 && p.y > -0.16 && p.y < 0.48 && front < 0.055) {
+      let local = p * vec2f(3.5, 2.15) + vec2f(0.0, 0.11);
+      let d = p - vec2f(0.0, 0.085);
+      result += flame(local, view.time * 1.35, 1.0);
+      result += vec3f(1.25, 0.21, 0.016) * exp(-125.0 * dot(d, d));
+    }
+  }
   for (var i = 0u; i < u32(view.fireCount); i++) {
     let fire = view.fires[i];
     if (fire.w == 0.0) { continue; }

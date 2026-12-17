@@ -37,6 +37,7 @@ struct View {
   treeBrick: BrickPart,
   trunk: vec2f, // cut height above the roots, radius
   treeRadius: f32, // bounds of the entire tree through the fall
+  torch: vec4f, // flame base and strength, independent of the camp limit
   fires: array<vec4f, 8>, // centre and strength, MAX_FIRES in sizes.js
 }
 
@@ -64,18 +65,25 @@ fn breeze(p: vec3f) -> vec3f {
 
 // Local light is added after temporal filtering so the flame can flicker
 // without restarting the path tracer. Use the same phase on skin and ground.
+fn fireFalloff(delta: vec3f, normal: vec3f, t: f32) -> f32 {
+  let d2 = dot(delta, delta);
+  if (d2 > 25.0) { return 0.0; }
+  let pulse = 1.0 + 0.1 * sin(t * 9.1) + 0.064 * sin(t * 16.4) + 0.05 * sin(t * 26.3);
+  let facing = max(0.0, dot(normal, delta) * inverseSqrt(d2 + 0.04));
+  return pulse * (0.12 + 0.88 * facing) * (1.0 - smoothstep(9.0, 25.0, d2)) / (0.36 + d2);
+}
+
 fn fireLight(point: vec3f, normal: vec3f) -> vec3f {
   var light = vec3f(0.0);
+  if (view.torch.w > 0.0) {
+    let delta = view.torch.xyz + vec3f(0.0, 0.12, 0.0) - point;
+    light += vec3f(2.6, 1.04, 0.24) * fireFalloff(delta, normal, view.time);
+  }
   for (var i = 0u; i < u32(view.fireCount); i++) {
     let fire = view.fires[i];
+    if (fire.w == 0.0) { continue; }
     let delta = fire.xyz + vec3f(0.0, 0.42, 0.0) - point;
-    let d2 = dot(delta, delta);
-    if (d2 > 25.0 || fire.w == 0.0) { continue; }
-    let t = view.time + fire.x;
-    let pulse = 1.0 + 0.1 * sin(t * 9.1) + 0.064 * sin(t * 16.4) + 0.05 * sin(t * 26.3);
-    let facing = max(0.0, dot(normal, delta) * inverseSqrt(d2 + 0.04));
-    let falloff = (0.12 + 0.88 * facing) * (1.0 - smoothstep(9.0, 25.0, d2)) / (0.36 + d2);
-    light += vec3f(3.8, 1.08, 0.19) * pulse * fire.w * falloff;
+    light += vec3f(3.8, 1.08, 0.19) * fire.w * fireFalloff(delta, normal, view.time + fire.x);
   }
   return light;
 }

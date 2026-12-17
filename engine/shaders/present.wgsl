@@ -84,7 +84,7 @@ fn inWind(pixel: vec2i) -> vec3f {
 // The finished world without the characters, but with their shadows.
 fn worldAt(pixel: vec2i) -> vec3f {
   var colour = inWind(pixel);
-  if (view.fireCount > 0.0) {
+  if (view.fireCount > 0.0 || view.torch.w > 0.0) {
     let point = worldPosition(vec2f(pixel) + 0.5 + view.jitter, textureLoad(depthBuffer, pixel, 0));
     let normal = textureLoad(normalBuffer, pixel, 0).xyz;
     colour += textureLoad(albedoMean, pixel, 0).rgb * fireLight(point, normal);

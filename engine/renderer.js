@@ -159,7 +159,7 @@ export class Renderer {
     if (this.phone) this.terrainIndices = terrainIndices(device)
     this.wading = new Wading(world, this.wake, this.drops)
     const buffer = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST })
-    this.viewData = new Float32Array(96 + 4 * MAX_FIRES)
+    this.viewData = new Float32Array(100 + 4 * MAX_FIRES)
     this.view = buffer(this.viewData.byteLength, GPUBufferUsage.UNIFORM)
     this.rigid = new RigidBatch(device, this.rigidPipeline, this.view)
     this.visible = buffer(WINDOW_CHUNKS ** 2 * MAX_INSTANCES * 4, GPUBufferUsage.STORAGE)
@@ -321,7 +321,7 @@ export class Renderer {
 
   // `historyLimit` caps how many old frames a pixel may lean on. `cacheRefreshes` does so for the cache.
   // A `finished` image needs no more light. Wind and water continue.
-  render(camera, { time, sky, lantern, fires, historyLimit, cacheRefreshes, debugView, finished, cut, softness, marker }) {
+  render(camera, { time, sky, lantern, torch, fires, historyLimit, cacheRefreshes, debugView, finished, cut, softness, marker }) {
     const { device, size, world } = this
     const past = this.previous ?? camera
     const reset = !this.previous || past.heading !== camera.heading
@@ -342,6 +342,8 @@ export class Renderer {
 
     const encoder = device.createCommandEncoder()
     this.moveActors(encoder, camera, time)
+    // Resolve the tip after IK, in the same frame as the hand and mesh.
+    const tip = torch ? torch.position : [0, 0, 0]
     const cutDepth = dot(cut.position, camera.toEye) - dot(camera.focus, camera.toEye)
     const { tree } = world
     this.viewData.set([
@@ -369,6 +371,7 @@ export class Renderer {
       ...(tree ? [...tree.position, tree.height] : [0, 0, 0, 0]),
       ...[0, 0, 0, 0, 0, 0, 0, 0],
       tree?.pose.cut ?? 0, tree?.pose.radius ?? 0, tree?.radius ?? 0, 0,
+      ...tip, torch ? 1 : 0,
       ...nearby.flatMap(({ x, y, z, strength }) => [x, y, z, strength]),
     ])
     if (tree) this.viewData.set(tree.part, 84) // includes packed u32 words

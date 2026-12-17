@@ -32,7 +32,7 @@ function scene(random = 0, terrain) {
   const engine = { renderer: { rigid: { place() {} } }, world: { tilt() {}, invalidate() {} } }
   const walker = new Walker(actor, motions, land)
   const hands = actor.rig = new Hands(walker, layer, { stick, stone, wood, axe, knife, ...PROPS })
-  const realm = { engine, fell(source) { this.removed = source } }
+  const realm = { engine, daylight: new Daylight(), fell(source) { this.removed = source } }
   const harvest = new Harvest(walker, realm, () => random)
   const { inventory } = hands
   const count = (prop) => [...inventory.bag].filter((item) => item.prop === prop).length
@@ -118,7 +118,8 @@ test('interrupting the ring spends only placed stones and permits resuming or pa
       run(pit)
       assert.equal(pit.stones.length, 6)
       assert.equal(count(stone), 0)
-      assert.equal(harvest.choices(pit).length, 3)
+      assert.deepEqual(harvest.choices(pit).map(({ label }) => label),
+        ['Add wood · +4h', 'Rest by firepit', 'Pack up firepit', 'Rest until dawn · 05:00'])
     }
     run(pit, resume ? 2 : 1)
     assert.equal(count(stone), 6)
@@ -148,9 +149,104 @@ test('adding wood from the same stance can be cancelled before release', () => {
   assert.equal(walker.actor.attachments.length, 0)
 })
 
+function atCamp(hz) {
+  const scene = clearing()
+  const { inventory, walker, harvest, site, run, realm } = scene
+  const { daylight } = realm
+  const { fires } = harvest
+  for (let i = 0; i < 6; i++) inventory.add(stone)
+  run(site, 0, hz)
+  const [pit] = fires.pits
+  inventory.add(wood)
+  run(pit, 0, hz)
+  function tick() {
+    walker.update(1 / hz)
+    daylight.advance(1 / hz, walker.sleepSeconds)
+    fires.advance(daylight.elapsed)
+  }
+  function start(label) {
+    const choice = harvest.choices(pit).find((item) => item.label.startsWith(label))
+    assert.ok(choice.start())
+    for (let i = 0; i < 10 * hz && walker.approaching; i++) tick()
+  }
+  return { pit, walker, fires, daylight, tick, start, harvest }
+}
+
+test('an expired fire cannot start a timed rest from an old menu', () => {
+  const { pit, harvest, fires, walker } = atCamp(60)
+  const rest = harvest.choices(pit).find(({ label }) => label === 'Rest until fire goes out')
+  fires.advance(pit.fuel)
+  assert.equal(rest.start(), false)
+  assert.equal(walker.approaching, false)
+})
+
+test('dawn during the approach or descent does not schedule another night', () => {
+  const { walker, tick, start, daylight } = atCamp(60)
+  daylight.advance(daylight.nextDawn - daylight.minutes - 1)
+  start('Rest until dawn')
+  for (let i = 0; i < 300; i++) {
+    tick()
+    assert.equal(walker.sleepSeconds, 0)
+  }
+  assert.equal(walker.action, null)
+  assert.equal(walker.camp, null)
+})
+
+test('moving wakes the camper early and clears the alarm before ordinary rest', () => {
+  const { walker, tick, start, daylight } = atCamp(60)
+  start('Rest until fire')
+  for (let i = 0; i < 300; i++) tick()
+  assert.equal(walker.action, 'sleep')
+  walker.steer = [1, 0]
+  tick()
+  walker.steer = null
+  assert.equal(walker.action, 'rise')
+  assert.equal(walker.sleepSeconds, 0)
+  for (let i = 0; i < 300; i++) tick()
+  assert.equal(walker.camp, null)
+  assert.ok(walker.rest())
+  for (let i = 0; i < 1200; i++) tick()
+  assert.ok(daylight.minutes > 21 * 60)
+  assert.equal(walker.action, 'sleep')
+})
+
 for (const hz of [10, 60, 144]) {
+  test(`fire expiry wakes the sleeper at the last warm minute at ${hz} Hz`, () => {
+    const { pit, walker, daylight, tick, start } = atCamp(hz)
+    start('Rest until fire')
+    walker.stamina = 0
+    let slept = 0
+    let frames = 0
+    while (walker.action !== 'rise' && frames < 20 * hz) {
+      tick()
+      slept += walker.sleepSeconds
+      frames++
+    }
+    assert.equal(walker.action, 'rise')
+    assert.equal(daylight.time, '21:00')
+    assert.equal(pit.fuel, 0)
+    assert.ok(Math.abs(walker.stamina - slept / 20 - (frames / hz - slept) / 90) < 1e-8)
+    for (let i = 0; i < 10 * hz; i++) tick()
+    assert.equal(walker.camp, null)
+  })
+
+  test(`dawn rest continues after the fire cools and wakes across midnight at ${hz} Hz`, () => {
+    const { pit, walker, daylight, tick, start } = atCamp(hz)
+    start('Rest until dawn')
+    for (let i = 0; i < 15 * hz; i++) tick()
+    assert.equal(pit.fuel, 0)
+    assert.equal(walker.action, 'sleep')
+    walker.stamina = 0
+    for (let i = 0; i < 3 * hz; i++) tick()
+    assert.ok(Math.abs(walker.stamina - 0.1) < 1e-8)
+    for (let i = 0; i < 20 * hz && walker.action === 'sleep'; i++) tick()
+    assert.equal(walker.action, 'rise')
+    assert.equal(daylight.time, '05:00')
+    assert.ok(daylight.minutes - 1740 < 1 / hz + 1e-8)
+  })
+
   test(`a camp survives streaming, burns on the sleep clock and can be relit at ${hz} Hz`, () => {
-    const { site, land, walker, inventory, count, harvest, run } = clearing()
+    const { site, land, walker, inventory, count, harvest, run, realm } = clearing()
     const { fires } = harvest
     for (let i = 0; i < 6; i++) inventory.add(stone)
     run(site, 0, hz)
@@ -174,7 +270,7 @@ for (const hz of [10, 60, 144]) {
     walker.stamina = 0.1
     run(pit, 1, hz)
     assert.equal(walker.action, 'lie-down')
-    const clock = new Daylight()
+    const clock = realm.daylight
     for (let i = 0; i < hz * 30; i++) {
       walker.update(1 / hz)
       clock.advance(1 / hz, walker.sleepSeconds)

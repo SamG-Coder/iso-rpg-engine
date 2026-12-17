@@ -108,11 +108,41 @@ def shield():
     return disc
 
 
+def torch():
+    # The grip sits at the origin. Raised bands of cloth wrap the head.
+    profile = [(-.15, .012), (-.146, .017), (-.11, .018), (-.07, .016),
+               (.08, .016), (.25, .022), (.263, .023), (.268, .033),
+               (.277, .036), (.282, .032)]
+    for i in range(6):
+        z = .283 + .025 * i
+        radius = .039 + .003 * i
+        profile.extend([(z, radius), (z + .016, radius + .004), (z + .023, radius - .002)])
+    profile.extend([(.437, .055), (.45, .046), (.455, .027)])
+    obj = loft('torch', [[z, r, -r, r] for z, r in profile], segments=24)
+    for vertex in obj.data.vertices:
+        p = vertex.co
+        if p.z > .25:
+            angle = math.atan2(p.y, p.x)
+            amount = min(1, (p.z - .25) / .065)
+            p.z += amount * (.009 * math.cos(angle) + .002 * math.sin(3 * angle + p.z * 13))
+    obj.data.update()
+
+    def bands(p):
+        if p.z < .26:
+            return .68 + .09 * math.sin(9 * math.atan2(p.y, p.x))
+        if p.z < .28 or p.z > .425:
+            return .19
+        return .84 if p.z % .025 < .014 else .42
+
+    shade(obj, bands)
+    return obj
+
+
 def build(folder, scene=None):
     folder.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     print(bl_shape.preflight())
-    props = [sword(), sword('longsword', 1.4, .9), sword('greatsword', 1.65, 1.38, .14), shield()]
+    props = [sword(), sword('longsword', 1.4, .9), sword('greatsword', 1.65, 1.38, .14), shield(), torch()]
     check = bl_shape.preflight()
     if check['risks']:
         raise ValueError(check)
@@ -122,7 +152,7 @@ def build(folder, scene=None):
                               export_vertex_color='ACTIVE', export_animations=False)
     if scene:
         preview = painted('Finish preview')
-        for obj, x in zip(props, (-.62, -.28, .08, .62)):
+        for obj, x in zip(props, (-.62, -.28, .08, .62, 1.05)):
             obj.location.x = x
             obj.data.materials.append(preview)
             obj.color = (.63, .31, .096, 1)

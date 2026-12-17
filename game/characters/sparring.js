@@ -44,6 +44,8 @@ export class Sparring {
     if (this.target || this.walker.action || npc.actor.hidden || npc.walker.action) return false
     const plan = approach(this.walker, npc.actor)
     if (!plan) return false
+    const hands = this.walker.actor.rig
+    if (hands.torch) hands.stow(hands.torch.side)
     this.target = npc
     this.players = [new Fighter(this.walker, 'You', this.skills), new Fighter(npc.walker, npc.name, npc.skills)]
     this.reward = null

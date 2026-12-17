@@ -141,25 +141,14 @@ export class Harvest {
     }
     if (!reason) place.label += missing ? ' · ' + cost : ' · +' + BURN_HOURS + 'h'
     if (empty) return [place]
-    const rest = {
-      label: 'Rest by firepit',
-      start: () => {
-        const scale = walker.actor.sizes?.legs ?? 1
-        // Leave space for gear laid on the ground in front of the sleeper.
-        const footprint = hands.footprint()
-        const reach = Math.max(0.79, ...footprint.map(([, z]) => z + 0.32 / scale))
-        for (const plan of stancesFor(walker, source, reach)) {
-          const [x, z] = plan.goal
-          const stance = [x, walker.land.height(x, z), z]
-          if (!walker.land.restSlope(stance, plan.heading, scale, footprint)) continue
-          return walker.approach(plan, () => {
-            if (walker.rest()) fires.resting = source
-          })
-        }
-        return false
-      },
+    const choices = [place]
+    if (!missing) {
+      choices.push({ label: 'Rest by firepit', start: () => this.#rest(source) })
+      if (source.fuel) choices.push({
+        label: 'Rest until fire goes out',
+        start: () => source.fuel > 0 && this.#rest(source, this.realm.daylight.minutes + source.fuel),
+      })
     }
-    const choices = missing ? [place] : [place, rest]
     if (!source.fuel && side) choices.push({
       label: 'Pack up firepit',
       start: () => this.#start(source, 0.15, () => ({
@@ -170,7 +159,29 @@ export class Harvest {
         },
       }), side === 'L' ? 0.42 : -0.42),
     })
+    if (!missing) choices.push({
+      label: 'Rest until dawn · 05:00',
+      start: () => this.#rest(source, this.realm.daylight.nextDawn),
+    })
     return choices
+  }
+
+  #rest(pit, until = Infinity) {
+    const { walker } = this
+    const { daylight } = this.realm
+    const scale = walker.actor.sizes?.legs ?? 1
+    // Leave space for gear laid on the ground in front of the sleeper.
+    const footprint = walker.actor.rig.footprint()
+    const reach = Math.max(0.79, ...footprint.map(([, z]) => z + 0.32 / scale))
+    for (const plan of stancesFor(walker, pit, reach)) {
+      const [x, z] = plan.goal
+      const stance = [x, walker.land.height(x, z), z]
+      if (!walker.land.restSlope(stance, plan.heading, scale, footprint)) continue
+      return walker.approach(plan, () => {
+        if (daylight.minutes < until) walker.rest({ pit, daylight, until })
+      })
+    }
+    return false
   }
 
   #place(source, side) {
