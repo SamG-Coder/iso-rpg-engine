@@ -56,6 +56,7 @@ fn posed(v: Vertex) -> Drawn {
   var normal = v.normal.xyz;
   let tile = actors.tiles[v.actor];
   let contact = groundContact(tile);
+  let swimming = max(0.0, -tile.water.y);
   if (contact > 0.0 && look.material == f32(SKIN) && point.z > 0.082 && abs(point.y - 1.672) < 0.02) {
     // Close the fitted lids as the head settles sideways. The upper lid
     // travels farther. Both rims move out over the globe as they meet.
@@ -85,7 +86,7 @@ fn posed(v: Vertex) -> Drawn {
     // The extra length below the knee gathers up as the legs separate.
     // Reuse the train's stride clearance, which is tracked even without a cape.
     let length = 1.0 / inverseLength;
-    let gather = min(1.0, max(tile.cloak.w * 3.9, contact)) * (length - 0.38);
+    let gather = min(1.0, max(tile.cloak.w * 3.9, max(contact, swimming))) * (length - 0.38);
     point.y += gather * clamp((0.94 - point.y) / (length - 0.05), 0.0, 1.0);
     inverseLength = 1.0 / (length - gather);
   }
@@ -128,11 +129,12 @@ fn posed(v: Vertex) -> Drawn {
     // stays vertical in world space when the head or torso leans.
     let down = m[1].xyz - vec3f(0.0, 1.0, 0.0);
     let free = select(0.24, 0.75, look.hair > 0.5);
-    p += down * (free * t * t / inverseLength);
+    p += down * (free * (1.0 - swimming) * t * t / inverseLength);
   }
   // Keep the soles above the support plane through clip blends as well as
   // kneeling. Only ground poses have a slope correction for cloth and hair.
-  let floorY = tile.middle.y - centreHeight(tile);
+  // A swimmer can extend a leg below the floating origin in deep water.
+  let floorY = tile.middle.y - centreHeight(tile) + select(0.0, tile.water.z, swimming > 0.0);
   let slope = dot(p.xz - tile.middle.xz, tile.water.zw);
   p.y = max(p.y, floorY + 0.004) + contact * slope;
   return Drawn(vec4f(), (m * vec4f(normal, 0.0)).xyz, v.colour, v.hair, p, v.position, wetnessAt(v.actor, v.position.y));

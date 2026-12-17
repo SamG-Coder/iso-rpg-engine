@@ -34,17 +34,17 @@ export class Soak {
   }
 
   // Returns how many drops fall.
-  update(seconds, depth, speed) {
+  update(seconds, depth, speed, immersed = depth) {
     const { bands } = this
     this.depth = depth
     let lost = 0
     for (let i = 0; i < BANDS; i++) {
-      const under = Math.min(1, Math.max(0, depth / BAND - i))
+      const under = Math.min(1, Math.max(0, immersed / BAND - i))
       if (under > 0) bands[i] += (Math.max(bands[i], under) - bands[i]) * Math.min(1, SOAK * seconds)
       if (under === 1) continue
       const spare = Math.max(0, bands[i] - HOLDS) * Math.min(1, RUNS_DOWN * seconds)
       bands[i] -= spare
-      if (i && depth < i * BAND) bands[i - 1] = Math.min(1, bands[i - 1] + spare * 0.5)
+      if (i && immersed < i * BAND) bands[i - 1] = Math.min(1, bands[i - 1] + spare * 0.5)
       lost += i ? spare * 0.5 : spare
       const above = i + 1 < BANDS ? bands[i] - bands[i + 1] : 0
       if (above > 0.3) bands[i + 1] += (above - 0.3) * CREEPS_UP * seconds
@@ -78,8 +78,11 @@ export class Wading {
     const depth = Math.max(0, level - y)
     const velocity = [0, 1, 2].map((i) => (actor.position[i] - before.position[i]) / seconds)
     const speed = Math.hypot(velocity[0], velocity[2])
-    const count = actor.soak.update(seconds, depth, speed)
-    if (depth > 0.03) this.#stir(joints, before.joints, level, seconds, time)
+    // Bands follow rest-pose vertices. Wet the shoulders as the chest goes
+    // under, keeping the actual water depth for refraction.
+    const immersed = depth + (1.52 - depth) * (actor.afloat ?? 0)
+    const count = actor.soak.update(seconds, depth, speed, immersed)
+    if (depth > 0.03) this.#stir(joints, before.joints, level, seconds, time, actor.afloat)
     else if (actor.soak.at(0) > 0.04) this.#printFeet(actor, joints, before.joints)
     for (let i = 0; i < count; i++) this.#drip(actor, joints, velocity, time)
     for (const { place, size, speed: fall } of drops.landed(time))
@@ -87,9 +90,14 @@ export class Wading {
   }
 
   // Waves from legs, and from the trunk where it is deep enough.
-  #stir(joints, before, level, seconds, time) {
+  #stir(joints, before, level, seconds, time, afloat) {
     const { wake, drops } = this
     for (const side of ['L', 'R']) {
+      if (afloat) {
+        const [hand, last] = [joints, before].map((set) => set['hand.' + side])
+        const surface = Math.max(0, 1 - Math.abs(hand[1] - level) / 0.3)
+        if (surface) wake.mark([hand[0], hand[2]], 0.115, { from: [last[0], last[2]], push: 0.05 * surface * afloat })
+      }
       const [now, was] = [joints, before].map((set) => crossing(set, side, level))
       if (now && was) {
         const { radius, push } = now.isTrunk ? TRUNK : LEG

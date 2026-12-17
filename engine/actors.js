@@ -40,6 +40,8 @@ export class Actor {
   parts = [] // from ActorLayer.createPart
   sizes = undefined // from Skeleton.sizesFor, or the usual ones
   groundSlope = null // [dy/dx, dy/dz] for poses in contact with the ground
+  afloat = 0 // share of the transition from a supported stance to swimming
+  bedOffset = 0 // bed height relative to the floating origin
   rig = null // optional pose adjustment for attachments
   attachments = []
   constructor(skeleton) {
@@ -162,6 +164,11 @@ export class ActorLayer {
         info[start + 1] -= LOWER * low
         info[start + 25] = 1 + low
         info.set(actor.groundSlope, start + 26)
+      } else if (actor.afloat) {
+        // Lower the tile around the submerged limbs without activating rest.
+        info[start + 1] -= 0.4 * actor.afloat
+        info[start + 25] = -actor.afloat
+        info[start + 26] = actor.bedOffset
       }
       wading.follow(actor, time)
       info.set(actor.soak.bands, start + 16)

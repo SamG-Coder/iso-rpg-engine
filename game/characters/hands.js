@@ -129,6 +129,9 @@ function carryPose(actor, shoulder, side, carry, forward, scale, turnRate) {
   const beat = swing * side
   const lift = 0.16 * run + carry.swing * 0.2 * beat
   const point = new Vector3(side * 0.14 - turnRate * 0.035, lift - carry.drop, carry.forward + carry.swing * beat + (carry.advance ?? 0.13) * run)
+  // Float occupied hands ahead of the shoulders. The free arm keeps the
+  // stroke and the support grip still follows the same rigid attachment.
+  if (actor.afloat) point.lerp(new Vector3(side * 0.12, -0.14, 0.31), actor.afloat)
   point.multiplyScalar(scale).applyQuaternion(forward).add(shoulder)
   const hand = forward.clone().multiply(turn(Y, side * carry.yaw - turnRate * 0.17))
   hand.multiply(turn(X, Math.PI / 2 + carry.pitch - carry.swing * 1.3 * beat - 0.46 * run)).multiply(turn(Y, Math.PI))

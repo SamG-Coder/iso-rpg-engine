@@ -2,7 +2,7 @@
 // get around it.
 import { CHUNK, WINDOW_CHUNKS } from '../../engine/chunk.js'
 import { HALF } from './map.js'
-import { STEEPEST, WADE, drag } from './walking.js'
+import { STEEPEST, WADE, drag, travelHeight } from './walking.js'
 
 const CELL = 8 // metres, for looking up obstacles. Chunks are whole cells
 const BORDER = 60 // metres at the edge of the map that nobody can enter
@@ -67,14 +67,19 @@ export class Land {
     return world.height(x, z) - world.groundHeight(x, z)
   }
 
-  // Ground that can be stood on, trees aside.
-  isFirm(x, z) {
+  // Loaded terrain, including open water.
+  #inside(x, z) {
     if (Math.max(Math.abs(x), Math.abs(z)) > HALF - BORDER) return false
-    return this.#world().covers(x, z) && this.depth(x, z) < WADE
+    return this.#world().covers(x, z)
+  }
+
+  // Callers that need footing still have to check the water depth.
+  isFirm(x, z) {
+    return this.#inside(x, z) && this.depth(x, z) < WADE
   }
 
   isFree(x, z, margin = BODY) {
-    return this.isFirm(x, z) && !this.#hit(x, z, margin)
+    return this.#inside(x, z) && !this.#hit(x, z, margin)
   }
 
   // Fit a support plane along the reclining body. Reject water, obstacles,
@@ -111,7 +116,7 @@ export class Land {
       const least = item.radius + BODY
       ;[nx, nz] = [item.x + ((nx - item.x) / gap) * least, item.z + ((nz - item.z) / gap) * least]
     }
-    const open = (px, pz) => this.isFirm(px, pz) && this.#canClimb(x, z, px, pz)
+    const open = (px, pz) => this.#inside(px, pz) && this.#canClimb(x, z, px, pz)
     if (open(nx, nz)) return [nx, nz]
     if (open(nx, z)) return [nx, z]
     if (open(x, nz)) return [x, nz]
@@ -132,7 +137,11 @@ export class Land {
   // Whether the step from one spot to another is not too steep, up or down. Nobody who cannot
   // climb back walks off a cliff, so there is no place to get stuck in.
   #canClimb(x, z, toX, toZ) {
-    return Math.abs(this.height(toX, toZ) - this.height(x, z)) < STEEPEST * Math.hypot(toX - x, toZ - z) + 0.02
+    return Math.abs(this.#support(toX, toZ) - this.#support(x, z)) < STEEPEST * Math.hypot(toX - x, toZ - z) + 0.02
+  }
+
+  #support(x, z) {
+    return travelHeight(this.height(x, z), this.depth(x, z))
   }
 
   // How long a straight walk takes, in metres of dry land, or Infinity if something is in the way.
@@ -151,14 +160,14 @@ export class Land {
   }
 
   // Where to go for someone who wants to walk toward a spot without stopping. Behind a rock or a tree
-  // in the way, and out on a lake as far as feet can reach.
+  // in the way, or as far as the loaded terrain reaches.
   toward(from, wish) {
     if (this.isFree(...wish)) return wish
     const far = Math.hypot(wish[0] - from[0], wish[1] - from[1])
     const way = wish.map((value, axis) => (value - from[axis]) / Math.max(far, 1e-3))
     const at = (metres) => from.map((value, axis) => value + way[axis] * metres)
-    const isWater = !this.isFirm(...wish)
-    for (let metres = far; isWater ? metres > 0 : metres < far + BEYOND; metres += isWater ? -0.3 : 0.4)
+    const outside = !this.#inside(...wish)
+    for (let metres = far; outside ? metres > 0 : metres < far + BEYOND; metres += outside ? -0.3 : 0.4)
       if (this.isFree(...at(metres))) return at(metres)
     return this.nearestFree(...wish)
   }
@@ -235,7 +244,7 @@ export class Land {
   }
 
   // The land around a spot as a grid that is worked out where somebody looks: the height, and the drag
-  // of the water, which is -1 where nobody can stand.
+  // of the water, which is -1 where nobody can travel.
   #survey([x0, z0]) {
     const heights = new Float32Array(SEARCH ** 2).fill(NaN)
     const drags = new Float32Array(SEARCH ** 2)
@@ -251,11 +260,11 @@ export class Land {
     const z = (index) => z0 + (Math.floor(index / SEARCH) - MIDDLE) * STEP
     return {
       height: (index) => {
-        if (Number.isNaN(heights[index])) heights[index] = this.height(x(index), z(index))
+        if (Number.isNaN(heights[index])) heights[index] = this.#support(x(index), z(index))
         return heights[index]
       },
       drag: (index) => {
-        if (!drags[index]) drags[index] = this.isFirm(x(index), z(index)) ? drag(this.depth(x(index), z(index))) : -1
+        if (!drags[index]) drags[index] = this.#inside(x(index), z(index)) ? drag(this.depth(x(index), z(index))) : -1
         return drags[index]
       },
     }

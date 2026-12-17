@@ -231,7 +231,9 @@ fn withSunkActors(pixel: vec2i, spot: vec3f, ripples: Ripples, bed: vec3f) -> ve
     let place = vec2f(pixel) - corner;
     if (depth <= 0.0 || any(place < vec2f(0.0)) || any(place >= vec2f(actors.tilePixels))) { continue; }
     // First to where the ray passes closest to the middle of the body, then to its skin.
-    let deepest = (depth + 0.1) / -direction.y;
+    // A deep tread can reach below the waist-relative origin.
+    let kick = select(0.0, min(-tile.water.z, 0.6), tile.water.y < 0.0);
+    let deepest = (depth + kick + 0.1) / -direction.y;
     var t = clamp(dot(tile.middle.xz - spot.xz, direction.xz) / dot(direction.xz, direction.xz), 0.0, deepest);
     var seen = vec4f(0.0);
     var body = vec3f(0.0);

@@ -94,6 +94,18 @@ The edge of a shadow that a character throws on itself widens with the distance 
 
 People wade up to the waist and slow down with the depth. Clothes soak from below, turn dark and shiny, hang heavy, and float up where the water reaches them. Back on land they drip, the drops and wet feet leave marks on the ground, and everything dries within a minute or so. `wading.js` keeps the water of each person in eight bands, from the soles up.
 
+### Swimming
+
+Walk into Stillmere or choose a destination across it. Beyond waist depth, keep moving for a head-up breaststroke or stop to tread water. Turn back toward shore at any point. To try the east bank, start at `?at=-552,60` and head toward `-559,60`.
+
+`Land` measures the depth from the bed to the surface. Paths and steering follow a support height that rises off the bed in deep water, so a submerged ledge cannot block a swimmer. `Swimming` starts the transfer above 0.95 m and returns to standing at 0.87 m, both scaled by leg length. The gap keeps small depth changes from reversing the motion. The origin stays at most a waist below the surface, while the renderer uses the actual bed as the lower limit for the kick.
+
+The four actions in [swim.py](tools/blender/swim.py) share the 25-joint rig. Blender keys the pelvis and solves the elbows and knees from wrist and ankle targets at 60 fps. The game blends the clips before the hand rig takes over occupied arms. Free hands stir the surface, and long skirts gather as the legs separate.
+
+- **Entry and exit** use one 48-frame `launch`. Slow over the feet, bend the knees, lean forward and reach. Reverse the motion to tuck the knees under the chest, press the hands down and place the feet before standing. Changing direction partway brakes and reverses the same playhead. [SwimShare, tuck and stand](https://swimshare.co.uk/activities/39)
+- **Breaststroke** uses 108 frames. Sweep out, lift the chest for a breath, draw up the heels, turn the feet out, kick while reaching forward, then glide. The head stays up for navigation. [Swim England, breaststroke timing](https://www.swimming.org/learntoswim/swim-england-rainbow-distance-awards/)
+- **Treading** uses two synchronized 90-frame loops. Scull with changing palm pitch while the legs circle alternately. Blend from tucked knees to a deeper kick as clearance increases. The stroke and tread clocks keep advancing during stops and starts. [GoSwim, Scull and Tread](https://www.goswim.tv/lessons/2975-scull-and-tread)
+
 ### Creating a hero
 
 ![A Greek hero in the apple garden, with race and gender on the left and looks on the right](docs/creation.jpg)

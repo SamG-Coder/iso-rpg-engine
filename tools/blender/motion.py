@@ -1,4 +1,4 @@
-"""Idle, walk, run and ground rest for the shared figure.
+"""Idle, walk, run, ground rest and swimming for the shared figure.
 
 Both gaits solve the knees from foot contacts and a moving pelvis.
 Idle uses joint angles and lowers the hips to the floor.
@@ -9,6 +9,7 @@ import bpy
 from mathutils import Quaternion, Vector
 
 import rest
+import swim
 from figure import BONES
 
 FPS = 60
@@ -236,6 +237,10 @@ CLIPS = {
     'rise-female': (lambda phase: rest.rise(phase, female=True), rest.UP / FPS, None),
     'kneel-left': (lambda phase: rest.kneel(phase, 1), 90 / FPS, None),
     'kneel-right': (lambda phase: rest.kneel(phase, -1), 90 / FPS, None),
+    'launch': (swim.launch, 48 / FPS, None),
+    'swim': (swim.stroke, 108 / FPS, None),
+    'tread': (swim.tread, 90 / FPS, None),
+    'tread-deep': (lambda phase: swim.tread(phase, 1), 90 / FPS, None),
 }
 
 
@@ -280,7 +285,7 @@ def animate(armature):
         standing_foot = []
         for frame in range(frames + 1):
             phase = frame / frames
-            pose = pose_at(phase if name.startswith(('lie-down', 'rise')) else phase % 1)
+            pose = pose_at(phase if name.startswith(('lie-down', 'rise', 'launch')) else phase % 1)
             apply(armature, pose)
             hips = armature.pose.bones['hips']
             if 'offset' not in pose:
