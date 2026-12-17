@@ -255,7 +255,7 @@ export class Walker {
           step = Math.min(step, Math.max(0, gap / closing))
         }
       }
-      if (this.path.length === 1) {
+      if (this.path.length) {
         const [tx, tz] = this.path[0]
         step = Math.min(step, Math.hypot(tx - x, tz - z))
       }
@@ -292,6 +292,8 @@ export class Walker {
       const last = this.path.length === 1
       const distance = Math.hypot(tx - x, tz - z)
       if (distance >= (last ? arrival : 0.5)) break
+      // Round a corner only once the whole next leg is clear of obstacles.
+      if (!last && distance > 0.001 && this.land.lineCost([x, z], this.path[1]) === Infinity) break
       // Even a short final step can be the one that starts a swim or a rise.
       if (last && distance > 0 && this.#swim.crossesThreshold(this.land.depth(tx, tz), this.actor.sizes?.legs)) break
       this.path.shift()

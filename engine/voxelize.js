@@ -28,9 +28,9 @@ export function meshBounds(parts) {
   return { min, max }
 }
 
-export function voxelize(parts, { min, max }) {
+export function voxelize(parts, { min, max }, longestSide = LONGEST_SIDE) {
   const extent = max.map((value, axis) => value - min[axis])
-  const voxel = Math.max(Math.max(...extent) / LONGEST_SIDE, SMALLEST_VOXEL)
+  const voxel = Math.max(Math.max(...extent) / longestSide, SMALLEST_VOXEL)
   const dims = extent.map((length) => ceilTo(Math.floor(length / voxel) + 1, BLOCK))
   const count = dims[0] * dims[1] * dims[2]
   const colour = new Float32Array(count * 3)

@@ -13,7 +13,7 @@
 @group(1) @binding(7) var waterBefore: texture_2d<f32>;
 @group(1) @binding(8) var bedOut: texture_storage_2d<rgba16float, write>; // light from under water, share of samples under water
 @group(1) @binding(9) var mirrorOut: texture_storage_2d<rgba16float, write>; // mirrored light, share of mirror rays that hit
-@group(1) @binding(10) var waterOut: texture_storage_2d<rgba16float, write>; // mean hit distance, mean depth, mirror rays
+@group(1) @binding(10) var waterOut: texture_storage_2d<rgba16float, write>; // mean hit distance, mean depth, mirror rays, basin
 
 const MIRROR_SAMPLES = 256.0;
 const MIRROR_NEAR = 1.2; // metres covered by screen-space rays, which catch the grass on the bank
@@ -70,13 +70,17 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
   seed = scramble(pixelHash(pixel) ^ scramble(u32(view.frame) + 0x9e3779b9u));
   let surface = loadSurface(pixel);
-  let depth = waterLevel(surface.position.xz) - surface.position.y;
+  // A lake is rasterised at its bed. A raised basin is rasterised at its
+  // own waterline, even when several bowls share the same ground position.
+  let code = textureLoad(albedoBuffer, pixel, 0).a;
+  let basin = code > 0.0 && !surface.leaf;
+  let depth = select(waterLevel(surface.position.xz) - surface.position.y, code / BASIN_SCALE, basin);
   let now = textureLoad(lightNow, pixel, 0);
   if (depth > 0.0 && now.a > 0.0) {
     // The light pass only keeps a mean. Undoing its last step gives back this frame's sample.
     bed = mix(bed, vec4f(max(before.rgb + (now.rgb - before.rgb) * now.a, vec3f(0.0)), 1.0), 1.0 / now.a);
 
-    let rise = depth / view.toEye.y;
+    let rise = select(depth / view.toEye.y, 0.0, basin);
     let found = mirrored(pixel, surface.position + view.toEye * rise, surface.height + rise);
     let count = min(water.z, select(MIRROR_SAMPLES - 1.0, view.historyLimit, isZooming())) + 1.0;
     if (found.distance >= 0.0) {
@@ -90,7 +94,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     } else {
       mirror *= 1.0 - 1.0 / count;
     }
-    water = vec4f(water.x, mix(water.y, depth, 1.0 / count), count, 0.0);
+    water = vec4f(water.x, mix(water.y, depth, 1.0 / count), count, f32(basin));
   } else {
     bed *= 1.0 - 1.0 / max(now.a, 1.0);
   }

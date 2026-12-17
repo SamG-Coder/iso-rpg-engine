@@ -131,7 +131,7 @@ export class Engine {
       radius,
       strength,
     } = this.cut ?? NO_CUT
-    return { position: [x, y + CHEST, z], feet: y, radius, strength }
+    return { position: [x, y + CHEST, z], radius, strength }
   }
 
   // Whether a tree or another tall plant stands between the camera and someone at this place.

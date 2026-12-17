@@ -1,4 +1,5 @@
 // The roads that join the named places.
+import { farmTrack } from './goldacre.js'
 import { Course } from './course.js'
 import { noise } from './noise.js'
 import { PLACES } from './places.js'
@@ -34,7 +35,7 @@ export const ROAD_WIDTH = 1.5 // metres to either side
 
 export function roadDistance(x, z) {
   const [wx, wz] = [x + 7 * noise(x / 60, z / 60, 80), z + 7 * noise(x / 60, z / 60, 81)]
-  let nearest = Infinity
+  let nearest = farmTrack(x, z)
   for (const road of ROADS) nearest = Math.min(nearest, road.near(wx, wz).distance)
   return nearest
 }
