@@ -294,9 +294,11 @@ export class Hands {
   }
 
   get litTorch() {
-    if (this.walker.actor.afloat || this.walker.actor.groundSlope) return null
     const slot = this.torch
-    if (!slot) return null
+    const { afloat, groundSlope } = this.walker.actor
+    if (!slot || afloat) return null
+    // Kneeling uses the same slope as sleep, but only one hand transfers its item.
+    if (groundSlope && (!this.#single || this.#single.slot === slot)) return null
     const { mount } = slot.part
     return {
       get position() {

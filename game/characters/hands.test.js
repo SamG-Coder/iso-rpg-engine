@@ -85,6 +85,18 @@ test('the torch shortcut uses a free hand and follows the same torch through han
   assert.equal(hands.litTorch, null)
 })
 
+test('the torch stays lit when the other hand picks up and puts down an item', () => {
+  const { hands, walker, item } = scene()
+  hands.equip('L', 'torch')
+  assert.ok(hands.pickUp(item, 'R'))
+  walker.update(0)
+  assert.equal(walker.action, 'pickup')
+  assert.ok(hands.litTorch)
+  walker.update(hands.kneelTime)
+  assert.ok(hands.putDown('R'))
+  assert.ok(hands.litTorch)
+})
+
 test('the flame follows the current grip and suspends through rest and swimming', () => {
   const { hands, walker } = scene()
   hands.equip('L', 'torch')
