@@ -18,7 +18,7 @@ function headings(source, toward) {
 
 // Test a ring of stances. An incomplete path must never
 // grant the reward, even if its endpoint lies close to the target.
-function stanceFor(walker, source, distance, sideOffset = 0, from) {
+function* stancesFor(walker, source, distance, sideOffset = 0, from) {
   const { actor, land } = walker
   if (land.depth(source.x, source.z) > 0.01) return
   const [x, z] = from ?? [actor.position[0], actor.position[2]]
@@ -40,7 +40,7 @@ function stanceFor(walker, source, distance, sideOffset = 0, from) {
     if (Math.abs(land.height(source.x, source.z) - floor) > 0.23 * (reach + 0.1)) continue
     const path = land.findPath([x, z], goal)
     const last = path.at(-1)
-    if (last && Math.hypot(last[0] - goal[0], last[1] - goal[1]) < 0.001) return { goal, heading, path }
+    if (last && Math.hypot(last[0] - goal[0], last[1] - goal[1]) < 0.001) yield { goal, heading, path }
   }
 }
 
@@ -165,7 +165,7 @@ export class Harvest {
   #cut(source, slot, logs) {
     return this.#start(source, logs ? LOG_REACH : 0.74, (plan) => {
       const { world } = this.realm.engine
-      const canCut = (pile) => stanceFor(this.walker, pile, LOG_REACH, 0, plan.goal)
+      const canCut = (pile) => !stancesFor(this.walker, pile, LOG_REACH, 0, plan.goal).next().done
       const sites = logs ? null : this.fallen.sites(source, plan, true, this.walker.land, canCut)
       if (!logs && !sites.length) return
       const motion = chop(slot, logs, (shake, fall) => {
@@ -192,16 +192,18 @@ export class Harvest {
   #start(source, reach, build, offset) {
     const { walker } = this
     if (walker.action || walker.sparring) return false
-    const plan = stanceFor(walker, source, reach, offset)
-    if (!plan) return false
-    const action = build(plan)
-    if (!action) return false
     const { inventory } = walker.actor.rig
     const revision = inventory.revision
-    return walker.approach(plan, () => {
-      if (inventory.revision !== revision || !walker.land.isFree(...plan.goal)) return
-      if (walker.land.depth(...plan.goal) > 0.01 || walker.land.depth(source.x, source.z) > 0.01) return
-      new Work(walker, action)
-    })
+    for (const plan of stancesFor(walker, source, reach, offset)) {
+      // A reachable stance can still leave nowhere to drop the logs.
+      const action = build(plan)
+      if (!action) continue
+      return walker.approach(plan, () => {
+        if (inventory.revision !== revision || !walker.land.isFree(...plan.goal)) return
+        if (walker.land.depth(...plan.goal) > 0.01 || walker.land.depth(source.x, source.z) > 0.01) return
+        new Work(walker, action)
+      })
+    }
+    return false
   }
 }

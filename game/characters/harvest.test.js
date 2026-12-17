@@ -81,6 +81,21 @@ test('a tree on a steep bank only drops logs where all the wood can be collected
   assert.equal(count(wood), 6)
 })
 
+test('felling tries another direction when the initial approach leaves no cutting stance', () => {
+  const { walker, hands, harvest, inventory, run, count } = scene()
+  hands.wear(inventory.add(axe), 'L')
+  // A narrow path leads straight to the tree. Only the clearing to the
+  // sides has room to stand beside a log.
+  walker.land.isFree = (x, z) => Math.abs(x) < 0.1 || (Math.abs(x) > 0.8 && z > 0.3)
+  run(tree, 1)
+  assert.equal(harvest.fallen.piles.size, 3)
+  for (const pile of harvest.fallen.piles) {
+    assert.ok(Math.abs(pile.x) > 0.8)
+    run(pile)
+  }
+  assert.equal(count(wood), 6)
+})
+
 test('the tree stays standing when even the fallback log has no cutting stance', () => {
   const { walker, hands, harvest, inventory } = scene()
   hands.wear(inventory.add(axe), 'L')
