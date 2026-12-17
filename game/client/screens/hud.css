@@ -147,3 +147,62 @@
   background: #624020;
   color: #fff6e2;
 }
+
+.scoreboard {
+  position: fixed;
+  z-index: 6;
+  box-sizing: border-box;
+  width: min(540px, 96vw);
+  max-height: 45dvh;
+  overflow: auto;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  min-width: min(270px, 90vw);
+  padding: 10px;
+  background: #1b130ef0;
+  color: #fff5da;
+  border: 1px solid #ab8652;
+  border-radius: 6px;
+  font: 15px/1.2 "Palatino Linotype", Palatino, serif;
+  text-align: center;
+}
+.scoreboard > button {
+  grid-area: 1 / 2 / 3 / 3;
+}
+.scoreboard > div {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 4px;
+}
+.scoreboard > div button {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 2px;
+  font-size: clamp(12px, 3vw, 14px);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.scoreboard output {
+  color: #ebc485;
+}
+.scoreboard button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  padding: 9px;
+  border: 1px solid #977648;
+  background: #54351e;
+  border-radius: 4px;
+}
+.scoreboard button:disabled {
+  color: #bdad93;
+  background: transparent;
+  cursor: default;
+}
+.scoreboard button:enabled:hover {
+  background: #785330;
+}

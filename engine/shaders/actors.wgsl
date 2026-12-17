@@ -23,7 +23,7 @@ fn groundContact(tile: ActorTile) -> f32 {
 }
 
 fn centreHeight(tile: ActorTile) -> f32 {
-  return 0.95 - 0.5 * groundContact(tile);
+  return mix(1.12, 0.45, groundContact(tile));
 }
 
 struct ActorList {

@@ -2,6 +2,7 @@
 // Props are authored with +Y along the handle and +Z out of the decorated face.
 import { Matrix4, Quaternion, Ray, Vector3 } from 'three'
 import { VERTEX_BYTES } from '../../engine/model.js'
+import { DISTANCE, STYLES, offsetFor } from './duet.js'
 import { Inventory, SIDES, otherHand } from './inventory.js'
 
 const X = new Vector3(1, 0, 0)
@@ -31,19 +32,25 @@ const shared = { drop: 0.29, forward: 0.36, advance: 0.025, swing: 0.024, pitch:
 export const PROPS = {
   sword: {
     name: 'Sword',
+    power: 3,
     mesh: 'sword',
+    style: STYLES.light,
     carry: low,
     rest: { side: 0.46, forward: 0.28, height: 0.032, face: 1, span: 0.12, end: 0.68 },
   },
   longsword: {
     name: 'Longsword',
+    power: 4,
     mesh: 'longsword',
+    style: STYLES.long,
     carry: { ...low, swing: 0.065, pitch: 1.14 },
     rest: { side: 0.46, forward: 0.28, height: 0.032, face: 1, span: 0.115, end: 0.89 },
   },
   greatsword: {
     name: 'Two-handed sword',
+    power: 5,
     mesh: 'greatsword',
+    style: STYLES.shared,
     twoHanded: true,
     support: [0, -0.14, 0],
     carry: shared,
@@ -51,7 +58,9 @@ export const PROPS = {
   },
   shield: {
     name: 'Shield',
+    guard: 1,
     mesh: 'shield',
+    style: STYLES.broad,
     carry: high,
     rest: { side: 0.322, forward: 0.518, height: 0.127, face: -1, span: 0.264, end: 0.264 },
   },
@@ -71,14 +80,20 @@ function reach(start, target, pole, upper, lower) {
 
 // Swing the bone without losing its roll. Blend back into the original clip
 // from the shoulder outwards so the bones stay connected during release.
-function armPose(bones, arm, side, point, hand, forward, weight, reachDown) {
+function armPose(bones, arm, side, point, hand, forward, weight, reachDown, brace = 0) {
   const [upper, lower, palm, fingers, tips] = arm.map((index) => bones[index])
   const start = position(upper)
   const a = start.distanceTo(position(lower))
   const b = position(lower).distanceTo(position(palm))
   const length = position(palm).distanceTo(position(fingers))
   const offset = new Vector3(side * 0.29, 0.78, 0).multiplyScalar(length).applyQuaternion(hand)
-  const pole = new Vector3(side * (0.45 - reachDown * 1.3), -0.42 + 1.2 * reachDown, -1).applyQuaternion(forward)
+  // The carry pole can line up with the wrist as Guard rises. Ease the
+  // bend plane outward before that singularity so the elbow stays below it.
+  const pole = new Vector3(
+    side * (0.45 - reachDown * 1.3 + 0.38 * brace),
+    -0.42 + 1.2 * reachDown - 0.68 * brace,
+    -1 + 0.7 * brace,
+  ).applyQuaternion(forward)
   const { elbow, wrist } = reach(start, point.clone().sub(offset), pole, a, b)
   const swing = (basis, direction) => {
     const from = Y.clone().applyQuaternion(basis)
@@ -118,6 +133,52 @@ function carryPose(actor, shoulder, side, carry, forward, scale, turnRate) {
   const hand = forward.clone().multiply(turn(Y, side * carry.yaw - turnRate * 0.17))
   hand.multiply(turn(X, Math.PI / 2 + carry.pitch - carry.swing * 1.3 * beat - 0.46 * run)).multiply(turn(Y, Math.PI))
   return { point, hand }
+}
+
+// Both animations share a cue in stage space. Resolve it before arm IK so
+// the grip, supporting palm and attachment all use the corrected transform.
+function alignContact(pose, slot, origin, forward, point, hand) {
+  const active = slot === pose.lead ? pose.focus : 0
+  const guard = slot === pose.guard ? pose.block : 0
+  const weight = Math.max(active, guard)
+  if (!weight) return
+  const defending = guard > active
+  const wide = slot.prop.style === STYLES.broad
+  const stop = defending && wide ? 1 : pose.stop
+  const intercept = defending ? 1 : pose.intercept
+  const depth = 0.12 + 0.44 * intercept - 0.18 * stop
+  const across = pose.contactX * (0.35 + 0.65 * intercept)
+  const cue = new Vector3(defending ? -across : across, pose.contactY + 0.19 * stop, defending ? depth : DISTANCE - depth)
+  cue.applyQuaternion(forward).add(origin)
+  if (wide) {
+    cue.addScaledVector(Z.clone().applyQuaternion(forward), -0.12 - 0.06 * pose.bounce)
+    point.lerp(cue, weight)
+    return
+  }
+  if (defending) {
+    cue.y += 0.06
+    cue.addScaledVector(Z.clone().applyQuaternion(forward), -0.12 * pose.bounce)
+  }
+  if (!defending) {
+    // Limit the animated endpoint at the solid surface. Keep the attachment
+    // rigid by moving the common IK target rather than scaling the mesh.
+    const behind = point.clone().sub(cue)
+    if (slot.support) {
+      behind.addScaledVector(X.clone().applyQuaternion(forward), 0.06 * slot.sign)
+      behind.addScaledVector(Z.clone().applyQuaternion(forward), -0.12)
+    } else {
+      const lateral = X.clone().applyQuaternion(forward)
+      behind.addScaledVector(lateral, -0.55 * (1 - intercept) * behind.dot(lateral))
+    }
+    const span = slot.prop.rest.end
+    const reach = slot.support ? 0 : smooth((behind.length() - span) / 0.09)
+    const pivot = cue.clone().add(behind.setLength(span))
+    point.lerp(pivot, (stop + reach * (1 - intercept)) * weight)
+  }
+  const axis = Y.clone().applyQuaternion(slot.grip).applyQuaternion(hand)
+  const toward = cue.sub(point).normalize()
+  const adjust = new Quaternion().setFromUnitVectors(axis, toward)
+  hand.premultiply(new Quaternion().slerp(adjust, weight))
 }
 
 function placement(slot, origin, forward, scale) {
@@ -175,6 +236,9 @@ function hitDistance(ray, mount, mesh) {
 
 export class Hands {
   inventory = new Inventory()
+  gesture = null
+  #bones
+  #joints
   #progress = 0
   #restScale = 1
   #single = null
@@ -264,7 +328,7 @@ export class Hands {
     const plan = this.#pickupPlan(item, side)
     if (!plan) return false
     const { slot } = plan
-    return this.walker.approachItem(plan, () => {
+    return this.walker.approach(plan, () => {
       if (!this.layer.ground.has(item) || !this.inventory.available(slot.side, item.prop)) return false
       return this.#begin(slot, item)
     })
@@ -405,13 +469,101 @@ export class Hands {
     this.walker.actor.attachments = Array.from(this.inventory.slots.values(), (slot) => slot.part)
   }
 
+  // Move the pelvis and bend the legs while retaining the clip's foot
+  // transforms. Solve from the actual pose so both builds use their own lengths.
+  #gesturePose(skeleton, forward, scale) {
+    const bones = this.#bones
+    const pose = this.gesture
+    const joints = this.#joints ??= Object.fromEntries(skeleton.names.map((name, i) => [name, i]))
+    const shift = new Vector3(pose.lateral, -pose.drop, pose.shift).multiplyScalar(scale).applyQuaternion(forward)
+    const pelvis = bones[joints.hips]
+    const centre = position(pelvis)
+    const yaw = turn(Y, pose.pelvis * 0.18)
+    const base = frame(centre.clone().add(shift), yaw)
+      .multiply(new Matrix4().makeTranslation(-centre.x, -centre.y, -centre.z))
+    pelvis.premultiply(base)
+    for (const side of SIDES) {
+      const thigh = bones[joints['thigh.' + side]]
+      const shin = bones[joints['shin.' + side]]
+      const ankle = position(bones[joints['foot.' + side]])
+      const hip = position(thigh)
+      const knee = position(shin)
+      const start = hip.clone().applyMatrix4(base)
+      const pole = knee.clone().sub(hip)
+      const lower = ankle.clone().sub(knee)
+      // The bend plane comes from the unshifted clip. Using the translated
+      // hip here can flip a nearly straight knee across the leg axis.
+      const axis = ankle.clone().sub(hip).normalize()
+      const bend = pole.clone().addScaledVector(axis, -axis.dot(pole))
+      if (pose.stepSide === (side === 'L' ? 1 : -1)) {
+        const step = new Vector3(pose.stepX, pose.stepLift, pose.stepZ)
+          .multiplyScalar(scale).applyQuaternion(forward)
+        ankle.add(step)
+        for (const name of ['foot.', 'toe.']) {
+          const bone = bones[joints[name + side]]
+          bone.setPosition(position(bone).add(step))
+        }
+      }
+      const solved = reach(start, ankle, bend, pole.length(), lower.length())
+      const align = (bone, from, to, origin) => {
+        const swing = new Quaternion().setFromUnitVectors(from.normalize(), to.normalize())
+        bone.makeRotationFromQuaternion(rotation(bone).premultiply(swing)).setPosition(origin)
+      }
+      align(thigh, pole, solved.elbow.clone().sub(start), start)
+      align(shin, lower, ankle.clone().sub(solved.elbow), solved.elbow)
+    }
+
+    // Propagate each joint's additive transform to its children once. Keep
+    // the gaze on the partner as the torso turns underneath.
+    const transforms = []
+    const right = X.clone().applyQuaternion(forward)
+    const facing = Z.clone().applyQuaternion(forward)
+    for (let i = 0; i < bones.length; i++) {
+      const parent = skeleton.parents[i]
+      let transform = i === joints.spine ? base : transforms[parent]
+      if (!transform) continue
+      const name = skeleton.names[i]
+      let q
+      if (name === 'spine' || name === 'chest' || name === 'neck') {
+        const share = name === 'neck' ? -0.72 : name === 'chest' ? 0.53 : 0.29
+        q = turn(Y, pose.twist * share).multiply(turn(right, pose.lean * (name === 'neck' ? -0.72 : 0.5)))
+      } else if (name.startsWith('shoulder.')) {
+        const sign = name.endsWith('.L') ? 1 : -1
+        const leading = pose.lead?.support || sign === (pose.lead?.sign ?? -1)
+        const guarding = pose.guard?.support || !pose.guard || sign === pose.guard.sign
+        const raise = leading ? 0.13 * pose.ready + 0.18 * pose.lift : 0
+        const brace = guarding ? 0.14 * pose.block + 0.12 * pose.guardHigh : 0
+        const roll = (leading ? 0.18 * pose.accent : 0) + brace - 0.08 * pose.bounce
+        q = turn(facing, sign * (raise + brace)).multiply(turn(Y, -sign * roll))
+      } else if (name.startsWith('upperarm.') && !this.held(name.at(-1))) {
+        const lead = name.endsWith('.R') && !pose.lead
+        const sweep = lead ? 1.12 * pose.accent + pose.lift : 0.34 * pose.ready - 0.21 * pose.follow
+        q = turn(Y, 0.55 * (pose.sweep + pose.guardSide))
+          .multiply(turn(right, -sweep - 1.18 * pose.block - 0.42 * pose.reaction - 0.28 * pose.guardHigh))
+      } else if (name.startsWith('forearm.') && !this.held(name.at(-1))) {
+        const hinge = X.clone().transformDirection(bones[i]).transformDirection(transform)
+        q = turn(hinge, -0.63 * pose.ready - 0.76 * pose.block - 0.3 * pose.accent + 0.24 * pose.extend)
+      }
+      if (q) {
+        const pivot = position(bones[i]).applyMatrix4(transform)
+        transform = frame(pivot, q)
+          .multiply(new Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z))
+          .multiply(transform)
+      }
+      transforms[i] = transform
+      bones[i].premultiply(transform)
+    }
+  }
+
   pose(skeleton, place, sizes) {
-    if (!this.inventory.slots.size && !this.#single) return
+    if (!this.inventory.slots.size && !this.#single && !this.gesture) return
     const { actor, turnRate } = this.walker
     const root = new Matrix4().fromArray(place)
     const origin = position(root)
     const forward = rotation(root)
-    const bones = skeleton.names.map((_, i) => new Matrix4().fromArray(skeleton.world, i * 16))
+    const bones = this.#bones ??= skeleton.names.map(() => new Matrix4())
+    for (let i = 0; i < bones.length; i++) bones[i].fromArray(skeleton.world, i * 16)
+    if (this.gesture) this.#gesturePose(skeleton, forward, sizes.legs)
     // Left first, leaving the right palm free for the subsequent brace.
     const slots = [...this.inventory.slots.values()]
     if (this.#single?.pickup) slots.push(this.#single.slot)
@@ -422,6 +574,13 @@ export class Hands {
       const shoulder = position(bones[arm[0]])
       const scale = sizes.length[arm[0]]
       const { point, hand } = carryPose(actor, shoulder, sign, prop.carry, forward, scale, turnRate)
+      if (this.gesture) {
+        const offset = offsetFor(this.gesture, slot)
+        const delta = new Vector3(-sign * offset.across, offset.up, offset.forward)
+        point.addScaledVector(delta.applyQuaternion(forward), scale)
+        const right = X.clone().applyQuaternion(forward)
+        hand.premultiply(turn(right, offset.pitch)).premultiply(turn(Y, sign * offset.yaw))
+      }
       // Both hands follow one moving frame. Free the supporting arm as the
       // body lowers so the existing brace and reach clips can take over.
       const height = (bones[0].elements[13] - origin.y) / sizes.legs
@@ -431,6 +590,7 @@ export class Hands {
         middle.addScaledVector(X.clone().applyQuaternion(forward), -sign * 0.11 * scale)
         point.addScaledVector(middle, together)
       }
+      if (this.gesture) alignContact(this.gesture, slot, origin, forward, point, hand)
       if (actor.groundSlope) {
         const lateral = X.clone().applyQuaternion(forward).multiplyScalar(sign)
         const clearance = 0.34 - point.clone().sub(origin).dot(lateral)
@@ -445,13 +605,14 @@ export class Hands {
       point.y += 0.14 * smooth(t / 0.25) * smooth((CONTACT - t) / 0.26)
       const weight = smooth((1 - t) / 0.39)
       const reachDown = smooth(t / 0.34) * weight * prop.rest.face
-      const centre = weight ? armPose(bones, arm, sign, point, hand, forward, weight, reachDown) : ground.point
+      const brace = slot === this.gesture?.guard ? this.gesture.block : 0
+      const centre = weight ? armPose(bones, arm, sign, point, hand, forward, weight, reachDown, brace) : ground.point
       centre.lerp(ground.point, smooth((t - CONTACT) / (RELEASE - CONTACT)))
       const orientation = hand.multiply(grip)
       if (together) {
         const target = new Vector3(...prop.support).applyQuaternion(orientation).add(centre)
         const palm = orientation.clone().multiply(turn(Y, Math.PI)).multiply(support.grip.clone().invert())
-        armPose(bones, support.arm, support.sign, target, palm, forward, together, 0)
+        armPose(bones, support.arm, support.sign, target, palm, forward, together, 0, brace)
       }
       if (actor.groundSlope) {
         // Match the support plane without shearing the rigid mesh.

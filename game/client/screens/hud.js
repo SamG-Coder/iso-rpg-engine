@@ -12,7 +12,7 @@ export class Hud {
   #notice
 
   // `walker` is told about every change.
-  constructor(walker) {
+  constructor(walker, sparring) {
     this.walker = walker
     this.button = document.createElement('button')
     this.button.className = 'pace'
@@ -35,6 +35,20 @@ export class Hud {
     this.rest = rest
     const hands = walker.actor.rig
     this.slots = []
+    if (sparring) {
+      const spar = document.createElement('button')
+      move.before(spar)
+      this.slots.push((item, npc) => {
+        spar.hidden = !npc
+        if (!npc) return
+        spar.textContent = 'Spar with ' + npc.name
+        spar.disabled = !!walker.action || !!sparring.target
+        spar.onclick = () => {
+          this.dismiss()
+          if (!sparring.start(npc)) this.#blocked()
+        }
+      })
+    }
     if (hands) {
       for (const side of SIDES) {
         const drop = document.createElement('button')
@@ -91,7 +105,7 @@ export class Hud {
 
   choose({ left, top }, travel, item, npc) {
     this.menu.querySelector('strong').textContent = npc?.name ?? 'Choose action'
-    for (const refresh of this.slots) refresh(item)
+    for (const refresh of this.slots) refresh(item, npc)
     this.move.onclick = () => {
       this.dismiss()
       travel()

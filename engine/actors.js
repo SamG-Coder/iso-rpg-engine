@@ -13,7 +13,10 @@ const TILE_PIXELS = [448, 896, 1264]
 const ALL_PIXELS = MAX_ACTORS * TILE_PIXELS[0] ** 2
 const SUN_PIXELS = 1024
 const MAX_JOINTS = 32 // keep these in step with actors.wgsl
-const MIDDLE = 0.95 // metres above the feet
+// Leave room for raised attachments without increasing the tile budget.
+// Match centreHeight in actors.wgsl, including the ground item case.
+const MIDDLE = 1.12
+const LOWER = MIDDLE - 0.45
 const ACTOR_FLOATS = 28 // ActorTile in actors.wgsl
 const MATERIAL = { skin: 1, cloth: 2, leather: 3, wood: 4 } // wood shares the ordinary lighting model
 
@@ -142,7 +145,7 @@ export class ActorLayer {
       info[start + 1] += MIDDLE
       info[start + 3] = i
       if (!skeleton) {
-        info[start + 1] -= 0.5
+        info[start + 1] -= LOWER
         info[start + 25] = 2
         this.device.queue.writeBuffer(actor.part.look, 32, actor.part.mount)
         return
@@ -156,7 +159,7 @@ export class ActorLayer {
         // Follow the hips down, so the whole body fits even when lying along the view axis.
         const height = (skeleton.world[13] - position[1]) / (sizes?.legs ?? 1)
         const low = Math.max(0, Math.min(1, (0.88 - height) / 0.36))
-        info[start + 1] -= 0.5 * low
+        info[start + 1] -= LOWER * low
         info[start + 25] = 1 + low
         info.set(actor.groundSlope, start + 26)
       }

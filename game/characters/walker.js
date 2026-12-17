@@ -46,7 +46,11 @@ export class Walker {
     return this.#action
   }
 
-  approachItem({ path, goal, heading }, begin) {
+  get approaching() {
+    return !!this.#approach
+  }
+
+  approach({ path, goal, heading }, begin) {
     if (this.#action) return false
     this.stop()
     this.path = path
@@ -93,6 +97,7 @@ export class Walker {
   }
 
   #energy(seconds, running) {
+    if (this.sparring) return
     const refill = this.#action === 'sleep' ? SLEEP_RECOVERY : IDLE_RECOVERY
     const rate = running ? -1 / ENDURANCE : 1 / refill
     this.stamina = Math.max(0, Math.min(1, this.stamina + seconds * rate))
