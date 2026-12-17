@@ -1,3 +1,5 @@
+import { otherHand } from './inventory.js'
+
 // A work action owns one clock. Scene changes happen at cues crossed by that
 // clock, even when a frame spans the cue. Movement reverses an uncommitted reach.
 export class Work {
@@ -19,7 +21,11 @@ export class Work {
     const { walker, action } = this
     if (interrupted) this.cancelled = true
     const reverse = this.cancelled && !this.committed
-    this.elapsed = Math.max(0, Math.min(action.duration, this.elapsed + (reverse ? -seconds : seconds)))
+    // A repeated action should release the current pose, without replaying
+    // earlier contacts in reverse. Single reaches still retrace their path.
+    const releasing = reverse && action.release
+    if (releasing) this.releaseTime = (this.releaseTime ?? 0) + seconds
+    else this.elapsed = Math.max(0, Math.min(action.duration, this.elapsed + (reverse ? -seconds : seconds)))
     const t = this.elapsed
     const actor = walker.actor
     const pose = {
@@ -27,14 +33,16 @@ export class Work {
       ready: 0, lift: 0, block: 0, guardHigh: 0, accent: 0, bounce: 0,
       follow: 0, sweep: 0, guardSide: 0, reaction: 0, extend: 0, hands: {},
     }
-    action.sample(pose, t, walker)
+    const fade = releasing ? ease(this.releaseTime / action.release) : 0
+    action.sample(pose, t, walker, fade)
     this.pose = pose
     actor.position[1] = this.floor + pose.rise * (actor.sizes?.legs ?? 1)
-    if (!this.committed && t >= action.contact) {
+    // Repeated 1/60 steps can land a few ulps short of the contact frame.
+    if (!this.committed && t + 1e-9 >= action.contact) {
       this.committed = true
       action.commit()
     }
-    if ((reverse && !t) || t >= action.duration) {
+    if ((reverse && !t) || fade === 1 || t >= action.duration) {
       walker.work = null
       actor.position[1] = this.floor
       if (this.committed) action.finish?.()
@@ -175,31 +183,95 @@ export function climb(sway) {
   }
 }
 
-export function chop(slot, low, sway) {
-  const beats = low ? 2 : 3
-  const contact = beats - 0.26
+// Stance distances in body units, shared with the approach planner.
+export const TREE_REACH = 0.74
+export const LOG_REACH = 0.66
+export const TREE_HEIGHT = 0.96
+
+// Contacts from the 60 fps exposure sheet, sampled on the work clock.
+// The short middle stroke carries directly into the larger final lift.
+const felling = [
+  { hit: 68 / 60, lift: 0.94 },
+  { hit: 134 / 60, lift: 0.84 },
+  { hit: 208 / 60, lift: 1 },
+]
+const splitting = [
+  { hit: 76 / 60, lift: 0.92 },
+  { hit: 154 / 60, lift: 1 },
+]
+
+export function chop(slot, low, sway, logCentre = 0.164) {
+  const strokes = low ? splitting : felling
+  const contact = strokes.at(-1).hit
+  const { side, sign } = slot
+  const other = otherHand(side)
   return {
-    label: low ? 'Cutting wood' : 'Felling tree', contact, duration: contact + (low ? 0.68 : 1.29),
-    sample(pose, t) {
-      const phase = t < beats ? t % 1 : 1
-      const drive = pulse(phase, 0.34, 0.74, 0.75, 1)
-      const load = pulse(phase, 0, 0.31, 0.34, 0.68)
-      const weight = pulse(t, 0, 0.3, contact + 0.1, contact + 0.66)
-      const sign = slot.sign
-      pose.lean = (low ? 0.62 : 0.12) * weight + 0.21 * drive
-      pose.drop = (low ? 0.32 : 0.035) * weight + 0.056 * drive
-      pose.pelvis = sign * (load - drive) * 0.83
-      pose.twist = sign * (load - drive) * 0.48
-      pose.hands[slot.side] = {
+    label: low ? 'Cutting wood' : 'Felling tree',
+    contact, duration: contact + (low ? 1.02 : 1.37), release: 0.44,
+    sample(pose, t, walker, fade = 0) {
+      const scale = walker.actor.sizes?.legs ?? 1
+      const weight = (1 - fade) * pulse(t, 0, 0.39, contact + 0.35, contact + 0.96)
+      const stroke = strokes.find(({ hit }) => t <= hit + 0.43) ?? strokes.at(-1)
+      const time = t - stroke.hit
+      // Hips lead the chest and wrist. The knees continue to bend for
+      // two frames while the tool stays in contact.
+      const load = pulse(time, -0.66, -0.42, -0.41, -0.09) * stroke.lift
+      const turn = pulse(time, -0.37, -0.045, 0.055, 0.42)
+      const press = pulse(time, -0.32, 0.035, 0.09, 0.43)
+      const lift = pulse(time, -0.65, -0.37, -0.35, -0.015) * stroke.lift
+      const swing = ease((time + 0.34) / 0.34)
+      const drive = swing * swing - ease((time - 0.035) / 0.39)
+      const arc = Math.sin(Math.PI * swing)
+      const recoil = pulse(time, 0.035, 0.11, 0.11, 0.36)
+
+      // Step out once, then transfer weight between fixed ankle targets.
+      const step = pulse(t, 0.09, 0.37, contact + 0.48, contact + 0.84)
+      const stride = step * (1 - fade)
+      const clearance = 0.046 * Math.sin(Math.PI * stride)
+      pose.feet = { [other]: [-sign * 0.09 * stride, clearance, 0.14 * stride] }
+      pose.lead = slot
+      pose.ready = 0.36 * weight
+      pose.lift = lift * weight
+      pose.accent = turn * weight
+      pose.lateral = sign * weight * (0.044 * load - 0.059 * turn)
+      pose.shift = weight * (low ? -0.085 - 0.065 * load + 0.045 * press : -0.055 * load + 0.051 * press)
+      // A pile can be up to three logs high when landing space is limited.
+      const depth = (logCentre + 0.4107) / scale
+      const crouch = Math.max(-0.07, 0.84 - depth)
+      pose.drop = weight * (low ? 0.17 - 0.081 * load + crouch * press : 0.073 - 0.023 * load + 0.105 * press)
+      pose.kneeOut = weight * (low ? 0.36 : 0.15)
+      pose.pelvis = sign * weight * (low ? 0.58 : 1.05) * (load - turn)
+      pose.twist = sign * weight * (low ? 0.28 : 0.53) * (lift - press)
+      pose.lean = weight * (low ? 0.39 - 0.32 * load + 0.46 * press : 0.14 - 0.12 * load + 0.26 * press)
+      pose.roll = -sign * weight * (0.076 * lift - 0.08 * press)
+
+      // The grip is in body units. The rigid props keep their world size.
+      const height = low ? depth : TREE_HEIGHT - 0.124 / scale
+      const reach = low ? LOG_REACH - 0.218 / scale : TREE_REACH - 0.3405 / scale
+      const ready = low ? 1.03 : 1.12
+      pose.hands[side] = {
         point: [
-          sign * (0.31 + 0.08 * load - 0.19 * drive),
-          (low ? 0.8 : 1.15) + 0.44 * load - (low ? 0.43 : 0.27) * drive,
-          0.27 + 0.19 * drive,
+          sign * (0.31 * (1 - drive) + (low ? -0.07 : 0.14) * lift + 0.04 * arc),
+          ready + (low ? 0.69 : 0.42) * lift + (height - ready) * drive + 0.035 * recoil,
+          0.32 - (low ? 0.055 : 0.17) * lift + (reach - 0.32) * drive + (low ? 0.18 : -0.19 * swing) * arc - 0.035 * recoil,
         ],
-        weight, pitch: 0.59 - 1.04 * load + (low ? 1.63 : 1.02) * drive,
+        weight,
+        pitch: 0.48 - (low ? 1.12 : 0.92) * lift + (low ? 1.42 : 0.29) * drive - 0.13 * recoil,
+        yaw: sign * (low ? 0.09 : 0.48) * lift, spin: -Math.PI / 2,
       }
-      const impact = Math.max(0, phase - 0.74)
-      sway(0.025 * Math.sin(impact * 24) * Math.exp(-12 * impact), ease((t - contact) / 1.18))
+      pose.hands[other] = {
+        point: [
+          -sign * (0.34 + 0.12 * press),
+          1.02 + 0.15 * load - (low ? 0.37 : 0.11) * press,
+          0.27 + 0.09 * load - 0.11 * turn,
+        ],
+        weight, pitch: 1.23,
+      }
+      if (!low) {
+        const shake = time > 0 ? 0.018 * Math.sin(time * 25) * Math.exp(-12 * time) : 0
+        const fall = ease((t - contact - 0.14) / 1.21)
+        sway(shake * weight, fall * fall)
+      }
     },
   }
 }

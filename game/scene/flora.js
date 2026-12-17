@@ -3,6 +3,7 @@
 import { growGrass, growPlant, growTree } from '../../content/treegen.js'
 import { PLACES } from './places.js'
 import { SPECIES } from './species.js'
+import { lowerBark } from './resources.js'
 import { TRODDEN, TURF, grassesOf } from './turf.js'
 
 // Plants of the garden at the start are seen from close by, so they get a finer card as well.
@@ -50,7 +51,12 @@ export class Flora {
     const grown = this.#queue.then(async () => {
       const followsGround = kind === 'grass'
       const closeDensity = SEEN_CLOSE.has(name) ? CLOSE_DENSITY : undefined
-      const record = await this.engine.addSpecies(name, await model, { followsGround, closeDensity })
+      const grownModel = await model
+      const record = await this.engine.addSpecies(name, grownModel, { followsGround, closeDensity })
+      if (kind === 'tree') {
+        const bark = grownModel.parts.find((part) => !part.leaf)
+        if (bark) this.engine.world.species[record.index].bark = lowerBark(bark, SPECIES[name].trunk)
+      }
       this.announce({ name, record })
     })
     this.#queue = grown.catch((error) => {

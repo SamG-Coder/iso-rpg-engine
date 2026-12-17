@@ -250,7 +250,8 @@ function armFor(actor, side, prop) {
   const arm = ['upperarm', 'forearm', 'hand', 'fingers', 'tips'].map((bone) =>
     actor.skeleton.names.indexOf(bone + '.' + side),
   )
-  const grip = turn(Z, -sign * prop.carry.grip).multiply(turn(X, Math.PI / 2)).multiply(turn(Y, -sign * Math.PI / 2))
+  const spin = prop.carry.mirror === false ? 1 : -sign
+  const grip = turn(Z, -sign * prop.carry.grip).multiply(turn(X, Math.PI / 2)).multiply(turn(Y, spin * Math.PI / 2))
   return { side, arm, sign, grip }
 }
 
@@ -724,7 +725,11 @@ export class Hands {
       if (target) {
         const goal = new Vector3(...target.point).multiplyScalar(sizes.legs).applyQuaternion(forward).add(origin)
         point.lerp(goal, target.weight)
-        const tilt = forward.clone().multiply(turn(X, target.pitch)).multiply(grip.clone().invert())
+        const tilt = forward.clone()
+          .multiply(turn(Y, target.yaw ?? 0))
+          .multiply(turn(X, target.pitch))
+          .multiply(turn(Y, target.spin ?? 0))
+          .multiply(grip.clone().invert())
         hand.slerp(tilt, target.weight)
       }
       if (this.gesture) {

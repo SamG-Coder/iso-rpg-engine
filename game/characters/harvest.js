@@ -1,10 +1,8 @@
 import { SIDES } from './inventory.js'
-import { resourceAt } from '../scene/resources.js'
+import { barkDistance, resourceAt } from '../scene/resources.js'
 import { Fallen } from '../scene/fallen.js'
 import { axe, stick, stone, wood } from './crafting.js'
-import { Work, gatherLow, pluck, scoop, climb, chop } from './work.js'
-
-const LOG_REACH = 0.66
+import { Work, gatherLow, pluck, scoop, climb, chop, LOG_REACH, TREE_REACH, TREE_HEIGHT } from './work.js'
 
 // Approach logs broadside so the hero's feet stay clear of their ends.
 function headings(source, toward) {
@@ -27,10 +25,14 @@ function* stancesFor(walker, source, distance, sideOffset = 0, from) {
   // The kneeling clip reaches diagonally. Align its fingertips with the
   // nearest edge of a rock, including large boulders.
   const size = scale + source.radius / Math.hypot(distance, sideOffset)
-  const reach = distance * size
   for (const heading of headings(source, toward)) {
     const sin = Math.sin(heading)
     const cos = Math.cos(heading)
+    let reach = distance * size
+    if (source.bark && distance === TREE_REACH) {
+      const height = land.height(source.x - reach * sin, source.z - reach * cos) - source.base
+      reach = distance * scale + barkDistance(source, heading, height + TREE_HEIGHT * scale)
+    }
     const goal = [
       source.x - reach * sin - sideOffset * size * cos,
       source.z - reach * cos + sideOffset * size * sin,
@@ -189,14 +191,15 @@ export class Harvest {
   }
 
   #cut(source, slot, logs) {
-    return this.#start(source, logs ? LOG_REACH : 0.74, (plan) => {
+    return this.#start(source, logs ? LOG_REACH : TREE_REACH, (plan) => {
       const { world } = this.realm.engine
       const canCut = (pile) => !stancesFor(this.walker, pile, LOG_REACH, 0, plan.goal).next().done
       const sites = logs ? null : this.fallen.sites(source, plan, true, this.walker.land, canCut)
       if (!logs && !sites.length) return
+      const logCentre = logs ? source.pieces.at(-1).y - this.walker.land.height(...plan.goal) : 0
       const motion = chop(slot, logs, (shake, fall) => {
         if (!logs) world.tilt(source.chunk, source.index, shake + fall * Math.PI / 2, plan.heading)
-      })
+      }, logCentre)
       return {
         ...motion,
         commit: () => {
