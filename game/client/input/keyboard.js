@@ -14,7 +14,7 @@ const ACTIONS = {
   q: ['turn', -1],
   e: ['turn', 1],
   m: ['page', 'map'],
-  i: ['page', 'character'],
+  i: ['page', 'inventory'],
   c: ['page', 'character'],
   escape: ['page', 'menu'],
   l: ['lantern'],

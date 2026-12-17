@@ -1,0 +1,99 @@
+.bag-toggle,
+.backpack {
+  position: fixed;
+  inset: auto max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) auto;
+  margin: 0;
+  font: 16px/1.2 "Palatino Linotype", Palatino, "Book Antiqua", "URW Palladio L", serif;
+  color: #fff6e2;
+  background: linear-gradient(145deg, #312419fa, #140f0bfa);
+  border: 1px solid #ab8652;
+  box-shadow: inset 0 0 0 3px #1f1711, 0 4px 18px #0007;
+  border-radius: 7px;
+}
+.bag-toggle {
+  z-index: 5;
+  min-width: 58px;
+  height: 50px;
+  cursor: pointer;
+}
+.bag-toggle:hover, .bag-toggle[aria-expanded="true"] {
+  background: #664429;
+}
+.backpack {
+  bottom: calc(max(20px, env(safe-area-inset-bottom)) + 60px);
+  box-sizing: border-box;
+  width: min(360px, 100vw - 32px);
+  max-height: calc(100dvh - 110px);
+  overflow: auto;
+  padding: 14px;
+}
+.backpack header, .backpack h2 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 19px;
+  font-weight: normal;
+  color: #ecce92;
+  margin: 0 0 9px;
+}
+.backpack h2 {
+  margin-top: 18px;
+}
+.hand-slots, .bag-items {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+.backpack button {
+  font: inherit;
+  color: #ffe9c2;
+  border: 1px solid #795f38;
+  background: #170f0ba8;
+  border-radius: 4px;
+  padding: 9px;
+  cursor: pointer;
+}
+.backpack button:disabled {
+  color: #b09e86;
+  cursor: default;
+}
+.backpack button:focus {
+  outline: 2px solid #ffe9c2;
+  outline-offset: 1px;
+}
+.backpack header button {
+  font: 24px/1 sans-serif;
+  padding: 4px 9px;
+  background: transparent;
+  border: 0;
+}
+.backpack button[aria-pressed] {
+  text-align: left;
+  color: #d0ae79;
+  font-size: 13px;
+}
+.backpack strong {
+  display: block;
+  margin-top: 4px;
+  color: #fff4df;
+  font: 16px/1.2 "Palatino Linotype", Palatino, serif;
+}
+.backpack button[aria-pressed="true"], .backpack button:enabled:hover {
+  background: #50361e;
+  border-color: #e4bc73;
+}
+.backpack footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 14px;
+}
+.backpack footer button {
+  flex: auto;
+  font-size: 15px;
+  min-height: 40px;
+}
+@media (max-width: 360px) {
+  .bag-toggle { right: 8px; min-width: 44px; }
+  .stamina { width: 150px; }
+}

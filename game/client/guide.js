@@ -37,6 +37,7 @@ export class Guide {
   update(seconds, lead) {
     this.#searched += seconds
     if (lead) this.#follow(lead)
+    if (this.walker.approaching) this.#goal = this.walker.path.at(-1) ?? this.#goal
     this.#mark(seconds, !lead && this.walker.path.length > 0)
   }
 

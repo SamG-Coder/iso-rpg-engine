@@ -130,12 +130,11 @@ fn posed(v: Vertex) -> Drawn {
     let free = select(0.24, 0.75, look.hair > 0.5);
     p += down * (free * t * t / inverseLength);
   }
-  if (tile.water.y > 0.0) {
-    // Loose folds and locks spread against the same support plane in both render passes.
-    let floorY = tile.middle.y - centreHeight(tile);
-    let slope = dot(p.xz - tile.middle.xz, tile.water.zw);
-    p.y = max(p.y, floorY + 0.004) + contact * slope;
-  }
+  // Keep the soles above the support plane through clip blends as well as
+  // kneeling. Only ground poses have a slope correction for cloth and hair.
+  let floorY = tile.middle.y - centreHeight(tile);
+  let slope = dot(p.xz - tile.middle.xz, tile.water.zw);
+  p.y = max(p.y, floorY + 0.004) + contact * slope;
   return Drawn(vec4f(), (m * vec4f(normal, 0.0)).xyz, v.colour, v.hair, p, v.position, wetnessAt(v.actor, v.position.y));
 }
 
