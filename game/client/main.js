@@ -10,7 +10,6 @@ import woodland from '../assets/props/woodland.glb?url'
 import { Walker } from '../characters/walker.js'
 import { Wardrobe } from '../characters/wardrobe.js'
 import { siteFor } from '../scene/firepits.js'
-import { lanternFor } from '../scene/lantern.js'
 import { START } from '../scene/map.js'
 import { Realm } from '../scene/realm.js'
 import { createCloseUp } from './closeup.js'
@@ -90,7 +89,7 @@ function createGame(engine, realm, hero, walker, input, npcs) {
     else backpack.panel.hidePopover()
   })
   input.addEventListener('pace', () => hud.toggle())
-  input.addEventListener('lantern', () => hud.toggleLantern())
+  input.addEventListener('torch', () => hud.toggleTorch())
   input.addEventListener('zoom', ({ detail }) => {
     zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, zoom * detail))
     rate = ZOOM.rate
@@ -104,8 +103,8 @@ function createGame(engine, realm, hero, walker, input, npcs) {
     walker.update(seconds)
     if (daylight.advance(seconds, walker.sleepSeconds, walker.moving)) engine.sun = daylight.sun
     fires.advance(daylight.elapsed)
-    engine.lantern = lanternFor(walker)
     sparring.update(seconds)
+    engine.torch = hero.rig.litTorch
     for (const npc of npcs) npc.update(seconds, hero, sparring.target === npc)
     scoreboard.update()
     hud.update()

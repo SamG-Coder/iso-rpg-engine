@@ -136,7 +136,7 @@ export class Renderer {
     this.actors = new ActorLayer(device, this.actorPipelines)
     this.wading = new Wading(world, this.wake, this.drops)
     const buffer = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST })
-    this.viewData = new Float32Array(76 + 4 * MAX_FIRES)
+    this.viewData = new Float32Array(80 + 4 * MAX_FIRES)
     this.view = buffer(this.viewData.byteLength, GPUBufferUsage.UNIFORM)
     this.rigid = new RigidBatch(device, this.rigidPipeline, this.view)
     this.visible = buffer(WINDOW_CHUNKS ** 2 * MAX_INSTANCES * 4, GPUBufferUsage.STORAGE)
@@ -294,7 +294,7 @@ export class Renderer {
 
   // `historyLimit` caps how many old frames a pixel may lean on. `cacheRefreshes` does so for the cache.
   // A `finished` image needs no more light. Only its water moves on.
-  render(camera, { time, sky, lantern, fires, historyLimit, cacheRefreshes, debugView, finished, cut, softness, marker }) {
+  render(camera, { time, sky, lantern, torch, fires, historyLimit, cacheRefreshes, debugView, finished, cut, softness, marker }) {
     const { device, size, world } = this
     const past = this.previous ?? camera
     const reset = !this.previous || past.heading !== camera.heading
@@ -315,6 +315,8 @@ export class Renderer {
 
     const encoder = device.createCommandEncoder()
     this.moveActors(encoder, camera, time)
+    // Resolve the tip after IK, in the same frame as the hand and mesh.
+    const tip = torch ? torch.position : [0, 0, 0]
     this.viewData.set([
       ...[...camera.right, camera.pixelsPerMetre],
       ...[...camera.up, past.pixelsPerMetre],
@@ -336,6 +338,7 @@ export class Renderer {
       ...[...camera.shift, ...world.tiltDirection],
       ...this.wake.view,
       ...this.changedPixels(camera),
+      ...tip, torch ? 1 : 0,
       ...nearby.flatMap(({ x, y, z, strength }) => [x, y, z, strength]),
     ])
     device.queue.writeBuffer(this.view, 0, this.viewData)

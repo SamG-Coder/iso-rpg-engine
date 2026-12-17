@@ -6,6 +6,7 @@ const SAVED = 'pace' // where the choice is kept in this browser
 
 export class Hud {
   #notice
+  #noticeTimer
 
   // `walker` is told about every change.
   constructor(walker, sparring, harvest, daylight) {
@@ -27,16 +28,13 @@ export class Hud {
     this.menu.className = 'ground-actions'
     this.menu.popover = 'auto'
     this.menu.innerHTML = `<strong>Choose action</strong>
-      <button>Move here</button><button>Rest</button><button>Light lantern</button><button>Cancel</button>`
-    const [move, rest, lantern, cancel] = this.menu.querySelectorAll('button')
+      <button>Move here</button><button>Rest</button><button>Light torch</button><button>Cancel</button>`
+    const [move, rest, torch, cancel] = this.menu.querySelectorAll('button')
     this.move = move
     this.rest = rest
-    this.lantern = lantern
+    this.torch = torch
     this.cancel = cancel
-    lantern.onclick = () => {
-      this.dismiss()
-      this.toggleLantern()
-    }
+    torch.onclick = () => this.toggleTorch()
     const hands = walker.actor.rig
     this.slots = []
     if (sparring) {
@@ -105,7 +103,12 @@ export class Hud {
     this.lit = !!this.pit?.fuel
     this.rest.hidden = !!this.pit && !this.walker.action
     this.move.hidden = !!this.pit
-    this.lantern.hidden = source?.kind !== 'site' && !this.pit
+    this.torch.hidden = source?.kind !== 'site' && !this.pit
+    if (!this.torch.hidden) {
+      const { label, reason } = this.walker.actor.rig.torchChoice()
+      this.torch.textContent = reason ? label + ' · ' + reason : label
+      this.torch.disabled = !!reason
+    }
     this.menu.querySelector('strong').textContent = npc?.name ?? source?.name ?? 'Choose action'
     this.#fuel()
     for (const old of this.menu.querySelectorAll('.harvest')) old.remove()
@@ -170,9 +173,10 @@ export class Hud {
     this.update()
   }
 
-  #blocked() {
-    clearTimeout(this.#notice)
-    this.#notice = setTimeout(() => {
+  #blocked(message = 'Find clear, dry ground') {
+    clearTimeout(this.#noticeTimer)
+    this.#notice = message
+    this.#noticeTimer = setTimeout(() => {
       this.#notice = null
     }, 2500)
   }
@@ -203,7 +207,7 @@ export class Hud {
     if (action === 'sleep') {
       const warmth = this.walker.camp?.pit.fuel ? 'Warm · ' : ''
       text = warmth + this.daylight.time + ' · Wake up'
-    } else if (!action && this.#notice) text = 'Find clear, dry ground'
+    } else if (!action && this.#notice) text = this.#notice
     else if (!action && running && exhausted) text = 'Winded · Rest'
     if (this.prompt.textContent === text) return
     this.prompt.textContent = text
@@ -212,9 +216,12 @@ export class Hud {
     this.energy.title = action ? label : 'Rest where you stand to regain stamina faster'
   }
 
-  toggleLantern() {
-    this.walker.lantern = !this.walker.lantern
-    this.lantern.textContent = this.walker.lantern ? 'Extinguish lantern' : 'Light lantern'
+  toggleTorch() {
+    const choice = this.walker.actor.rig.torchChoice()
+    if (choice.reason) return this.#blocked(choice.reason)
+    if (this.open) this.dismiss()
+    choice.start()
+    this.#notice = null
   }
 
   toggle() {

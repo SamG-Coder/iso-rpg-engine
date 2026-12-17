@@ -21,7 +21,7 @@ function scene() {
   const ground = new Set()
   const layer = { ground, createPart: (_, options) => options }
   const walker = new Walker(actor, motions, land)
-  const hands = new Hands(walker, layer, { tool: {}, shield: {} })
+  const hands = new Hands(walker, layer, { tool: {}, shield: {}, torch: {} })
   actor.rig = hands
   const tool = { ...PROPS.sword, mesh: 'tool' }
   hands.equip('R', tool, { material: 'leather' })
@@ -54,6 +54,61 @@ for (const side of ['L', 'R']) {
     assert.equal(item.part.material, 'leather')
   })
 }
+
+test('the torch shortcut uses a free hand and follows the same torch through hand and ground transfers', () => {
+  const { hands, ground, walker, actor } = scene()
+  actor.position = [3, 0, 0]
+  hands.layer.createPart = (_, options) => ({ ...options, destroy() {} })
+  const torch = hands.inventory.add(PROPS.torch)
+  hands.equip('L', 'shield')
+  hands.equip('R', 'shield')
+  assert.equal(hands.torchChoice().reason, 'Hands full')
+  assert.ok(hands.inventory.bag.has(torch))
+  hands.stow('R')
+  assert.ok(hands.torchChoice().start())
+  assert.equal(hands.torch.side, 'R')
+  assert.equal(hands.held('L'), PROPS.shield)
+  assert.ok(hands.wear(torch, 'L'))
+  assert.equal(hands.torch.side, 'L')
+  assert.ok(hands.putDown('L'))
+  assert.equal(hands.litTorch, null)
+  walker.update(hands.kneelTime)
+  assert.equal(hands.torchChoice().reason, 'Pick up your torch')
+  const dropped = [...ground].find((item) => item.instance === torch)
+  assert.ok(hands.pickUp(dropped, 'L'))
+  walker.update(0)
+  walker.update(hands.kneelTime)
+  assert.equal(hands.torch.instance, torch)
+  assert.ok(hands.litTorch)
+  assert.ok(hands.torchChoice().start())
+  assert.ok(hands.inventory.bag.has(torch))
+  assert.equal(hands.litTorch, null)
+})
+
+test('the flame follows the current grip and suspends through rest and swimming', () => {
+  const { hands, walker } = scene()
+  hands.equip('L', 'torch')
+  const light = hands.litTorch
+  const { mount } = hands.torch.part
+  mount[5] = 1
+  mount[13] = 1
+  assert.deepEqual(light.position, [0, 1.425, 0])
+  assert.ok(walker.rest())
+  assert.equal(hands.litTorch, null)
+  walker.update(motions['lie-down'].seconds + hands.transferTime)
+  assert.equal(walker.action, 'sleep')
+  assert.equal(hands.litTorch, null)
+  walker.wake()
+  assert.equal(hands.litTorch, null)
+  walker.update(motions.rise.seconds + hands.transferTime)
+  assert.ok(hands.litTorch)
+  walker.land.depth = () => 2
+  for (let i = 0; i < 60; i++) walker.update(1 / 60)
+  assert.equal(hands.litTorch, null)
+  walker.land.depth = () => 0
+  for (let i = 0; i < 60; i++) walker.update(1 / 60)
+  assert.ok(hands.litTorch)
+})
 
 test('cancelling before contact restores the same ground item and mount', () => {
   const { hands, item, ground, walker, actor } = scene()

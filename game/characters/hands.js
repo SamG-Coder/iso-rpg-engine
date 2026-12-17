@@ -30,6 +30,13 @@ export const low = { drop: 0.52, forward: 0.12, swing: 0.095, pitch: 1.05, yaw: 
 const high = { drop: 0.47, forward: 0.13, swing: 0.04, pitch: 0.64, yaw: -0.06, grip: 0.29 }
 const shared = { drop: 0.29, forward: 0.36, advance: 0.025, swing: 0.024, pitch: 0.74, yaw: 0.28, grip: 0 }
 export const PROPS = {
+  torch: {
+    name: 'Torch',
+    mesh: 'torch',
+    finish: oak,
+    carry: { drop: 0.21, forward: 0.37, advance: 0.04, swing: 0.036, pitch: 0.37, yaw: 0.33, grip: 0, upright: true },
+    rest: { side: 0.46, forward: 0.28, height: 0.058, face: 1, span: 0.06, rear: 0.15, end: 0.47 },
+  },
   sword: {
     name: 'Sword',
     power: 3,
@@ -155,14 +162,15 @@ function carryPose(actor, shoulder, side, carry, forward, scale, turnRate) {
     if (clip.startsWith('walk') || clip.startsWith('run')) swing += weight * Math.sin(phase * 2 * Math.PI - 0.5)
   }
   const beat = swing * side
-  const lift = 0.16 * run + carry.swing * 0.2 * beat
+  const lift = (carry.upright ? 0.05 : 0.16) * run + carry.swing * 0.2 * beat
   const point = new Vector3(side * 0.14 - turnRate * 0.035, lift - carry.drop, carry.forward + carry.swing * beat + (carry.advance ?? 0.13) * run)
   // Float occupied hands ahead of the shoulders. The free arm keeps the
   // stroke and the support grip still follows the same rigid attachment.
   if (actor.afloat) point.lerp(new Vector3(side * 0.12, -0.14, 0.31), actor.afloat)
   point.multiplyScalar(scale).applyQuaternion(forward).add(shoulder)
   const hand = forward.clone().multiply(turn(Y, side * carry.yaw - turnRate * 0.17))
-  hand.multiply(turn(X, Math.PI / 2 + carry.pitch - carry.swing * 1.3 * beat - 0.46 * run)).multiply(turn(Y, Math.PI))
+  const pitch = carry.pitch - carry.swing * 1.3 * beat - (carry.upright ? 0.08 : 0.46) * run
+  hand.multiply(turn(X, Math.PI / 2 + pitch)).multiply(turn(Y, Math.PI))
   return { point, hand }
 }
 
@@ -277,6 +285,39 @@ export class Hands {
 
   held(side) {
     return this.inventory.at(side)?.prop
+  }
+
+  get torch() {
+    for (const slot of this.inventory.slots.values()) {
+      if (slot.prop === PROPS.torch) return slot
+    }
+  }
+
+  get litTorch() {
+    if (this.walker.actor.afloat || this.walker.actor.groundSlope) return null
+    const slot = this.torch
+    if (!slot) return null
+    const { mount } = slot.part
+    return {
+      get position() {
+        // The flame starts just inside the wrapping, on local +Y.
+        return [0, 1, 2].map((i) => mount[12 + i] + 0.425 * mount[4 + i])
+      },
+    }
+  }
+
+  // A shortcut for the same item in the bag. Never displace other gear.
+  torchChoice() {
+    const held = this.torch
+    const label = held ? 'Stow torch' : 'Light torch'
+    if (this.walker.action || this.walker.approaching || this.walker.sparring) return { label, reason: 'Busy' }
+    if (held) return { label, start: () => this.stow(held.side) }
+    if (this.walker.actor.afloat) return { label, reason: 'Reach shore first' }
+    const item = Array.from(this.inventory.bag).find(({ prop }) => prop === PROPS.torch)
+    if (!item) return { label, reason: 'Pick up your torch' }
+    const side = SIDES.find((key) => !this.held(key))
+    if (!side) return { label, reason: 'Hands full' }
+    return { label, start: () => this.wear(item, side) }
   }
 
   get transferTime() {

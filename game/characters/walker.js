@@ -27,7 +27,6 @@ export class Walker {
   stamina = 1
   sleepSeconds = 0 // portion of the last update spent asleep
   camp = null
-  lantern = false
   exhausted = false
   work = null
   sparring = null // the partner to face, independent of travel direction
