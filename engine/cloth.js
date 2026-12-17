@@ -68,7 +68,7 @@ export class Cloth {
   swing = new Spring()
   trail = new Spring()
 
-  update({ position: [x, , z], heading, motion, skeleton, soak, afloat: swimming = 0 }, time, pose) {
+  update({ position: [x, , z], heading, motion, skeleton, soak, afloat: swimming = 0, bankSlope }, time, pose) {
     const dt = time - this.time
     const dx = x - this.x
     const dz = z - this.z
@@ -148,7 +148,9 @@ export class Cloth {
     }
     this.lift.offset = Math.max(clearance + running * 0.38, this.lift.offset)
     // Make room for the driving knee and the recovering heel even during acceleration.
-    this.flare.offset = Math.max(running * 0.085, this.flare.offset)
+    const uphill = bankSlope ? bankSlope[0] * Math.sin(heading) + bankSlope[1] * Math.cos(heading) : 0
+    const climbing = Math.min(1, clearance / 0.15) * Math.min(1, uphill / 0.45)
+    this.flare.offset = Math.max(running * 0.085, climbing * 0.08, this.flare.offset)
   }
 
   write(data, start) {

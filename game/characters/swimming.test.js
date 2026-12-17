@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { compose, loadModel } from '../../engine/model.js'
 import { Land } from '../scene/land.js'
 import { WADE } from '../scene/walking.js'
+import { Hands } from './hands.js'
 import { Walker } from './walker.js'
 
 const { motions } = JSON.parse(readFileSync(new URL('../assets/hero/parts.json', import.meta.url)))
@@ -69,6 +71,57 @@ test('a click within the arrival radius still crosses the entry and exit depths'
   assert.equal(actor.afloat, 0)
   assert.ok(actor.position[2] >= -0.11)
   assert.equal(walker.path.length, 0)
+})
+
+test('releasing the stick glides into tread but an explicit stop cancels the glide', () => {
+  const { actor, walker, advance, weight } = shoreline(() => -2)
+  walker.steer = [0, 1]
+  advance(120)
+  const z = actor.position[2]
+  walker.steer = null
+  advance(90)
+  assert.ok(actor.position[2] > z && actor.position[2] < z + 0.15)
+  assert.ok(weight('tread-deep') > 0.99)
+  walker.steer = [0, 1]
+  advance(60)
+  walker.stop()
+  const stopped = actor.position[2]
+  advance(90)
+  assert.equal(actor.position[2], stopped)
+})
+
+test('both ankles stay planted in world space on a sloping bank during launch and rise', async (t) => {
+  const model = new URL('../assets/hero/human.glb', import.meta.url)
+  t.mock.method(globalThis, 'fetch', async () => new Response(readFileSync(model)))
+  const { skeleton } = await loadModel(model)
+  const { actor, walker, advance } = shoreline((x) => -0.46 + 0.47 * Math.abs(x - 3.5) - 0.47 * 3.5)
+  actor.skeleton = skeleton
+  actor.heading = Math.PI / 2
+  const rig = new Hands(walker)
+  const place = new Float32Array(16)
+  walker.steer = [1, 0]
+  let previous
+  let plants = 0
+  for (let i = 0; i < 615; i++) {
+    advance(1)
+    compose(place, 0, actor.position, 0, [0, Math.sin(actor.heading / 2), 0, Math.cos(actor.heading / 2)], 0)
+    skeleton.pose(actor.motion, place, undefined, rig)
+    assert.ok(skeleton.world.every(Number.isFinite))
+    if (walker.plant?.weight !== 1) {
+      previous = null
+      continue
+    }
+    const ankles = ['foot.L', 'foot.R'].flatMap((name) => {
+      const start = skeleton.names.indexOf(name) * 16 + 12
+      return [...skeleton.world.slice(start, start + 3)]
+    })
+    if (!previous) {
+      plants++
+      previous = ankles
+    }
+    assert.ok(ankles.every((value, j) => Math.abs(value - previous[j]) < 0.005))
+  }
+  assert.equal(plants, 2)
 })
 
 test('a route crosses a submerged ledge, stops in deep water and returns by steering', () => {

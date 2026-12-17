@@ -18,6 +18,7 @@ struct ActorTile {
   // Depth, pose (-1 afloat, 0 standing, 1 entering rest, 2 grounded),
   // then the ground slope in x and z or the bed offset and zero when afloat.
   water: vec4f,
+  bankSlope: vec2f,
 }
 
 fn groundContact(tile: ActorTile) -> f32 {

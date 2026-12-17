@@ -78,6 +78,33 @@ function reach(start, target, pole, upper, lower) {
   return { elbow, wrist: start.clone().addScaledVector(axis, distance) }
 }
 
+// The bend plane comes from the unshifted clip. Using a translated hip
+// here can flip a nearly straight knee across the leg axis.
+function bendLeg(thigh, shin, ankle, start, target, soften = 0) {
+  const hip = position(thigh)
+  const knee = position(shin)
+  const upper = knee.clone().sub(hip)
+  const lower = ankle.clone().sub(knee)
+  const axis = ankle.clone().sub(hip).normalize()
+  const bend = upper.clone().addScaledVector(axis, -axis.dot(upper))
+  // When the downhill foot runs out of reach, ease towards full extension
+  // instead of letting the knee snap straight at the end of a stride.
+  const distance = target.distanceTo(start)
+  const limit = upper.length() + lower.length() - soften
+  if (soften && distance > limit) {
+    const length = limit + soften * (1 - Math.exp((limit - distance) / soften))
+    target.lerp(start, 1 - length / distance)
+  }
+  const { elbow: middle, wrist: end } = reach(start, target, bend, upper.length(), lower.length())
+  const align = (bone, from, to, origin) => {
+    const swing = new Quaternion().setFromUnitVectors(from.normalize(), to.normalize())
+    bone.makeRotationFromQuaternion(rotation(bone).premultiply(swing)).setPosition(origin)
+  }
+  align(thigh, upper, middle.clone().sub(start), start)
+  align(shin, lower, end.clone().sub(middle), middle)
+  return end
+}
+
 // Swing the bone without losing its roll. Blend back into the original clip
 // from the shoulder outwards so the bones stay connected during release.
 function armPose(bones, arm, side, point, hand, forward, weight, reachDown, brace = 0) {
@@ -472,12 +499,53 @@ export class Hands {
     this.walker.actor.attachments = Array.from(this.inventory.slots.values(), (slot) => slot.part)
   }
 
+  // Roll the sole onto the bank as it approaches the bed. Leave the upper
+  // body on the waterline and release the foot as the knee tucks.
+  #bankPose(skeleton, origin, scale) {
+    const { actor, plant } = this.walker
+    const { bankSlope: [dx, dz], bedOffset } = actor
+    const normal = new Vector3(-dx, 1, -dz).normalize()
+    for (const side of SIDES) {
+      const bone = (name) => this.#bones[this.#joints[name + '.' + side]]
+      const thigh = bone('thigh')
+      const foot = bone('foot')
+      const toe = bone('toe')
+      const ankle = position(foot)
+      const offset = ankle.clone().sub(origin)
+      const weight = smooth((0.34 - (offset.y - bedOffset) / scale) / 0.2)
+      if (!weight) continue
+      const target = ankle.clone()
+      const tilt = new Quaternion().slerp(new Quaternion().setFromUnitVectors(Y, normal), weight)
+      if (plant) {
+        const facing = turn(Y, plant.heading)
+        const stance = new Vector3(side === 'L' ? 0.13 : -0.13, 0, -0.019).multiplyScalar(scale).applyQuaternion(facing)
+        stance.x += origin.x + plant.x - actor.position[0]
+        stance.z += origin.z + plant.z - actor.position[2]
+        stance.y = origin.y + bedOffset + 0.095 * scale
+        target.lerp(stance, plant.weight)
+        // Rotate the foot and toe as a unit from the authored pose to flat.
+        const bind = new Matrix4().fromArray(skeleton.unbind, this.#joints['foot.' + side] * 16)
+        const flat = facing.multiply(rotation(bind).invert()).multiply(rotation(foot).invert())
+        tilt.multiply(new Quaternion().slerp(flat, plant.weight))
+      }
+      // Do not pull a recovering heel downhill before it takes weight.
+      const rise = dx * (target.x - origin.x) + dz * (target.z - origin.z)
+      const free = smooth((actor.afloat ?? 0) / 0.55) * (1 - (plant?.weight ?? 0))
+      target.y += weight * (rise - free * Math.min(0, rise) + 0.095 * scale * (1 / normal.y - 1))
+      const soften = 0.05 * scale * weight * smooth(Math.hypot(dx, dz) / 0.3)
+      const end = bendLeg(thigh, bone('shin'), ankle, position(thigh), target, soften)
+      const tip = position(toe).sub(ankle).applyQuaternion(tilt).add(end)
+      foot.makeRotationFromQuaternion(rotation(foot).premultiply(tilt)).setPosition(end)
+      toe.makeRotationFromQuaternion(rotation(toe).premultiply(tilt)).setPosition(tip)
+    }
+  }
+
   // Move the pelvis and bend the legs while retaining the clip's foot
   // transforms. Solve from the actual pose so both builds use their own lengths.
   #gesturePose(skeleton, forward, scale) {
     const bones = this.#bones
     const pose = this.gesture
-    const joints = this.#joints ??= Object.fromEntries(skeleton.names.map((name, i) => [name, i]))
+    const joints = this.#joints
     const shift = new Vector3(pose.lateral, -pose.drop, pose.shift).multiplyScalar(scale).applyQuaternion(forward)
     const pelvis = bones[joints.hips]
     const centre = position(pelvis)
@@ -489,31 +557,18 @@ export class Hands {
       const thigh = bones[joints['thigh.' + side]]
       const shin = bones[joints['shin.' + side]]
       const ankle = position(bones[joints['foot.' + side]])
-      const hip = position(thigh)
-      const knee = position(shin)
-      const start = hip.clone().applyMatrix4(base)
-      const pole = knee.clone().sub(hip)
-      const lower = ankle.clone().sub(knee)
-      // The bend plane comes from the unshifted clip. Using the translated
-      // hip here can flip a nearly straight knee across the leg axis.
-      const axis = ankle.clone().sub(hip).normalize()
-      const bend = pole.clone().addScaledVector(axis, -axis.dot(pole))
+      const start = position(thigh).applyMatrix4(base)
+      const target = ankle.clone()
       if (pose.stepSide === (side === 'L' ? 1 : -1)) {
         const step = new Vector3(pose.stepX, pose.stepLift, pose.stepZ)
           .multiplyScalar(scale).applyQuaternion(forward)
-        ankle.add(step)
+        target.add(step)
         for (const name of ['foot.', 'toe.']) {
           const bone = bones[joints[name + side]]
           bone.setPosition(position(bone).add(step))
         }
       }
-      const solved = reach(start, ankle, bend, pole.length(), lower.length())
-      const align = (bone, from, to, origin) => {
-        const swing = new Quaternion().setFromUnitVectors(from.normalize(), to.normalize())
-        bone.makeRotationFromQuaternion(rotation(bone).premultiply(swing)).setPosition(origin)
-      }
-      align(thigh, pole, solved.elbow.clone().sub(start), start)
-      align(shin, lower, ankle.clone().sub(solved.elbow), solved.elbow)
+      bendLeg(thigh, shin, ankle, start, target)
     }
 
     // Propagate each joint's additive transform to its children once. Keep
@@ -559,13 +614,16 @@ export class Hands {
   }
 
   pose(skeleton, place, sizes) {
-    if (!this.inventory.slots.size && !this.#single && !this.gesture) return
     const { actor, turnRate } = this.walker
+    const onBank = actor.bankSlope && !actor.groundSlope && !this.gesture
+    if (!this.inventory.slots.size && !this.#single && !this.gesture && !onBank) return
     const root = new Matrix4().fromArray(place)
     const origin = position(root)
     const forward = rotation(root)
     const bones = this.#bones ??= skeleton.names.map(() => new Matrix4())
+    this.#joints ??= Object.fromEntries(skeleton.names.map((name, i) => [name, i]))
     for (let i = 0; i < bones.length; i++) bones[i].fromArray(skeleton.world, i * 16)
+    if (onBank) this.#bankPose(skeleton, origin, sizes.legs)
     if (this.gesture) this.#gesturePose(skeleton, forward, sizes.legs)
     // Left first, leaving the right palm free for the subsequent brace.
     const slots = [...this.inventory.slots.values()]

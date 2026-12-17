@@ -1,4 +1,4 @@
-import { WADE, travelHeight } from '../scene/walking.js'
+import { STEEPEST, WADE, travelHeight } from '../scene/walking.js'
 
 const SHALLOWS = WADE - 0.08 // find footing before committing to the rise
 const clamp = (x) => Math.min(1, Math.max(0, x))
@@ -6,6 +6,18 @@ const clamp = (x) => Math.min(1, Math.max(0, x))
 function smooth(x) {
   const t = clamp(x)
   return t * t * (3 - 2 * t)
+}
+
+// Match the support plane across a stride, fading it away from the shore.
+// A submerged cliff cannot provide a foothold on the face of the drop.
+function bankSlope(land, x, z, depth, scale) {
+  const weight = smooth(depth / 0.2) * smooth((WADE + 0.5 - depth / scale) / 0.35)
+  if (!weight) return null
+  const radius = 0.3 * scale
+  const dx = (land.height(x + radius, z) - land.height(x - radius, z)) / (2 * radius)
+  const dz = (land.height(x, z + radius) - land.height(x, z - radius)) / (2 * radius)
+  const support = weight * smooth((STEEPEST + 0.2 - Math.hypot(dx, dz)) / 0.2)
+  return support ? [dx * support, dz * support] : null
 }
 
 // The bed stays in Land. The actor's origin follows a virtual floor one
@@ -18,11 +30,25 @@ export class Swimming {
   #stroke = 0
   #tread = 0
   #clearance = 0
+  #glide = null
+  plant = null
+
+  stop() {
+    this.#glide = null
+  }
+
+  // Carry a little velocity when the stick is released in open water.
+  // Clicked paths and explicit stops own their endpoints.
+  coast(way, manual, speed) {
+    if (this.#progress < 1 || speed < 0.02 || !manual) this.stop()
+    else if (way !== null) this.#glide = way
+    return way ?? this.#glide
+  }
 
   // Brake for the planted part of the push-off or rise. Keep a little
   // travel so reversing direction still lets the player cross the bank.
   get pace() {
-    return 1 - 0.93 * smooth(this.#progress / 0.22) * smooth((0.67 - this.#progress) / 0.27)
+    return 1 - 0.98 * smooth(this.#progress / 0.21) * smooth((0.68 - this.#progress) / 0.23)
   }
 
   #floatsAt(depth, scale) {
@@ -44,6 +70,7 @@ export class Swimming {
     const ground = land.height(x, z)
     actor.position[1] = travelHeight(ground, depth, scale)
     actor.bedOffset = ground - actor.position[1]
+    actor.bankSlope = bankSlope(land, x, z, depth, scale)
     if (!this.#floating && !this.#progress) return
 
     // Reverse the same transfer on a change of mind. Brake briefly before
@@ -53,6 +80,17 @@ export class Swimming {
     this.#progress = clamp(this.#progress + this.#direction * seconds / motions.launch.seconds)
     if (this.#progress === 0 || this.#progress === 1) this.#direction = 0
     actor.afloat = smooth(this.#progress)
+
+    // Keep both feet on the same patch of bed through a reversal. Ease
+    // out of the lock before the heels lift, or if the bottom drops away.
+    const brace = smooth((this.#progress - 0.04) / 0.18) * smooth((0.55 - this.#progress) / 0.17)
+    const weight = brace * smooth((actor.bedOffset / scale + 0.18) / 0.1)
+    if (!weight) this.plant = null
+    else {
+      this.plant ??= { x, z, heading: actor.heading }
+      // Release the feet before a sharp turn can cross the legs.
+      this.plant.weight = weight * smooth(Math.cos(actor.heading - this.plant.heading))
+    }
 
     // Let go of a blocked stroke even if steering is still held. Both clocks
     // keep running so stopping and setting off again can interrupt each other.
