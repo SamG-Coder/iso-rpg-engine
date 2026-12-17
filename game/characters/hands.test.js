@@ -136,3 +136,43 @@ for (const blocked of ['path', 'stance']) {
     assert.equal(hands.held('L'), item.prop)
   })
 }
+
+test('move a specific item between hands, stow displaced gear and retain its finish after pickup', () => {
+  const { hands, walker, ground, item, actor } = scene()
+  const { inventory } = hands
+  const shield = inventory.add(PROPS.shield)
+  let released = 0
+  hands.layer.createPart = (_, options) => ({ ...options, destroy: () => released++ })
+  assert.equal(hands.wear(item.instance, 'L'), false)
+  assert.ok(hands.pickUp(item, 'R'))
+  walker.update(0)
+  walker.update(hands.kneelTime)
+  assert.equal(inventory.at('R').instance, item.instance)
+  assert.ok(hands.wear(shield, 'L'))
+  assert.ok(hands.wear(item.instance, 'L'))
+  assert.deepEqual([...inventory.bag], [shield])
+  assert.equal(released, 1)
+  assert.equal(inventory.at('L').part, item.part)
+  assert.equal(inventory.at('R'), undefined)
+  item.part.destroy = () => released++
+  assert.ok(hands.stow('L'))
+  assert.equal(released, 2)
+  assert.ok(hands.wear(item.instance, 'R'))
+  assert.equal(actor.attachments[0].material, 'leather')
+  assert.ok(hands.putDown('R'))
+  assert.equal(hands.wear(shield, 'R'), false)
+  walker.update(hands.kneelTime)
+  assert.equal([...ground][0].instance, item.instance)
+  assert.equal(hands.wear(item.instance, 'L'), false)
+})
+
+test('failed part allocation preserves the previous equipment and bag', () => {
+  const { hands } = scene()
+  const first = hands.inventory.add(PROPS.shield)
+  const second = hands.inventory.add(PROPS.shield)
+  hands.wear(first, 'L')
+  hands.layer.createPart = () => { throw Error('allocation failed') }
+  assert.throws(() => hands.wear(second, 'L'), /allocation failed/)
+  assert.deepEqual([...hands.inventory.bag], [second])
+  assert.equal(hands.inventory.at('L').instance, first)
+})

@@ -1,4 +1,5 @@
 // Pace, stamina and actions available on the ground.
+import { itemName, SIDES } from '../../characters/inventory.js'
 import './hud.css'
 
 const SAVED = 'pace' // where the choice is kept in this browser
@@ -35,21 +36,7 @@ export class Hud {
     const hands = walker.actor.rig
     this.slots = []
     if (hands) {
-      const defaults = [['R', 'sword'], ['L', 'shield']]
-      for (const [side, name] of defaults) {
-        const button = document.createElement('button')
-        button.onclick = () => {
-          this.dismiss()
-          hands.equip(side, hands.held(side) ? null : name)
-        }
-        cancel.before(button)
-        this.slots.push(() => {
-          const held = hands.held(side)
-          button.textContent = held ? 'Stow ' + held.mesh : 'Equip ' + name
-          button.disabled = !!walker.action
-        })
-      }
-      for (const [side] of defaults) {
+      for (const side of SIDES) {
         const drop = document.createElement('button')
         drop.onclick = () => {
           this.dismiss()
@@ -57,26 +44,42 @@ export class Hud {
         }
         cancel.before(drop)
         this.slots.push(() => {
-          const held = hands.held(side)
+          const held = hands.inventory.slots.get(side)?.prop
           drop.hidden = !held
-          drop.textContent = held ? 'Put down ' + held.mesh + (side === 'L' ? ' · Left' : ' · Right') : ''
+          drop.textContent = held ? 'Put down ' + itemName(held) + (side === 'L' ? ' · Left' : ' · Right') : ''
           if (held && hands.layer.groundFull) drop.textContent += ' (ground full)'
           drop.disabled = !!walker.action || hands.layer.groundFull
         })
       }
-      const pickup = document.createElement('button')
-      cancel.before(pickup)
+      // Keep automatic pickup first, followed by the other hand when free.
+      const choices = SIDES.map(() => {
+        const pickup = document.createElement('button')
+        cancel.before(pickup)
+        return pickup
+      })
       this.slots.push((item) => {
-        pickup.hidden = !item
+        for (const button of choices) button.hidden = true
         if (!item) return
-        const side = hands.freeHand(item)
-        const blocked = hands.held('L') && hands.held('R') ? 'Hands full' : 'Out of reach'
-        pickup.textContent = side ? 'Pick up ' + item.prop.mesh + (side === 'L' ? ' · Left' : ' · Right') : blocked
-        pickup.disabled = !!walker.action || !side
-        pickup.onclick = () => {
-          this.dismiss()
-          if (!hands.pickUp(item)) this.#blocked()
+        const first = hands.freeHand(item)
+        if (!first) {
+          const [button] = choices
+          button.hidden = false
+          button.disabled = true
+          button.textContent = SIDES.every((side) => hands.held(side)) ? 'Hands full' : 'Out of reach'
+          if (item.prop.twoHanded && hands.inventory.slots.size) button.textContent = 'Needs both hands'
+          return
         }
+        const sides = [first, ...SIDES.filter((side) => side !== first && hands.freeHand(item, side))]
+        sides.forEach((side, i) => {
+          const button = choices[i]
+          button.hidden = false
+          button.textContent = 'Pick up ' + itemName(item.prop) + (side === 'L' ? ' · Left' : ' · Right')
+          button.disabled = !!walker.action
+          button.onclick = () => {
+            this.dismiss()
+            if (!hands.pickUp(item, side)) this.#blocked()
+          }
+        })
       })
     }
     rest.onclick = () => this.#rest()

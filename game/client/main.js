@@ -1,7 +1,7 @@
 import { Engine } from '../../engine/engine.js'
 import { loadModel } from '../../engine/model.js'
 import { DEFAULT_LOOK, loadCharacter } from '../characters/character.js'
-import { Hands } from '../characters/hands.js'
+import { Hands, PROPS } from '../characters/hands.js'
 import props from '../assets/props/props.glb?url'
 import { Walker } from '../characters/walker.js'
 import { Wardrobe } from '../characters/wardrobe.js'
@@ -12,6 +12,7 @@ import { Glide, settle } from './ease.js'
 import { Guide } from './guide.js'
 import { Input } from './input/input.js'
 import { CreationScreen, savedHero } from './screens/creation.js'
+import { Backpack } from './screens/backpack.js'
 import { Hud } from './screens/hud.js'
 
 const ZOOM = { min: 11, max: 40, start: 20, rate: 16 } // metres of view height, and how fast it follows
@@ -41,6 +42,7 @@ function createGame(engine, realm, hero, walker, input) {
 
   const guide = new Guide(engine, realm.land, walker)
   const hud = new Hud(walker)
+  const backpack = new Backpack(hero.rig)
 
   input.addEventListener('walk', ({ detail }) => guide.go(detail))
   input.addEventListener('actions', ({ detail }) => {
@@ -49,8 +51,15 @@ function createGame(engine, realm, hero, walker, input) {
     const item = hero.rig.itemAt(x, z, y, camera.basis.toEye)
     hud.choose(detail, () => guide.travel([x, z]), item)
   })
-  input.addEventListener('back', () => hud.dismiss())
-  input.addEventListener('page', () => hud.dismiss())
+  input.addEventListener('back', () => {
+    hud.dismiss()
+    backpack.panel.hidePopover()
+  })
+  input.addEventListener('page', ({ detail }) => {
+    hud.dismiss()
+    if (detail === 'inventory' || detail === 'character') backpack.panel.togglePopover()
+    else backpack.panel.hidePopover()
+  })
   input.addEventListener('pace', () => hud.toggle())
   input.addEventListener('zoom', ({ detail }) => {
     zoom = Math.min(ZOOM.max, Math.max(ZOOM.min, zoom * detail))
@@ -63,6 +72,7 @@ function createGame(engine, realm, hero, walker, input) {
     guide.update(seconds, input.lead)
     walker.update(seconds)
     hud.update()
+    backpack.update()
     realm.follow([hero.position[0], hero.position[2]])
 
     camera.viewHeight = Math.exp(scale.toward(Math.log(zoom), rate, seconds, 1e-5))
@@ -92,6 +102,7 @@ async function start(screen) {
   hero.sizes = person.sizes
   const walker = new Walker(hero, person.motions, realm.land, person.walkClip)
   hero.rig = new Hands(walker, engine.renderer.actors, meshes)
+  for (const prop of Object.values(PROPS)) hero.rig.inventory.add(prop)
   const wardrobe = new Wardrobe(engine, walker, look)
   const input = new Input(canvas)
   let view = null // what is done every frame, once there is something to see

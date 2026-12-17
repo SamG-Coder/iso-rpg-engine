@@ -2,6 +2,7 @@
 // Props are authored with +Y along the handle and +Z out of the decorated face.
 import { Matrix4, Quaternion, Ray, Vector3 } from 'three'
 import { VERTEX_BYTES } from '../../engine/model.js'
+import { Inventory, SIDES } from './inventory.js'
 
 const X = new Vector3(1, 0, 0)
 const Y = new Vector3(0, 1, 0)
@@ -28,11 +29,13 @@ const low = { drop: 0.52, forward: 0.12, swing: 0.095, pitch: 1.05, yaw: 0.32, g
 const high = { drop: 0.47, forward: 0.13, swing: 0.04, pitch: 0.64, yaw: -0.06, grip: 0.29 }
 export const PROPS = {
   sword: {
+    name: 'Sword',
     mesh: 'sword',
     carry: low,
     rest: { side: 0.46, forward: 0.28, height: 0.032, face: 1, span: 0.12, end: 0.68 },
   },
   shield: {
+    name: 'Shield',
     mesh: 'shield',
     carry: high,
     rest: { side: 0.322, forward: 0.518, height: 0.127, face: -1, span: 0.264, end: 0.264 },
@@ -124,13 +127,14 @@ function onSlope(centre, orientation, origin, slope, height, contact, settle) {
   orientation.premultiply(new Quaternion().slerp(tilt, settle))
 }
 
-function slotFor(actor, side, prop, part) {
+function slotFor(actor, side, instance, part) {
+  const { prop } = instance
   const sign = side === 'L' ? 1 : -1
   const arm = ['upperarm', 'forearm', 'hand', 'fingers', 'tips'].map((bone) =>
     actor.skeleton.names.indexOf(bone + '.' + side),
   )
   const grip = turn(Z, -sign * prop.carry.grip).multiply(turn(X, Math.PI / 2)).multiply(turn(Y, -sign * Math.PI / 2))
-  return { side, prop, arm, sign, part, grip }
+  return { side, prop, instance, arm, sign, part, grip }
 }
 
 // Transform the click ray once per rigid mesh. Rigid transforms preserve
@@ -150,7 +154,7 @@ function hitDistance(ray, mount, mesh) {
 }
 
 export class Hands {
-  #slots = new Map()
+  inventory = new Inventory()
   #progress = 0
   #restScale = 1
   #single = null
@@ -160,11 +164,11 @@ export class Hands {
   }
 
   held(side) {
-    return this.#slots.get(side)?.prop
+    return this.inventory.at(side)?.prop
   }
 
   get transferTime() {
-    return this.#single ? BEAT : this.#slots.size * BEAT
+    return this.#single ? BEAT : this.inventory.slots.size * BEAT
   }
 
   // Only use the forgiving ground target when the pointer misses every mesh.
@@ -198,17 +202,19 @@ export class Hands {
     return hit ?? closest
   }
 
-  freeHand(item) {
-    return this.#pickupPlan(item)?.slot.side
+  freeHand(item, preferred) {
+    return this.#pickupPlan(item, preferred)?.slot.side
   }
 
-  #pickupPlan(item) {
+  #pickupPlan(item, preferred) {
     const { position, heading } = this.walker.actor
     const dx = item.position[0] - position[0]
     const dz = item.position[2] - position[2]
     const left = dx * Math.cos(heading) - dz * Math.sin(heading) > 0
-    for (const side of left ? ['L', 'R'] : ['R', 'L']) {
-      if (this.held(side)) continue
+    const order = left ? SIDES : ['R', 'L']
+    for (const side of order) {
+      if (preferred && side !== preferred) continue
+      if (!this.inventory.available(side, item.prop)) continue
       const plan = this.#approach(item, side)
       if (plan) return plan
     }
@@ -216,7 +222,7 @@ export class Hands {
 
   #approach(item, side) {
     const { actor, land } = this.walker
-    const slot = slotFor(actor, side, item.prop, item.part)
+    const slot = slotFor(actor, side, item.instance, item.part)
     const rest = slot.prop.rest
     // Invert the reach to find a stance. Approach a round grip from the
     // other side when changing hands, keeping the object fixed in place.
@@ -233,19 +239,19 @@ export class Hands {
     if (last && Math.hypot(last[0] - goal[0], last[1] - goal[1]) <= 0.001) return { slot, path, goal, heading }
   }
 
-  pickUp(item) {
+  pickUp(item, side) {
     if (this.walker.action || !this.layer.ground.has(item)) return false
-    const plan = this.#pickupPlan(item)
+    const plan = this.#pickupPlan(item, side)
     if (!plan) return false
     const { slot } = plan
     return this.walker.approachItem(plan, () => {
-      if (!this.layer.ground.has(item) || this.held(slot.side)) return false
+      if (!this.layer.ground.has(item) || !this.inventory.available(slot.side, item.prop)) return false
       return this.#begin(slot, item)
     })
   }
 
   putDown(side) {
-    const slot = this.#slots.get(side)
+    const slot = this.inventory.at(side)
     if (!slot || this.walker.action || this.layer.groundFull) return false
     return this.#begin(slot, null)
   }
@@ -269,7 +275,7 @@ export class Hands {
     } else if (this.itemAt(point.x, point.z)) return false
     this.#single = {
       slot,
-      item: item ?? { prop, part, sign, heading, position: point.toArray() },
+      item: item ?? { instance: slot.instance, prop, part, sign, heading, position: point.toArray() },
       mount: item ? part.mount.slice() : frame(point, orientation).toArray(),
       pickup: !!item,
     }
@@ -290,9 +296,9 @@ export class Hands {
     const { slot, item, mount, pickup } = this.#single
     // Interruptions before contact return the item to its original owner.
     const inHand = completed ? pickup : !pickup
-    if (inHand) this.#slots.set(slot.side, slot)
+    if (inHand) this.inventory.attach(slot)
     else {
-      this.#slots.delete(slot.side)
+      if (!pickup) this.inventory.detach(slot, false)
       item.part.mount.set(mount)
       this.layer.ground.add(item)
     }
@@ -310,7 +316,7 @@ export class Hands {
   // retraces the exact motion. The rise clip reaches the knee later.
   transfer(action, seconds, layers = []) {
     if (!action || action === 'sleep') {
-      this.#progress = action ? this.#slots.size : 0
+      this.#progress = action ? this.inventory.slots.size : 0
       return seconds
     }
     const rising = action === 'rise' || action === 'pickup'
@@ -319,12 +325,12 @@ export class Hands {
     this.#progress = (rising ? this.transferTime - paused : paused) / BEAT
     // Both reaches use the same legs. Shift shoulders across the planted
     // knees between items instead of standing back up for the other hand.
-    const count = this.#single ? 1 : this.#slots.size
+    const count = this.#single ? 1 : this.inventory.slots.size
     const edge = Math.min(this.#progress, count - this.#progress)
     if (edge > 0) {
       const phase = Math.min(0.5, edge)
       const weight = smooth(edge / 0.12)
-      const reachesRight = this.#single ? this.#single.slot.side === 'R' : this.#slots.has('R')
+      const reachesRight = this.#single ? this.#single.slot.side === 'R' : this.inventory.slots.has('R')
       const right = count === 2 ? smooth((this.#progress - 0.64) / 0.72) : Number(reachesRight)
       layers.push({ clip: 'kneel-left', phase, weight: weight * (1 - right) })
       layers.push({ clip: 'kneel-right', phase, weight: weight * right })
@@ -332,7 +338,7 @@ export class Hands {
     return this.#single ? Math.min(seconds, knee, this.kneelTime - seconds) : seconds - paused
   }
 
-  footprint(slots = this.#slots.values()) {
+  footprint(slots = this.inventory.slots.values()) {
     const samples = []
     const scale = this.walker.actor.sizes?.legs ?? 1
     for (const { prop, sign } of slots) {
@@ -344,41 +350,54 @@ export class Hands {
     return samples
   }
 
+  // Spawn helper for scene setup. Player actions only reference owned instances.
   equip(side, name, finish = oak) {
-    const { actor, action } = this.walker
-    if (action) return false
-    if (side !== 'L' && side !== 'R') throw Error('Expected L or R')
-    const previous = this.#slots.get(side)
-    if (name === null) this.#slots.delete(side)
-    else {
-      const prop = typeof name === 'string' ? PROPS[name] : name
-      const mesh = this.meshes[prop?.mesh]
-      if (!mesh) throw Error('Unknown prop')
-      const part = this.layer.createPart(mesh, { ...finish, mount: new Float32Array(16) })
-      this.#slots.set(side, slotFor(actor, side, prop, part))
-    }
-    previous?.part.destroy()
+    if (this.walker.action) return false
+    if (!SIDES.includes(side)) throw Error('Expected L or R')
+    if (name === null) return this.stow(side)
+    const prop = typeof name === 'string' ? PROPS[name] : name
+    if (!this.meshes[prop?.mesh]) throw Error('Unknown prop')
+    return this.wear(this.inventory.add(prop, finish), side)
+  }
+
+  stow(side) {
+    if (this.walker.action) return false
+    const slot = this.inventory.at(side)
+    if (slot) this.inventory.detach(slot, true)
+    this.#syncParts()
+    return true
+  }
+
+  wear(instance, side) {
+    if (this.walker.action || !SIDES.includes(side)) return false
+    const current = [...this.inventory.slots.values()].find((slot) => slot.instance === instance)
+    if (!current && !this.inventory.bag.has(instance)) return false
+    if (current?.side === side) return true
+    const { prop, finish = oak } = instance
+    // Allocate before displacing anything. A hand switch reuses the same buffers.
+    const part = current?.part ?? this.layer.createPart(this.meshes[prop.mesh], { ...finish, mount: new Float32Array(16) })
+    this.inventory.attach(slotFor(this.walker.actor, side, instance, part))
     this.#syncParts()
     return true
   }
 
   #syncParts() {
-    this.walker.actor.attachments = Array.from(this.#slots.values(), (slot) => slot.part)
+    this.walker.actor.attachments = Array.from(this.inventory.slots.values(), (slot) => slot.part)
   }
 
   pose(skeleton, place, sizes) {
-    if (!this.#slots.size && !this.#single) return
+    if (!this.inventory.slots.size && !this.#single) return
     const { actor, turnRate } = this.walker
     const root = new Matrix4().fromArray(place)
     const origin = position(root)
     const forward = rotation(root)
     const bones = skeleton.names.map((_, i) => new Matrix4().fromArray(skeleton.world, i * 16))
     // Left first, leaving the right palm free for the subsequent brace.
-    const slots = [...this.#slots.values()]
+    const slots = [...this.inventory.slots.values()]
     if (this.#single?.pickup) slots.push(this.#single.slot)
     for (const slot of slots) {
       const { prop, sign, arm, part, grip } = slot
-      let t = this.#progress - (slot.sign < 0 && this.held('L') ? 1 : 0)
+      let t = this.#progress - (slot.sign < 0 && this.inventory.slots.has('L') ? 1 : 0)
       if (this.#single) t = slot === this.#single.slot ? this.#progress : 0
       const shoulder = position(bones[arm[0]])
       const { point, hand } = carryPose(actor, shoulder, sign, prop.carry, forward, sizes.length[arm[0]], turnRate)
