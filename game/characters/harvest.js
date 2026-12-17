@@ -191,7 +191,7 @@ export class Harvest {
           () => building ? [target.matrix] : fires.nextWood(source)),
         label: building ? 'Placing stone ' + (count + 1) + '/' + STONES : 'Adding wood',
         commit: () => {
-          if (source.kind === 'site' && !fires.canBuild(source, walker.actor)) return
+          if (source.kind === 'site' && !fires.canBuild(source, walker.actor, target.start)) return
           if (!consume(hands.inventory, building ? ROCK : FUEL)) return
           if (building) pit = fires.placeStone(source, target)
           else fires.feed(source)

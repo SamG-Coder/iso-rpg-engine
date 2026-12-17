@@ -81,6 +81,23 @@ test('building needs six bag stones, dry ground and an uninterrupted reach', () 
   assert.equal(harvest.fires.pits.size, 0)
 })
 
+test('an alternate approach checks the original stone positions at contact', () => {
+  const { site, land, walker, harvest, inventory, count } = clearing()
+  for (let i = 0; i < 6; i++) inventory.add(stone)
+  // A rock sits between two planned stances on the far side. The path
+  // to the first stone is only reachable from a diagonal.
+  land.add(0, 0, new Float32Array([0.55, 2.98, 0.1]))
+  const path = land.findPath.bind(land)
+  land.findPath = (from, goal) => Math.abs(goal[0]) < 0.01 ? [] : path(from, goal)
+  assert.ok(harvest.choices(site)[0].start())
+  for (let i = 0; i < 300 && !walker.work; i++) walker.update(1 / 60)
+  assert.ok(Math.abs(walker.actor.position[0]) > 0.3)
+  walker.update(walker.work.action.contact)
+  assert.equal(count(stone), 5)
+  const [pit] = harvest.fires.pits
+  assert.equal(pit.start, Math.PI)
+})
+
 test('interrupting the ring spends only placed stones and permits resuming or packing up', () => {
   for (const resume of [true, false]) {
     const { site, walker, harvest, inventory, count, run, realm } = clearing()

@@ -47,7 +47,7 @@ export class Firepits {
     return this.pits.size >= MAX_FIRES
   }
 
-  canBuild(site, actor) {
+  canBuild(site, actor, plannedStart) {
     const { x, y, z } = site
     if (this.full || !this.land.isFree(x, z, RADIUS + 0.12) || this.land.depth(x, z) > 0) return false
     for (let i = 0; i < 12; i++) {
@@ -60,7 +60,7 @@ export class Firepits {
     // A clear bed can still leave the far side inaccessible. Check each
     // kneeling position and the walk between stones before spending any.
     const reach = Math.hypot(REACH, OFFSET) * (actor.sizes?.legs ?? 1)
-    const start = Math.atan2(actor.position[0] - x, actor.position[2] - z)
+    const start = plannedStart ?? Math.atan2(actor.position[0] - x, actor.position[2] - z)
     let previous
     for (let i = 0; i < STONES; i++) {
       const angle = start + i * Math.PI * 2 / STONES
