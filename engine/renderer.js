@@ -368,7 +368,7 @@ export class Renderer {
       ...(tree ? [tree.id + 1, tree.pose.shake, tree.pose.fall, tree.pose.bend] : [0, 0, 0, 0]),
       ...(tree ? [...tree.position, tree.height] : [0, 0, 0, 0]),
       ...[0, 0, 0, 0, 0, 0, 0, 0],
-      tree?.pose.cut ?? 0, tree?.pose.radius ?? 0, 0, 0,
+      tree?.pose.cut ?? 0, tree?.pose.radius ?? 0, tree?.radius ?? 0, 0,
       ...nearby.flatMap(({ x, y, z, strength }) => [x, y, z, strength]),
     ])
     if (tree) this.viewData.set(tree.part, 84) // includes packed u32 words

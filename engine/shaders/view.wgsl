@@ -36,6 +36,7 @@ struct View {
   root: vec4f, // base of the trunk and total height
   treeBrick: BrickPart,
   trunk: vec2f, // cut height above the roots, radius
+  treeRadius: f32, // bounds of the entire tree through the fall
   fires: array<vec4f, 8>, // centre and strength, MAX_FIRES in sizes.js
 }
 
@@ -146,6 +147,15 @@ const RIM_HISTORY = 2.0; // along its rim, where nothing is see-through any more
 // The rim makes a pixel forget what it saw through the circle before the circle leaves it.
 fn historyLimitAt(pixel: vec2i) -> f32 {
   if (all(vec2f(pixel) >= view.changed.xy) && all(vec2f(pixel) < view.changed.zw)) { return 0.0; }
+  // A low sun throws the old and new shadows beyond the tree's bounds.
+  // Refresh the strip swept by those bounds along the projected shadow.
+  if (view.tree.x > 0.0 && view.sunDirection.y > 0.0) {
+    let offset = vec2f(pixel) + 0.5 - screenPosition(view.root.xyz);
+    let shadow = vec2f(-dot(view.sunDirection, view.right), dot(view.sunDirection, view.up));
+    let along = max(0.0, dot(offset, shadow) / max(dot(shadow, shadow), 1e-8));
+    let radius = view.treeRadius * view.pixelsPerMetre + along * view.sunRadius + 2.0;
+    if (length(offset - shadow * along) <= radius) { return min(view.historyLimit, RIM_HISTORY); }
+  }
   let away = (distance(vec2f(pixel) + 0.5, view.cut.xy) - 2.0) / view.cut.z;
   if (view.cutMoved == 0.0 || away > 1.0) { return view.historyLimit; }
   return min(view.historyLimit, select(CUT_HISTORY, RIM_HISTORY, away > 0.93));
