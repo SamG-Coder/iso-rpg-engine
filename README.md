@@ -6,6 +6,8 @@ A small WebGPU engine for realistic isometric scenes, path traced in real time i
 
 **[Play it in your browser](https://samg-coder.github.io/iso-rpg-engine/)**. It needs WebGPU.
 
+There is a native version as well: [iso-native](https://github.com/SamG-Coder/iso-native) draws the same world with C++ and Vulkan, behind a C interface for any language.
+
 ## Run it
 
 It needs Node 20.19 or newer, a browser with WebGPU, and TreeGen checked out next to this folder under the name `TreeGen`:
