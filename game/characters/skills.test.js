@@ -44,7 +44,7 @@ test('Counter requires both skills and unlocks once even with excess XP', () => 
   }
 })
 
-test('training follows the hero name and survives missing, corrupt or unwritable storage', (t) => {
+function mockStorage(t) {
   const records = new Map()
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   t.after(() => {
@@ -53,6 +53,29 @@ test('training follows the hero name and survives missing, corrupt or unwritable
   })
   const storage = { getItem: (key) => records.get(key) ?? null, setItem: (key, value) => records.set(key, value) }
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage })
+  return storage
+}
+
+test('a stale tab preserves another tab’s XP and applies its own bout to the latest save', (t) => {
+  mockStorage(t)
+  const first = loadTraining('Ada')
+  const second = loadTraining(' ADA ')
+  for (let bout = 0; bout < 3; bout++) first.award({ Strength: 17 })
+  assert.equal(first.xp.Strength, 69)
+  second.train('Defence')
+  assert.deepEqual(loadTraining('Ada').xp, first.xp)
+  assert.deepEqual(second.xp, first.xp)
+  first.award({}, 'Balanced')
+  assert.equal(loadTraining('Ada').focus, 'Defence')
+  const reward = second.award({})
+  assert.equal(second.xp.Strength, 76)
+  assert.ok(second.passives.has('Conditioning'))
+  assert.deepEqual(reward.unlocked, [])
+  assert.deepEqual(loadTraining('Ada').xp, second.xp)
+})
+
+test('training follows the hero name and survives missing, corrupt or unwritable storage', (t) => {
+  const storage = mockStorage(t)
   const hero = loadTraining('Ada')
   hero.train('Technique')
   hero.award({ Strength: 10 })

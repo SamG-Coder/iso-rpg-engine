@@ -46,31 +46,40 @@ export class Skills {
   focus = 'Balanced'
   revision = 0
 
-  constructor(saved, save) {
-    this.save = save
+  constructor(saved, storage) {
+    this.storage = storage
+    this.#restore(saved)
+  }
+
+  // Re-read before changes so another tab's bouts count, while retaining
+  // any progress that failed to save in this session.
+  #restore(saved) {
     for (const skill of SKILLS) {
       const value = saved?.xp?.[skill]
-      this.xp[skill] = Number.isSafeInteger(value) ? Math.max(0, Math.min(MAX_XP, value)) : 0
+      const xp = Number.isSafeInteger(value) ? Math.min(MAX_XP, value) : 0
+      this.xp[skill] = Math.max(this.xp[skill] ?? 0, xp)
     }
-    if (SKILLS.includes(saved?.focus)) this.focus = saved.focus
+    if (this.saved !== false && (saved?.focus === 'Balanced' || SKILLS.includes(saved?.focus))) this.focus = saved.focus
     this.levels = levelsFor(this.xp)
     this.passives = unlocks(this.levels)
   }
 
   train(focus) {
     if (focus === this.focus || (focus !== 'Balanced' && !SKILLS.includes(focus))) return
+    if (this.storage) this.#restore(this.storage.read())
     this.focus = focus
     this.#changed()
   }
 
   #changed() {
     this.revision++
-    this.saved = this.save?.({ xp: this.xp, focus: this.focus })
+    this.saved = this.storage?.save({ xp: this.xp, focus: this.focus })
   }
 
   // Only a decided bout earns XP. The hero learns from wins and losses.
   // Cap practice per skill so prolonged exchanges cannot farm unlimited XP.
   award(practice, focus = this.focus) {
+    if (this.storage) this.#restore(this.storage.read())
     const gained = {}
     const previous = this.levels
     const known = this.passives
