@@ -168,14 +168,16 @@ export class Hands {
   }
 
   // Only use the forgiving ground target when the pointer misses every mesh.
-  itemAt(x, z, y = this.walker.land.height(x, z), toEye = [0, 1, 0]) {
-    const direction = new Vector3(...toEye)
+  itemAt(x, z, y = this.walker.land.height(x, z), toEye) {
+    const direction = toEye ? new Vector3(...toEye) : Y.clone()
     const ray = new Ray(new Vector3(x, y, z).addScaledVector(direction, 2), direction.negate())
     let hit = null
     let nearest = Infinity
     let closest = null
     let best = 0.14
     for (const item of this.layer.ground) {
+      // Additional actors can displace a ground tile after an item was dropped.
+      if (toEye && this.layer.shown && !this.layer.shown.includes(item)) continue
       const { position, heading, prop } = item
       const { span, end } = prop.rest
       const dx = x - position[0]
@@ -244,7 +246,7 @@ export class Hands {
 
   putDown(side) {
     const slot = this.#slots.get(side)
-    if (!slot || this.walker.action) return false
+    if (!slot || this.walker.action || this.layer.groundFull) return false
     return this.#begin(slot, null)
   }
 

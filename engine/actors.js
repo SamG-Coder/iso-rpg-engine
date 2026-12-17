@@ -49,6 +49,11 @@ export class ActorLayer {
   ground = new Set() // rigid parts left in world space
   version = 0 // goes up when the tiles are replaced by others
 
+  // The renderer can shrink the tiles down to the smallest size on drop.
+  get groundFull() {
+    return this.actors.length + this.ground.size >= MAX_ACTORS
+  }
+
   constructor(device, pipelines) {
     this.device = device
     this.joints = createBuffer(device, new Float32Array(MAX_ACTORS * MAX_JOINTS * 16), GPUBufferUsage.STORAGE)

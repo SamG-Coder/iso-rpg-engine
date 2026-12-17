@@ -60,7 +60,8 @@ export class Hud {
           const held = hands.held(side)
           drop.hidden = !held
           drop.textContent = held ? 'Put down ' + held.mesh + (side === 'L' ? ' · Left' : ' · Right') : ''
-          drop.disabled = !!walker.action
+          if (held && hands.layer.groundFull) drop.textContent += ' (ground full)'
+          drop.disabled = !!walker.action || hands.layer.groundFull
         })
       }
       const pickup = document.createElement('button')

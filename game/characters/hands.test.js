@@ -4,6 +4,7 @@ import test from 'node:test'
 import { Hands, PROPS } from './hands.js'
 import { Walker } from './walker.js'
 import { VERTEX_BYTES } from '../../engine/model.js'
+import { ActorLayer, MAX_ACTORS } from '../../engine/actors.js'
 
 const { motions } = JSON.parse(readFileSync(new URL('../assets/hero/parts.json', import.meta.url)))
 
@@ -91,6 +92,34 @@ test('full hands leave the item on the ground and preserve the current route', (
   assert.equal(hands.pickUp(item), false)
   assert.deepEqual([...ground], [item])
   assert.deepEqual(walker.path, [[2, 0]])
+})
+
+test('when the renderer has no ground tile left, the next item stays in hand', () => {
+  const { hands, ground, walker, actor, item } = scene()
+  hands.equip('L', 'shield')
+  const layer = Object.create(ActorLayer.prototype)
+  layer.actors = [actor]
+  layer.ground = ground
+  hands.layer = layer
+  while (ground.size < MAX_ACTORS - 1) ground.add({ ...item, position: [ground.size, 0, 1] })
+  assert.ok(layer.groundFull)
+  assert.equal(hands.putDown('L'), false)
+  assert.equal(walker.action, null)
+  assert.equal(hands.held('L'), PROPS.shield)
+  assert.equal(actor.attachments.length, 1)
+  assert.equal(ground.size, MAX_ACTORS - 1)
+  ground.delete([...ground].at(-1))
+  assert.equal(layer.groundFull, false)
+  assert.ok(hands.putDown('L'))
+})
+
+test('a ground item displaced by another actor is excluded from pointer picking', () => {
+  const { hands, actor, item } = scene()
+  const [x, , z] = item.position
+  hands.layer.shown = [actor]
+  assert.equal(hands.itemAt(x, z, 0, [0, 1, 0]), null)
+  hands.layer.shown.push(item)
+  assert.equal(hands.itemAt(x, z, 0, [0, 1, 0]), item)
 })
 
 for (const blocked of ['path', 'stance']) {
