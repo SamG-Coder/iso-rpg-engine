@@ -129,3 +129,21 @@
 .ground-actions button:disabled {
   color: #ad9a82;
 }
+
+.npc-name {
+  position: fixed;
+  top: 0;
+  left: 0;
+  transform: translate(-50%, -100%);
+  color: #ffe6ac;
+  font: 15px/1.2 "Palatino Linotype", Palatino, serif;
+  background: #18100bd9;
+  border: 1px solid #aa8554;
+  border-radius: 3px;
+  padding: 4px 9px;
+  cursor: pointer;
+}
+.npc-name:hover, .npc-name:focus-visible {
+  background: #624020;
+  color: #fff6e2;
+}

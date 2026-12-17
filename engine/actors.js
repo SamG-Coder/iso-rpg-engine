@@ -117,13 +117,14 @@ export class ActorLayer {
     const wanted = 2 * Math.ceil((TILE_METRES * camera.pixelsPerMetre) / 2)
     // Leave room for dropped items when zoomed in. Each uses a world-space
     // tile so walking away never moves or clips it against the hero's tile.
-    const count = this.actors.length + this.ground.size
-    const budget = this.ground.size ? Math.sqrt(ALL_PIXELS / count) : Infinity
+    const active = this.actors.filter((actor) => !actor.hidden)
+    const count = active.length + this.ground.size
+    const budget = Math.sqrt(ALL_PIXELS / Math.max(1, count))
     const sizes = TILE_PIXELS.filter((size) => size <= budget)
     const pixels = sizes.find((size) => size >= wanted) ?? sizes.at(-1) ?? TILE_PIXELS[0]
     if (pixels !== this.mostPixels) this.#makeTiles(pixels)
     this.tilePixels = Math.min(pixels, wanted)
-    this.shown = this.actors.slice(0, this.seats)
+    this.shown = active.slice(0, this.seats)
     if (this.ground.size) {
       const [x, , z] = camera.target
       const distance = ({ position }) => Math.hypot(position[0] - x, position[2] - z)

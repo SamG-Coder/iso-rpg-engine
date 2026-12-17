@@ -2,6 +2,7 @@ import { Engine } from '../../engine/engine.js'
 import { loadModel } from '../../engine/model.js'
 import { DEFAULT_LOOK, loadCharacter } from '../characters/character.js'
 import { Hands, PROPS } from '../characters/hands.js'
+import { Npc, patrolNear } from '../characters/npc.js'
 import props from '../assets/props/props.glb?url'
 import { Walker } from '../characters/walker.js'
 import { Wardrobe } from '../characters/wardrobe.js'
@@ -14,6 +15,7 @@ import { Input } from './input/input.js'
 import { CreationScreen, savedHero } from './screens/creation.js'
 import { Backpack } from './screens/backpack.js'
 import { Hud } from './screens/hud.js'
+import { Names } from './screens/names.js'
 
 const ZOOM = { min: 11, max: 40, start: 20, rate: 16 } // metres of view height, and how fast it follows
 const DRAW_BACK = 2.6 // the same when the game begins and the camera leaves the close view
@@ -33,7 +35,7 @@ function sunAt(hour) {
 
 // The game itself: the hero walks, the world follows, and the camera keeps both in view. Returns what
 // has to be done every frame.
-function createGame(engine, realm, hero, walker, input) {
+function createGame(engine, realm, hero, walker, input, npcs) {
   const { camera } = engine
   let zoom = ZOOM.start
   let rate = DRAW_BACK
@@ -43,13 +45,17 @@ function createGame(engine, realm, hero, walker, input) {
   const guide = new Guide(engine, realm.land, walker)
   const hud = new Hud(walker)
   const backpack = new Backpack(hero.rig)
+  const names = new Names(npcs, (npc, detail) => {
+    const [x, , z] = npc.actor.position
+    hud.choose(detail, () => guide.travel([x, z]), null, npc)
+  })
 
   input.addEventListener('walk', ({ detail }) => guide.go(detail))
   input.addEventListener('actions', ({ detail }) => {
     // Keep the ground target even if the camera follows the hero while choosing.
     const [x, y, z] = engine.pick(detail.x, detail.y)
     const item = hero.rig.itemAt(x, z, y, camera.basis.toEye)
-    hud.choose(detail, () => guide.travel([x, z]), item)
+    hud.choose(detail, () => guide.travel([x, z]), item, names.at(detail))
   })
   input.addEventListener('back', () => {
     hud.dismiss()
@@ -71,6 +77,7 @@ function createGame(engine, realm, hero, walker, input) {
     walker.steer = input.steer && camera.toGround(input.steer)
     guide.update(seconds, input.lead)
     walker.update(seconds)
+    for (const npc of npcs) npc.update(seconds, hero, false)
     hud.update()
     backpack.update()
     realm.follow([hero.position[0], hero.position[2]])
@@ -79,6 +86,7 @@ function createGame(engine, realm, hero, walker, input) {
     const rests = !walker.moving && !scale.velocity
     const goal = rests ? camera.snap(hero.position) : hero.position
     camera.target = look.map((glide, i) => glide.toward(goal[i], FOLLOW, seconds))
+    names.update(engine)
     const open = engine.isHidden(hero.position) ? 1 : 0
     engine.cut = {
       position: [...hero.position],
@@ -138,7 +146,15 @@ async function start(screen) {
     stand()
     Object.assign(engine.camera, { target: [...hero.position], viewHeight: ZOOM.start })
   }
-  view = createGame(engine, realm, hero, walker, input)
+  const npcs = []
+  const route = patrolNear(realm.land, hero.position)
+  if (route) {
+    const trainer = await loadCharacter({ race: 'english', hair: 'grey', skin: 'brown' })
+    npcs.push(Npc.spawn(engine, realm.land, meshes, trainer, {
+      name: 'Edmund', route, gear: [['R', 'sword'], ['L', 'shield']],
+    }))
+  }
+  view = createGame(engine, realm, hero, walker, input, npcs)
   Object.assign(window, { engine, hero, walker, land: realm.land, realm, advance, wardrobe }) // for the console
 }
 

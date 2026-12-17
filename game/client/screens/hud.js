@@ -89,7 +89,8 @@ export class Hud {
     this.update()
   }
 
-  choose({ left, top }, travel, item) {
+  choose({ left, top }, travel, item, npc) {
+    this.menu.querySelector('strong').textContent = npc?.name ?? 'Choose action'
     for (const refresh of this.slots) refresh(item)
     this.move.onclick = () => {
       this.dismiss()
