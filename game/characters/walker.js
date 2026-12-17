@@ -189,8 +189,8 @@ export class Walker {
     let distance = 0
     if (way !== null) {
       let step = this.speed * seconds
-      if (this.#approach && this.path.length === 1) {
-        const [tx, tz] = this.#approach.goal
+      if (this.path.length === 1) {
+        const [tx, tz] = this.path[0]
         step = Math.min(step, Math.hypot(tx - x, tz - z))
       }
       const next = land.slide([x, z], [x + Math.sin(way) * step, z + Math.cos(way) * step])
@@ -221,11 +221,15 @@ export class Walker {
         : { way: Math.atan2(...this.steer), pace: push < 0.6 ? WALK_SPEED : this.#usual }
     }
     const arrival = this.#approach ? 0.001 : ARRIVED
-    while (
-      this.path.length &&
-      Math.hypot(this.path[0][0] - x, this.path[0][1] - z) < (this.path.length > 1 ? 0.5 : arrival)
-    )
+    while (this.path.length) {
+      const [tx, tz] = this.path[0]
+      const last = this.path.length === 1
+      const distance = Math.hypot(tx - x, tz - z)
+      if (distance >= (last ? arrival : 0.5)) break
+      // Even a short final step can be the one that starts a swim or a rise.
+      if (last && distance > 0 && this.#swim.crossesThreshold(this.land.depth(tx, tz), this.actor.sizes?.legs)) break
       this.path.shift()
+    }
     if (!this.path.length) return { way: null, pace: 0 }
     const [tx, tz] = this.path[0]
     let left = Math.hypot(tx - x, tz - z)

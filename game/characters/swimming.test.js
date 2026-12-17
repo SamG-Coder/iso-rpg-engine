@@ -58,6 +58,19 @@ test('a mid-launch reversal and a second push-off keep the current tuck', () => 
   assert.equal(weight('tread'), 1)
 })
 
+test('a click within the arrival radius still crosses the entry and exit depths', () => {
+  const { actor, walker, land, advance } = shoreline((x, z) => -0.92 - z * 0.5)
+  walker.path = land.findPath([0, 0], [0, 0.08])
+  advance(90)
+  assert.equal(actor.afloat, 1)
+  assert.ok(actor.position[2] <= 0.08)
+  walker.path = land.findPath([0, actor.position[2]], [0, -0.11])
+  advance(120)
+  assert.equal(actor.afloat, 0)
+  assert.ok(actor.position[2] >= -0.11)
+  assert.equal(walker.path.length, 0)
+})
+
 test('a route crosses a submerged ledge, stops in deep water and returns by steering', () => {
   const { actor, walker, land, advance, weight } = shoreline((x, z) => (z > 3 ? -8 : -Math.max(0, z * 0.5)))
   assert.equal(land.isFirm(0, 4), false)

@@ -25,11 +25,19 @@ export class Swimming {
     return 1 - 0.93 * smooth(this.#progress / 0.22) * smooth((0.67 - this.#progress) / 0.27)
   }
 
+  #floatsAt(depth, scale) {
+    return depth > scale * (this.#floating ? SHALLOWS : WADE)
+  }
+
+  crossesThreshold(depth, scale = 1) {
+    return this.#floatsAt(depth, scale) !== this.#floating
+  }
+
   update(actor, land, motions, seconds, travelling) {
     const [x, , z] = actor.position
     const scale = actor.sizes?.legs ?? 1
     const depth = land.depth(x, z)
-    this.#floating = depth > scale * (this.#floating ? SHALLOWS : WADE)
+    this.#floating = this.#floatsAt(depth, scale)
     // A sudden drop in the bed should not straighten the legs in one frame.
     const clearance = smooth((depth / scale - WADE - 0.1) / 0.55)
     this.#clearance += (clearance - this.#clearance) * (1 - Math.exp(-10 * seconds))
