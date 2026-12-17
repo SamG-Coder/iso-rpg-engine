@@ -503,7 +503,8 @@ export class Hands {
     try {
       for (let i = 0; i < count; i++) {
         const part = this.layer.createPart(this.meshes[prop.mesh], { mount: new Float32Array(16) })
-        this.#bundle.push({ start: pieces?.[i].matrix ?? new Matrix4(), part })
+        const piece = pieces?.[i]
+        this.#bundle.push({ start: piece?.matrix ?? new Matrix4(), destination: piece?.destination, part })
       }
     } catch (error) {
       this.stowBundle()
@@ -518,14 +519,24 @@ export class Hands {
     this.#syncParts()
   }
 
-  #gather(grip, forward, sign, amount) {
+  #gather(grip, forward, sign, { bundle: amount, settle }) {
     const centre = position(this.#bundle[0].start)
-    this.#bundle.forEach(({ part, start }, i) => {
+    this.#bundle.forEach(({ part, start, destination }, i) => {
       const angle = (i - (this.#bundle.length - 1) / 2) * 0.12
       const orientation = forward.clone().multiply(turn(Y, sign * 0.45 + angle)).multiply(turn(X, 1.12))
       const offset = new Vector3(angle * 0.19, 0, 0).applyQuaternion(forward)
       const point = position(start).sub(centre).lerp(offset, amount).add(grip)
-      frame(point, rotation(start).slerp(orientation, amount)).toArray(part.mount)
+      if (destination) {
+        // Use the placed mesh's dimensions throughout the carry. Roll the
+        // pieces into their final orientations as the fingers open.
+        const end = new Vector3()
+        const facing = new Quaternion()
+        const scale = new Vector3()
+        destination.decompose(end, facing, scale)
+        point.lerp(end, settle)
+        orientation.slerp(facing, settle)
+        frame(point, orientation).scale(scale).toArray(part.mount)
+      } else frame(point, rotation(start).slerp(orientation, amount)).toArray(part.mount)
     })
   }
 
@@ -708,7 +719,7 @@ export class Hands {
         const bend = work.feet ? new Vector3(sign, -0.75, -0.25) : null
         const grip = armPose(bones, arm, sign, point, hand, forward, target.weight, 0, 0, bend)
         grip.y -= clearance
-        if (this.#bundle.length && target.bundle !== undefined) this.#gather(grip, forward, sign, target.bundle)
+        if (this.#bundle.length && target.bundle !== undefined) this.#gather(grip, forward, sign, target)
       }
     }
     // Left first, leaving the right palm free for the subsequent brace.

@@ -95,7 +95,11 @@ export class Hud {
   }
 
   choose({ left, top }, travel, item, npc, source) {
+    this.pit = source?.kind === 'firepit' ? source : null
+    this.rest.hidden = !!this.pit && !this.walker.action
+    this.move.hidden = !!this.pit
     this.menu.querySelector('strong').textContent = npc?.name ?? source?.name ?? 'Choose action'
+    this.#fuel()
     for (const old of this.menu.querySelectorAll('.harvest')) old.remove()
     if (source) {
       for (const choice of this.harvest.choices(source)) {
@@ -118,7 +122,31 @@ export class Hud {
     this.menu.showPopover()
     this.menu.style.left = Math.max(4, Math.min(left, innerWidth - this.menu.offsetWidth - 4)) + 'px'
     this.menu.style.top = Math.max(4, Math.min(top, innerHeight - this.menu.offsetHeight - 4)) + 'px'
-    this.menu.querySelector('button:enabled:not([hidden])').focus()
+    this.focus(0)
+  }
+
+  get open() {
+    return this.menu.matches(':popover-open')
+  }
+
+  focus(step) {
+    if (!this.open) return
+    const buttons = [...this.menu.querySelectorAll('button:enabled:not([hidden])')]
+    const index = step ? buttons.indexOf(document.activeElement) + step : 0
+    buttons[(index + buttons.length) % buttons.length]?.focus()
+  }
+
+  confirm() {
+    if (this.open) this.menu.querySelector('button:focus')?.click()
+  }
+
+  #fuel() {
+    if (!this.pit) return
+    const minutes = Math.ceil(this.pit.fuel)
+    const time = Math.floor(minutes / 60) + 'h ' + minutes % 60 + 'm'
+    const title = this.menu.querySelector('strong')
+    const label = minutes ? 'Campfire · ' + time : 'Stone firepit'
+    if (title.textContent !== label) title.textContent = label
   }
 
   dismiss() {
@@ -140,6 +168,7 @@ export class Hud {
   }
 
   update() {
+    if (this.pit && this.open) this.#fuel()
     const { action, stamina, running, exhausted } = this.walker
     if (this.meter.value !== stamina) this.meter.value = stamina
     const percent = Math.round(stamina * 100) + '%'

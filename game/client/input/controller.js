@@ -12,6 +12,7 @@ const BUTTONS = {
   8: ['page', 'map'],
   9: ['page', 'menu'],
   10: ['pace'],
+  11: ['interact'],
   0: ['confirm'],
   12: ['focus', -1],
   13: ['focus', 1],

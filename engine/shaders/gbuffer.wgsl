@@ -80,6 +80,7 @@ struct Card {
   @location(4) @interpolate(flat) depth: vec2f, // the deepest, in texels, and the length of a texel
   @location(5) @interpolate(flat) tint: vec3f,
   @location(6) @interpolate(flat) salt: u32,
+  @location(7) @interpolate(flat) grass: f32,
 }
 
 fn leafTint(variation: f32) -> vec3f {
@@ -134,7 +135,7 @@ fn cardVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index
   let density = species.texelsPerMetre;
   return Card(
     clipPosition(point), uv, height, heading, round((species.rect.zw - species.rect.xy) * density),
-    vec2f(species.depthRadius * density, item.scale / density), leafTint(item.tint), scramble(id),
+    vec2f(species.depthRadius * density, item.scale / density), leafTint(item.tint), scramble(id), species.followsGround,
   );
 }
 
@@ -171,6 +172,17 @@ fn cardFragment(in: Card) -> CardPixel {
   let surface = unpackSurface(vec4u(tiles[first], tiles[first + 1u], tiles[first + 2u], tiles[first + 3u]), in.depth.x);
   let place = placeInTile(texel);
   let height = in.height + dot(place, surface.depth) * in.depth.y;
+  if (view.fireCount > 0.0) {
+    let point = worldPosition(in.clip.xy, toDepth(height));
+    for (var j = 0u; j < u32(view.fireCount); j++) {
+      let relative = point - view.fires[j].xyz;
+      let radius = length(relative.xz);
+      if (relative.y < 0.6 && radius < 0.44) { discard; }
+      // Tread down grass around the bed. Feather its edge back into the meadow.
+      if (in.grass > 0.5 && radius < 2.15 &&
+          random() > smoothstep(1.45, 2.15, radius)) { discard; }
+    }
+  }
   if (random() < openingAt(in.clip.xy, height)) { discard; }
   let n = vec2f(dot(place, surface.normalX), dot(place, surface.normalY));
   let normal = normalize(view.right * n.x + view.up * n.y + view.toEye * sqrt(max(1.0 - dot(n, n), 4e-4)));

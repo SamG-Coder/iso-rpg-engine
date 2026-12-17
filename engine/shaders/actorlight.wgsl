@@ -173,6 +173,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let bounced = around.mean + 1.6 * vec3f(dot(around.red, normal), dot(around.green, normal), dot(around.blue, normal));
   let open = openness(vec2i(id.xy) * SUPERSAMPLE, layer, height - heightToEye(tile.middle), turn);
   var light = albedo.rgb * max(bounced, around.mean * 0.15) * open;
+  light += albedo.rgb * fireLight(p, normal) * open;
 
   if (dot(normal, view.sunDirection) > select(0.0, -0.38, material == SKIN)) {
     var lit = ownShadow(tile, p, turn);

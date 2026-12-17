@@ -18,12 +18,31 @@ struct View {
   cut: vec4f, // a see-through circle: middle and radius in pixels, and how open it is
   cacheCorner: vec2f, // of the light cache, in whole cells
   softness: f32, // radius in pixels by which everything but the characters is blurred
-  pad: f32,
+  fireCount: f32,
   marker: vec4f, // a ring on the ground: its middle, radius and strength
   shift: vec2f, // the part of a pixel by which final.wgsl moves the image, right and up
   tiltDirection: vec2f,
   wake: vec4f, // the grid of wake.wgsl: its corner and width in metres, and whether anything is on it
   changed: vec4f, // bounds of moving world objects in pixels
+  fires: array<vec4f, 8>, // centre and strength, MAX_FIRES in sizes.js
+}
+
+// Local light is added after temporal filtering so the flame can flicker
+// without restarting the path tracer. Use the same phase on skin and ground.
+fn fireLight(point: vec3f, normal: vec3f) -> vec3f {
+  var light = vec3f(0.0);
+  for (var i = 0u; i < u32(view.fireCount); i++) {
+    let fire = view.fires[i];
+    let delta = fire.xyz + vec3f(0.0, 0.42, 0.0) - point;
+    let d2 = dot(delta, delta);
+    if (d2 > 25.0 || fire.w == 0.0) { continue; }
+    let t = view.time + fire.x;
+    let pulse = 1.0 + 0.1 * sin(t * 9.1) + 0.064 * sin(t * 16.4) + 0.05 * sin(t * 26.3);
+    let facing = max(0.0, dot(normal, delta) * inverseSqrt(d2 + 0.04));
+    let falloff = (0.12 + 0.88 * facing) * (1.0 - smoothstep(9.0, 25.0, d2)) / (0.36 + d2);
+    light += vec3f(3.8, 1.08, 0.19) * pulse * fire.w * falloff;
+  }
+  return light;
 }
 
 const WATER_NONE = 0.0; // no water on screen

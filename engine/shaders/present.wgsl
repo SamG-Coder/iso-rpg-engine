@@ -54,7 +54,13 @@ fn finishedColour(pixel: vec2i) -> vec3f {
 
 // The finished world without the characters, but with their shadows.
 fn worldAt(pixel: vec2i) -> vec3f {
-  var colour = shadeWorld(pixel, finishedColour(pixel));
+  var colour = finishedColour(pixel);
+  if (view.fireCount > 0.0) {
+    let point = worldPosition(vec2f(pixel) + 0.5 + view.jitter, textureLoad(depthBuffer, pixel, 0));
+    let normal = textureLoad(normalBuffer, pixel, 0).xyz;
+    colour += textureLoad(albedoMean, pixel, 0).rgb * fireLight(point, normal);
+  }
+  colour = shadeWorld(pixel, colour);
   if (view.water == WATER_NONE) { return colour; }
   let bed = textureLoad(bedBuffer, pixel, 0);
   if (bed.a < 1.0) { colour = withSwash(pixel, colour); }

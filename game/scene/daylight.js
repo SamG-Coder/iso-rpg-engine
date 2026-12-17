@@ -7,13 +7,15 @@ const STILL_INTERVAL = 30 // game minutes, giving a stationary view time to fini
 // Keep the original afternoon light in the creator. The clock starts on entering the world.
 export class Daylight {
   #minutes = 17 * 60
+  elapsed = 0 // game minutes advanced this frame, including across midnight
 
   // Return whether to refresh the light. A stationary scene needs over 512
   // frames of stable sunlight before the renderer can draw just actors and water.
   advance(seconds, asleep = 0, moving = false) {
     const previous = this.minute
     const awake = seconds - asleep
-    this.#minutes = (this.#minutes + awake + asleep * SLEEP_RATE) % MINUTES
+    this.elapsed = awake + asleep * SLEEP_RATE
+    this.#minutes = (this.#minutes + this.elapsed) % MINUTES
     const interval = moving || asleep > 0 ? 1 : STILL_INTERVAL
     return Math.floor(previous / interval) !== Math.floor(this.minute / interval)
   }
