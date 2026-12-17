@@ -171,28 +171,47 @@ export class Hands {
   }
 
   freeHand(item) {
+    return this.#pickupPlan(item)?.slot.side
+  }
+
+  #pickupPlan(item) {
     const { position, heading } = this.walker.actor
     const dx = item.position[0] - position[0]
     const dz = item.position[2] - position[2]
     const left = dx * Math.cos(heading) - dz * Math.sin(heading) > 0
-    return (left ? ['L', 'R'] : ['R', 'L']).find((side) => !this.held(side))
+    for (const side of left ? ['L', 'R'] : ['R', 'L']) {
+      if (this.held(side)) continue
+      const plan = this.#approach(item, side)
+      if (plan) return plan
+    }
   }
 
-  pickUp(item) {
-    if (this.walker.action || !this.layer.ground.has(item)) return false
-    const side = this.freeHand(item)
-    if (!side) return false
-    const { actor } = this.walker
+  #approach(item, side) {
+    const { actor, land } = this.walker
     const slot = slotFor(actor, side, item.prop, item.part)
     const rest = slot.prop.rest
     // Invert the reach to find a stance. Approach a round grip from the
     // other side when changing hands, keeping the object fixed in place.
     const heading = item.heading + (rest.face < 0 ? (item.sign - slot.sign) * ROUND_TURN : 0)
     const offset = new Vector3(slot.sign * rest.side, 0, rest.forward)
-    offset.multiplyScalar(actor.sizes?.legs ?? 1).applyAxisAngle(Y, heading)
+    const scale = actor.sizes?.legs ?? 1
+    offset.multiplyScalar(scale).applyAxisAngle(Y, heading)
     const goal = [item.position[0] - offset.x, item.position[2] - offset.z]
-    return this.walker.approachItem(goal, heading, () => {
-      if (!this.layer.ground.has(item) || this.held(side)) return false
+    const stance = [goal[0], land.height(...goal), goal[1]]
+    if (!land.restSlope(stance, heading, scale, this.footprint([slot]), true)) return
+    const [x, , z] = actor.position
+    const path = land.findPath([x, z], goal)
+    const last = path.at(-1)
+    if (last && Math.hypot(last[0] - goal[0], last[1] - goal[1]) <= 0.001) return { slot, path, goal, heading }
+  }
+
+  pickUp(item) {
+    if (this.walker.action || !this.layer.ground.has(item)) return false
+    const plan = this.#pickupPlan(item)
+    if (!plan) return false
+    const { slot } = plan
+    return this.walker.approachItem(plan, () => {
+      if (!this.layer.ground.has(item) || this.held(slot.side)) return false
       return this.#begin(slot, item)
     })
   }

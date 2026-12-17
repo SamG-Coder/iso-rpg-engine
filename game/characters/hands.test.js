@@ -77,3 +77,18 @@ test('full hands leave the item on the ground and preserve the current route', (
   assert.deepEqual([...ground], [item])
   assert.deepEqual(walker.path, [[2, 0]])
 })
+
+for (const blocked of ['path', 'stance']) {
+  test(`try the other free hand when the near hand's ${blocked} is blocked`, () => {
+    const { actor, hands, item, walker } = scene()
+    actor.position = [0, 0, -2]
+    if (blocked === 'path') walker.land.findPath = (_, goal) => goal[0] === 0 ? [] : [goal]
+    else walker.land.restSlope = ([x]) => x === 0 ? null : [0, 0]
+    assert.equal(hands.freeHand(item), 'L')
+    assert.ok(hands.pickUp(item))
+    for (let frame = 0; frame < 360 && !walker.action; frame++) walker.update(1 / 60)
+    assert.equal(walker.action, 'pickup')
+    walker.update(hands.kneelTime)
+    assert.equal(hands.held('L'), item.prop)
+  })
+}

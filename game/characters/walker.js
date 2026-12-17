@@ -46,12 +46,8 @@ export class Walker {
     return this.#action
   }
 
-  approachItem(goal, heading, begin) {
+  approachItem({ path, goal, heading }, begin) {
     if (this.#action) return false
-    const [x, , z] = this.actor.position
-    const path = this.land.findPath([x, z], goal)
-    const last = path.at(-1)
-    if (!last || Math.hypot(last[0] - goal[0], last[1] - goal[1]) > 0.001) return false
     this.stop()
     this.path = path
     this.#approach = { path, goal, heading, begin }

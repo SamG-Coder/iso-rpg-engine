@@ -69,7 +69,8 @@ export class Hud {
         pickup.hidden = !item
         if (!item) return
         const side = hands.freeHand(item)
-        pickup.textContent = side ? 'Pick up ' + item.prop.mesh + (side === 'L' ? ' · Left' : ' · Right') : 'Hands full'
+        const blocked = hands.held('L') && hands.held('R') ? 'Hands full' : 'Out of reach'
+        pickup.textContent = side ? 'Pick up ' + item.prop.mesh + (side === 'L' ? ' · Left' : ' · Right') : blocked
         pickup.disabled = !!walker.action || !side
         pickup.onclick = () => {
           this.dismiss()
