@@ -18,12 +18,15 @@ export function skyFor({ elevation, azimuth }) {
   const day = smooth(-0.1, 0.5, sine)
   const brightness = 0.12 + 0.88 * day
   const dusk = smooth(0.45, 0.05, sine)
+  // Fade the warm horizon into cool skylight through twilight.
+  const night = smooth(0, -0.2, sine)
+  const horizon = mix([0.82, 0.98, 1.2], [1.25, 0.78, 0.52], dusk)
   return {
     direction: [Math.sin(azimuth) * Math.cos(elevation), sine, Math.cos(azimuth) * Math.cos(elevation)],
     radius: SUN_RADIUS,
-    sun: EXTINCTION.map((amount) => SUN_POWER * Math.exp(-amount * airMass)),
-    zenith: [0.24, 0.47, 1.0].map((value) => value * brightness),
-    horizon: mix([0.82, 0.98, 1.2], [1.25, 0.78, 0.52], dusk).map((value) => value * brightness),
+    sun: EXTINCTION.map((amount) => SUN_POWER * Math.exp(-amount * airMass) * (1 - night)),
+    zenith: mix([0.24, 0.47, 1.0].map((value) => value * brightness), [0.036, 0.052, 0.25], night),
+    horizon: mix(horizon.map((value) => value * brightness), [0.072, 0.085, 0.29], night),
     exposure: 0.95 / (0.3 + 0.7 * day),
   }
 }

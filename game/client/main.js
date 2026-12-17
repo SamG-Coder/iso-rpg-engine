@@ -9,6 +9,7 @@ import props from '../assets/props/props.glb?url'
 import woodland from '../assets/props/woodland.glb?url'
 import { Walker } from '../characters/walker.js'
 import { Wardrobe } from '../characters/wardrobe.js'
+import { Daylight } from '../scene/daylight.js'
 import { START } from '../scene/map.js'
 import { Realm } from '../scene/realm.js'
 import { createCloseUp } from './closeup.js'
@@ -26,21 +27,11 @@ const ZOOM = { min: 11, max: 40, start: 20, rate: 16 } // metres of view height,
 const DRAW_BACK = 2.6 // the same when the game begins and the camera leaves the close view
 const FOLLOW = 10 // how fast the camera follows, per second
 const CUT = { radius: 2.7, rate: 7 } // the see-through circle in metres, and how fast it opens
-const HOUR = 17 // the sun stands beyond the land then, seen from the usual side, and glitters on water
-const DAY = { start: 5, end: 20.5, steepest: 1.02 } // hours, and noon height in radians
 const PLACE = new URLSearchParams(location.search).get('at')?.split(',').map(Number) // ?at=x,z starts there at once
-
-function sunAt(hour) {
-  const progress = (hour - DAY.start) / (DAY.end - DAY.start)
-  return {
-    elevation: Math.max(0.02, Math.sin(progress * Math.PI) * DAY.steepest),
-    azimuth: 6.72 - progress * Math.PI * 1.1,
-  }
-}
 
 // The game itself: the hero walks, the world follows, and the camera keeps both in view. Returns what
 // has to be done every frame.
-function createGame(engine, realm, hero, walker, input, npcs) {
+function createGame(engine, realm, hero, walker, input, npcs, daylight) {
   const { camera } = engine
   let zoom = ZOOM.start
   let rate = DRAW_BACK
@@ -51,7 +42,7 @@ function createGame(engine, realm, hero, walker, input, npcs) {
   const sparring = new Sparring(walker, Math.random, loadTraining(hero.name))
   const scoreboard = new Scoreboard(sparring)
   const harvest = new Harvest(walker, realm)
-  const hud = new Hud(walker, sparring, harvest)
+  const hud = new Hud(walker, sparring, harvest, daylight)
   const backpack = new Backpack(hero.rig)
   hud.bar.append(backpack.toggle)
   backpack.listen(input, sparring)
@@ -95,6 +86,7 @@ function createGame(engine, realm, hero, walker, input, npcs) {
     walker.steer = browsing ? null : input.steer && camera.toGround(input.steer)
     guide.update(seconds, input.lead)
     walker.update(seconds)
+    if (daylight.advance(seconds, walker.sleepSeconds, walker.moving)) engine.sun = daylight.sun
     sparring.update(seconds)
     for (const npc of npcs) npc.update(seconds, hero, sparring.target === npc)
     scoreboard.update()
@@ -121,7 +113,8 @@ function createGame(engine, realm, hero, walker, input, npcs) {
 async function start(screen) {
   const canvas = document.getElementById('view')
   const engine = await Engine.create(canvas)
-  engine.sun = sunAt(HOUR)
+  const daylight = new Daylight()
+  engine.sun = daylight.sun
   const realm = new Realm(engine)
   const place = PLACE ?? START
   const look = screen?.look ?? { ...DEFAULT_LOOK, ...savedHero().look }
@@ -184,7 +177,7 @@ async function start(screen) {
       }),
     )
   }
-  view = createGame(engine, realm, hero, walker, input, npcs)
+  view = createGame(engine, realm, hero, walker, input, npcs, daylight)
   Object.assign(window, { engine, hero, walker, land: realm.land, realm, advance, wardrobe }) // for the console
 }
 
