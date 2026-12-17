@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { skyFor } from '../../engine/sky.js'
 import { Walker } from '../characters/walker.js'
 import { Daylight } from './daylight.js'
 
@@ -29,9 +30,14 @@ test('the sun sets, passes midnight and rises before returning to the starting l
   clock.advance(11, 11)
   assert.equal(clock.time, '00:12')
   assert.ok(clock.sun.elevation < 0)
+  const midnight = skyFor(clock.sun)
+  assert.deepEqual(midnight.sun, [0, 0, 0])
+  assert.ok(midnight.horizon[2] > midnight.horizon[0])
   clock.advance(12, 12)
   assert.equal(clock.time, '05:00')
   assert.equal(clock.sun.elevation, 0)
+  const dawn = skyFor(clock.sun)
+  assert.ok(midnight.zenith[1] * midnight.exposure < dawn.zenith[1] * dawn.exposure)
   clock.advance(30, 30)
   assert.deepEqual(clock.sun, start)
 })
