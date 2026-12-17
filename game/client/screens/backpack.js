@@ -122,6 +122,9 @@ export class Backpack {
       const target = this.panel.querySelector('button:focus') ?? this.panel.querySelector('[autofocus]')
       target?.click()
     })
+    input.addEventListener('switchHand', () => {
+      if (this.open) this.panel.querySelector('.gear:focus')?.switchHand()
+    })
   }
 
   update() {
@@ -151,6 +154,7 @@ export class Backpack {
   #entry(instance, side, label) {
     const revision = this.#revision
     const target = side ? undefined : this.#destination(instance.prop)
+    const alternate = otherHand(side ?? target)
     const action = side ? 'Stow' : 'Equip'
     const apply = () => this.#transfer(instance, target, revision)
     const row = button('', (event) => {
@@ -158,6 +162,7 @@ export class Backpack {
       apply()
     })
     row.instance = instance
+    row.switchHand = () => this.#transfer(instance, alternate, revision)
     row.className = 'gear'
     row.title = action + ' ' + itemName(instance.prop)
     if (target) row.title += instance.prop.twoHanded ? ' · Both hands' : ' · ' + hand[target] + ' hand'
@@ -168,9 +173,7 @@ export class Backpack {
       const menu = this.#menu
       const title = document.createElement('strong')
       title.textContent = itemName(instance.prop)
-      const alternate = otherHand(side ?? target)
-      const swap = button(side ? 'Switch hands' : 'Use ' + hand[alternate].toLowerCase() + ' hand',
-        () => this.#transfer(instance, alternate, revision))
+      const swap = button(side ? 'Switch hands' : 'Use ' + hand[alternate].toLowerCase() + ' hand', row.switchHand)
       const primary = button(action, apply)
       primary.disabled = swap.disabled = !!this.hands.walker.action
       menu.replaceChildren(title, primary, swap)
