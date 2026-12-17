@@ -228,16 +228,20 @@ test('dodges use the animated displacement and blocked steps spend nothing', () 
     const { hero, player, opponent, tick } = ready()
     opponent.attack(MOVES[0])
     tick(0.55)
+    assert.ok(player.canDodge(dodge))
     assert.ok(player.dodge(dodge))
     assert.equal(hero.stamina, 1 - dodge.cost / 100)
     tick(0.45)
     assert.equal(opponent.lastOutcome, 'Miss', dodge.name)
     assert.equal(opponent.impact, null)
   }
-  const { hero, player } = ready()
-  hero.land.lineCost = () => Infinity
-  assert.equal(player.dodge(EVASIONS[0]), false)
-  assert.equal(hero.stamina, 1)
+  for (const blocked of [{ isFree: () => false }, { lineCost: () => Infinity }, { height: () => 0.07 }]) {
+    const { hero, player } = ready()
+    Object.assign(hero.land, blocked)
+    assert.equal(player.canDodge(EVASIONS[0]), false)
+    assert.equal(player.dodge(EVASIONS[0]), false)
+    assert.equal(hero.stamina, 1)
+  }
 })
 
 test('evasion keeps both shins at clip length and the supporting foot planted', async (t) => {

@@ -118,11 +118,7 @@ export class Fighter {
 
   canDodge(move) {
     // Finish planting the moving foot before starting another step.
-    return this.ready && !this.pose.stepSide && EVASIONS.includes(move) && this.afford(move.cost)
-  }
-
-  dodge(move) {
-    if (!this.canDodge(move)) return false
+    if (!this.ready || this.pose.stepSide || !EVASIONS.includes(move) || !this.afford(move.cost)) return false
     const { actor, land } = this.walker
     const [x, y, z] = actor.position
     const cos = Math.cos(actor.heading)
@@ -131,8 +127,11 @@ export class Fighter {
     const side = move.side * 0.35 * scale
     const back = move.back * 0.38 * scale
     const end = [x + side * cos - back * sin, z - side * sin - back * cos]
-    if (!land.isFree(...end) || !Number.isFinite(land.lineCost([x, z], end)) || Math.abs(land.height(...end) - y) > 0.06)
-      return false
+    return land.isFree(...end) && Number.isFinite(land.lineCost([x, z], end)) && Math.abs(land.height(...end) - y) <= 0.06
+  }
+
+  dodge(move) {
+    if (!this.canDodge(move)) return false
     this.#begin('dodge', move.cost)
     this.evasion = move
     return true
