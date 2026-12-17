@@ -246,6 +246,26 @@ test('Momentum extends overheads and Flow extends ordinary hits', () => {
   }
 })
 
+test('a late automatic follow-up still forces a regroup on its second hit', () => {
+  const { game, player, opponent, tick } = ready()
+  opponent.trainer.update = () => {}
+  // Permit a follow-up but skip the early queue window.
+  game.random = () => 0
+  player.trainer.random = () => 0.8
+  const opener = MOVES[0]
+  player.attack(opener)
+  tick(opener.seconds * 0.99)
+  assert.equal(player.serial, 2)
+  assert.equal(player.score, 1)
+  tick(player.move.seconds - player.elapsed + 0.05)
+  assert.equal(player.score, 2)
+  assert.equal(player.mode, 'idle')
+  assert.equal(player.serial, 2)
+  tick(0.6)
+  assert.equal(player.serial, 3)
+  assert.equal(player.depth, 1)
+})
+
 test('automatic sparring finds a playable stance across a walkable slope', () => {
   const { hero, npc, game, tick } = match()
   hero.land.height = (x) => (x - 3) * 0.45

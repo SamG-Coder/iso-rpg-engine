@@ -91,15 +91,21 @@ export class Fighter {
     this.lastOutcome = ''
   }
 
+  // A late follow-up can start directly during recovery from a clean hit.
+  // It belongs to the same chain as a move queued before the link window.
+  get #nextDepth() {
+    return this.mode === 'attack' && this.lastOutcome === 'Hit' ? this.depth + 1 : 1
+  }
+
   canAttack(move) {
     if (!this.afford(this.#attackCost(move))) return false
-    if (this.ready) return true
+    if (this.ready) return this.#nextDepth <= LIMIT
     return this.mode === 'attack' && !this.blocked && this.phase < LINK && this.depth + this.queue.length < LIMIT
   }
 
   attack(move) {
     if (!MOVES.includes(move) || !this.canAttack(move)) return false
-    if (this.ready) this.#startMove(move, 1)
+    if (this.ready) this.#startMove(move, this.#nextDepth)
     else this.queue.push(move)
     return true
   }
