@@ -1,6 +1,7 @@
 import { Fighter, GOAL } from './fighter.js'
 import { Trainer } from './trainer.js'
-import { DISTANCE } from './duet.js'
+import { CONTACT, DISTANCE } from './duet.js'
+import { Skills } from './skills.js'
 
 const STEP = 1 / 120
 const REACH = DISTANCE + 0.18
@@ -33,9 +34,10 @@ export class Sparring {
   #replan = 0
   #inRange = false
 
-  constructor(walker, random = Math.random) {
+  constructor(walker, random = Math.random, skills = new Skills()) {
     this.walker = walker
     this.random = random
+    this.skills = skills
   }
 
   start(npc) {
@@ -43,7 +45,8 @@ export class Sparring {
     const plan = approach(this.walker, npc.actor)
     if (!plan) return false
     this.target = npc
-    this.players = [new Fighter(this.walker, 'You'), new Fighter(npc.walker, npc.name)]
+    this.players = [new Fighter(this.walker, 'You', this.skills), new Fighter(npc.walker, npc.name, npc.skills)]
+    this.reward = null
     this.#path = plan.path
     this.#elapsed = 0
     // Offset the opening decisions so either participant can take the lead.
@@ -91,7 +94,7 @@ export class Sparring {
 
   update(seconds) {
     if (!this.target) {
-      if (this.result && (this.#elapsed += seconds) >= 3) this.result = ''
+      if (this.result && (this.#elapsed += seconds) >= 6) this.result = ''
       return
     }
     for (const { walker, revision } of this.players) {
@@ -147,7 +150,10 @@ export class Sparring {
     npc.sample(hero)
     if (this.#finish) {
       this.#finish -= STEP
-      if (this.#finish <= 0) this.stop(hero.score >= GOAL ? 'You win' : npc.name + ' wins')
+      if (this.#finish <= 0) {
+        this.reward = this.skills.award(hero.practice, hero.focus)
+        this.stop(hero.score >= GOAL ? 'You win' : npc.name + ' wins')
+      }
       return
     }
     const a = hero.atContact
@@ -157,6 +163,19 @@ export class Sparring {
     if (hero.score >= GOAL || npc.score >= GOAL) {
       hero.queue.length = npc.queue.length = 0
       this.#finish = 0.8
+      return
+    }
+    const scorer = a ? hero : b ? npc : null
+    if (scorer?.lastOutcome === 'Hit') {
+      // Allow an occasional second move, then give both trainers a fresh
+      // opening. Only decisions pause, so movement and recovery continue.
+      let follow = 0.2
+      if (scorer.passives.has('Momentum') && scorer.move.high) follow += 0.1
+      if (scorer.passives.has('Flow')) follow += 0.08
+      if (scorer.depth > 1 || this.random() >= follow) {
+        const recovery = (1 - CONTACT) * scorer.move.seconds
+        for (const player of this.players) player.trainer?.regroup(recovery)
+      }
     }
   }
 }

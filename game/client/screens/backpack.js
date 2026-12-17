@@ -1,5 +1,6 @@
 import { itemName, otherHand, SIDES } from '../../characters/inventory.js'
 import { craft, ingredients, recipes } from '../../characters/crafting.js'
+import { renderSkills } from './skills.js'
 import './backpack.css'
 
 const hand = { L: 'Left', R: 'Right' }
@@ -67,6 +68,10 @@ export class Backpack {
   #revision
   #busy
   #crafting = false
+  #training = false
+  #selectedSkill = 'Strength'
+  #skillRevision
+  #trainingLocked
   #menu = document.createElement('div')
 
   constructor(hands) {
@@ -87,6 +92,7 @@ export class Backpack {
       if (newState === 'open') this.render()
       else {
         this.#preferred = undefined
+        this.#training = false
         this.#menu.hidePopover()
       }
     })
@@ -97,12 +103,21 @@ export class Backpack {
     return this.panel.matches(':popover-open')
   }
 
-  listen(input) {
+  togglePage(training) {
+    if (this.open && this.#training === training) return this.panel.hidePopover()
+    this.#training = training
+    this.panel.scrollTop = 0
+    if (this.open) this.render()
+    else this.panel.showPopover()
+  }
+
+  listen(input, sparring) {
+    this.sparring = sparring
     const move = (vertical) => ({ detail }) => {
       if (!this.open) return
       this.#menu.hidePopover()
       const current = document.activeElement
-      const enabled = this.panel.querySelectorAll('button:enabled')
+      const enabled = this.panel.querySelectorAll('button:enabled, .passive[tabindex]')
       const rows = [...Map.groupBy(enabled, (button) => Math.round(button.getBoundingClientRect().top)).values()]
       const row = rows.findIndex((items) => items.includes(current))
       if (row < 0) return this.panel.querySelector('[autofocus]').focus()
@@ -119,7 +134,7 @@ export class Backpack {
     input.addEventListener('change', move(false))
     input.addEventListener('confirm', () => {
       if (!this.open) return
-      const target = this.panel.querySelector('button:focus') ?? this.panel.querySelector('[autofocus]')
+      const target = this.panel.querySelector('button:focus, .passive:focus') ?? this.panel.querySelector('[autofocus]')
       target?.click()
     })
     input.addEventListener('switchHand', () => {
@@ -129,6 +144,10 @@ export class Backpack {
 
   update() {
     if (!this.open) return
+    if (this.#training) {
+      if (this.#skillRevision !== this.sparring.skills.revision || this.#trainingLocked !== !!this.sparring.target) this.render()
+      return
+    }
     const { inventory, walker } = this.hands
     if (inventory.revision !== this.#revision || (walker.action || walker.sparring) !== this.#busy) this.render()
   }
@@ -200,12 +219,33 @@ export class Backpack {
     this.#revision = revision
     this.#busy = walker.action || walker.sparring
     if (!inventory.bag.size || (this.#preferred && inventory.at(this.#preferred))) this.#preferred = undefined
-    panel.innerHTML = `<header>Inventory</header><div class="hand-slots"></div>
-      <h2>Backpack <span></span></h2><div class="bag-items" data-drop=""></div>`
-    panel.querySelector('h2 span').textContent = inventory.bag.size + (inventory.bag.size === 1 ? ' item' : ' items')
+    const header = document.createElement('header')
+    for (const title of this.sparring ? ['Inventory', 'Skills'] : ['Inventory']) {
+      const training = title === 'Skills'
+      const tab = button(title, () => {
+        if (training !== this.#training) this.togglePage(training)
+      })
+      tab.ariaPressed = String(training === this.#training)
+      header.append(tab)
+    }
     const close = button('×', () => panel.hidePopover())
-    close.ariaLabel = 'Close inventory'
-    panel.querySelector('header').append(close)
+    close.ariaLabel = 'Close panel'
+    header.append(close)
+    panel.replaceChildren(header)
+    panel.ariaLabel = this.#training ? 'Skills' : 'Inventory'
+    if (this.#training) {
+      this.#skillRevision = this.sparring.skills.revision
+      this.#trainingLocked = !!this.sparring.target
+      renderSkills(panel, this.sparring, this.#selectedSkill, (skill) => {
+        this.#selectedSkill = skill
+        this.render()
+      })
+      if (restoreFocus) panel.querySelector('[autofocus]').focus({ preventScroll: true })
+      return
+    }
+    panel.insertAdjacentHTML('beforeend', `<div class="hand-slots"></div>
+      <h2>Backpack <span></span></h2><div class="bag-items" data-drop=""></div>`)
+    panel.querySelector('h2 span').textContent = inventory.bag.size + (inventory.bag.size === 1 ? ' item' : ' items')
     const slots = panel.querySelector('.hand-slots')
     for (const side of SIDES) {
       const slot = inventory.at(side)
