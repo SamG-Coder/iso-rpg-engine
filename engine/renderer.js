@@ -9,7 +9,7 @@ import { Drops } from './drops.js'
 import { Wading } from './wading.js'
 import { Wake } from './wake.js'
 import { Waves } from './waves.js'
-import { CACHE_CELL, CACHE_LAYERS, CACHE_SIDE, CACHE_SLICES, SIZES, WAVE_SIZES } from './sizes.js'
+import { CACHE_CELL, CACHE_LAYERS, CACHE_SIDE, CACHE_SLICES, MAX_FIRES, SIZES, WAVE_SIZES } from './sizes.js'
 import viewCode from './shaders/view.wgsl?raw'
 import worldStructs from './shaders/world.wgsl?raw'
 import terrainCode from './shaders/terrain.wgsl?raw'
@@ -28,6 +28,7 @@ import waterCode from './shaders/water.wgsl?raw'
 import filterCode from './shaders/filter.wgsl?raw'
 import finalCode from './shaders/final.wgsl?raw'
 import presentCode from './shaders/present.wgsl?raw'
+import fireCode from './shaders/fire.wgsl?raw'
 import ripplesCode from './shaders/ripples.wgsl?raw'
 import actorsCode from './shaders/actors.wgsl?raw'
 import actorDrawCode from './shaders/actordraw.wgsl?raw'
@@ -96,7 +97,7 @@ export class Renderer {
       STOP_ABOVE: 1,
     })
     const present = device.createShaderModule({
-      code: viewCode + worldCode + WAVE_SIZES + terrainCode + actorsCode + presentCode + ripplesCode + presenceCode,
+      code: viewCode + worldCode + WAVE_SIZES + terrainCode + actorsCode + presentCode + ripplesCode + presenceCode + fireCode,
     })
     const final = device.createShaderModule({ code: viewCode + finalCode })
     const imagePass = (module, entryPoint, format, constants) =>
@@ -135,7 +136,7 @@ export class Renderer {
     this.actors = new ActorLayer(device, this.actorPipelines)
     this.wading = new Wading(world, this.wake, this.drops)
     const buffer = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST })
-    this.viewData = new Float32Array(76)
+    this.viewData = new Float32Array(76 + 4 * MAX_FIRES)
     this.view = buffer(this.viewData.byteLength, GPUBufferUsage.UNIFORM)
     this.rigid = new RigidBatch(device, this.rigidPipeline, this.view)
     this.visible = buffer(WINDOW_CHUNKS ** 2 * MAX_INSTANCES * 4, GPUBufferUsage.STORAGE)
@@ -293,7 +294,7 @@ export class Renderer {
 
   // `historyLimit` caps how many old frames a pixel may lean on. `cacheRefreshes` does so for the cache.
   // A `finished` image needs no more light. Only its water moves on.
-  render(camera, { time, sky, lantern, historyLimit, cacheRefreshes, debugView, finished, cut, softness, marker }) {
+  render(camera, { time, sky, lantern, fires, historyLimit, cacheRefreshes, debugView, finished, cut, softness, marker }) {
     const { device, size, world } = this
     const past = this.previous ?? camera
     const reset = !this.previous || past.heading !== camera.heading
@@ -306,6 +307,11 @@ export class Renderer {
     const { voxels, directories } = world.bricks
     if (this.boundVoxels !== voxels || this.boundDirectories !== directories.buffer) this.bindRays()
     const water = this.waterInView ? (followed ? WATER.followed : WATER.new) : WATER.none
+    // No per-pixel work for distant camps. Include the light's entire
+    // five-metre reach even if the ring itself is just off screen.
+    const margin = 5.5 * camera.pixelsPerMetre
+    const nearby = fires.filter(({ x, y, z }) =>
+      this.toScreen(camera, [x, y, z]).every((p, i) => p >= -margin && p <= size[i] + margin))
 
     const encoder = device.createCommandEncoder()
     this.moveActors(encoder, camera, time)
@@ -325,11 +331,12 @@ export class Renderer {
       ...[time, water, cut.feet, cut.moved ? 1 : 0],
       ...[...this.toScreen(camera, cut.position), cut.radius * camera.pixelsPerMetre, cut.strength],
       ...[camera.target[0], camera.target[2]].map((metres) => Math.floor(metres / CACHE_CELL) - CACHE_SIDE / 2),
-      ...[softness, 0],
+      ...[softness, nearby.length],
       ...(marker ? [...marker.position, marker.radius, marker.strength] : [0, 0, 0, 0]),
       ...[...camera.shift, ...world.tiltDirection],
       ...this.wake.view,
       ...this.changedPixels(camera),
+      ...nearby.flatMap(({ x, y, z, strength }) => [x, y, z, strength]),
     ])
     device.queue.writeBuffer(this.view, 0, this.viewData)
 

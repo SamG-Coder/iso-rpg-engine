@@ -29,6 +29,7 @@ export function attachTouch(surface, { report, send }) {
       since: event.timeStamp,
     })
     if (fingers.size === 2) {
+      for (const finger of fingers.values()) finger.pinched = true
       apart = spread()
       release()
     }
@@ -58,10 +59,14 @@ export function attachTouch(surface, { report, send }) {
   const lift = (event) => {
     const finger = fingers.get(event.pointerId)
     if (!finger) return
-    const tapped = stick.hidden && fingers.size === 1 && event.timeStamp - finger.since < TAP.milliseconds
+    const still = stick.hidden && fingers.size === 1 &&
+      Math.hypot(finger.x - finger.startX, finger.y - finger.startY) < TAP.pixels
     fingers.delete(event.pointerId)
     release()
-    if (tapped && event.type === 'pointerup') send('walk', { x: event.offsetX, y: event.offsetY })
+    if (!still || event.type !== 'pointerup' || finger.pinched) return
+    const point = { x: event.offsetX, y: event.offsetY }
+    if (event.timeStamp - finger.since < TAP.milliseconds) send('walk', point)
+    else send('actions', { ...point, left: event.clientX, top: event.clientY })
   }
   surface.addEventListener('pointerup', lift)
   surface.addEventListener('pointercancel', lift)

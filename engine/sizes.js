@@ -7,6 +7,7 @@ export const CACHE_CELL = 1.5 // metres
 export const CACHE_SIDE = 128 // cells, a power of two
 export const CACHE_LAYERS = 24
 export const CACHE_SLICES = 8 // frames needed to refresh the whole cache
+export const MAX_FIRES = 8
 
 export const WAKE_CELL = 0.04 // metres, of the water and ground around the hero, see wake.js
 export const WAKE_CELLS = 512 // per side, a power of two

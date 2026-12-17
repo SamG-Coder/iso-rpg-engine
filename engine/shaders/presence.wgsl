@@ -104,6 +104,9 @@ fn surfaceHeight(p: vec2f) -> f32 { return max(groundHeight(p), waterLevel(p)); 
 
 fn withActors(pixel: vec2i, world: vec3f) -> vec3f {
   var colour = world;
+  if (view.fireCount > 0.0) {
+    colour = withFlames(pixel, colour, fromDepth(textureLoad(depthBuffer, pixel, 0)));
+  }
   var nearest = -1e30;
   for (var i = 0u; i < actors.count; i++) {
     let place = vec2i(vec2f(pixel) - tileCorner(actors.tiles[i]));
@@ -119,7 +122,9 @@ fn withActors(pixel: vec2i, world: vec3f) -> vec3f {
       let p = worldPosition(vec2f(pixel) + 0.5 + view.jitter, toDepth(height));
       free *= smoothstep(-0.008, 0.008, p.y - surfaceOf(p.xz));
     }
-    colour = mix(colour, seen.rgb / seen.a, seen.a * free);
+    var surface = seen.rgb / seen.a;
+    if (view.fireCount > 0.0) { surface = withFlames(pixel, surface, height); }
+    colour = mix(colour, surface, seen.a * free);
   }
   return colour;
 }

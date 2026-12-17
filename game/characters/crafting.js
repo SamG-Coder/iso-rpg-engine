@@ -40,9 +40,15 @@ export function ingredients(inventory, recipe) {
   return used
 }
 
-export function craft(inventory, recipe) {
+export function consume(inventory, recipe) {
   const used = ingredients(inventory, recipe)
-  if (!used) return
+  if (!used) return false
   for (const item of used) inventory.bag.delete(item)
+  inventory.revision++
+  return true
+}
+
+export function craft(inventory, recipe) {
+  if (!consume(inventory, recipe)) return
   return inventory.add(recipe.output)
 }

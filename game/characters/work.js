@@ -112,6 +112,30 @@ export function scoop(side, ground) {
   }
 }
 
+// Lower the material from the belt, release it over the near rim, then
+// withdraw the empty hand. Cancelling before release returns it to the bag.
+export function placeMaterial(side, height, hands, material, destinations) {
+  const reach = scoop(side, height)
+  let carrying = false
+  return {
+    duration: reach.duration,
+    contact: reach.duration - reach.contact,
+    sample(pose, t, walker) {
+      reach.sample(pose, reach.duration - t)
+      const hand = pose.hands[side]
+      hand.bundle = 1
+      hand.settle = ease((t - this.contact + 0.21) / 0.19)
+      const show = hand.weight === 1 && !walker.work.committed && t + 1e-9 < this.contact
+      if (show === carrying) return
+      if (show) {
+        const pieces = destinations().map((destination) => ({ destination }))
+        hands.liftBundle(material, pieces.length, pieces)
+      } else hands.stowBundle()
+      carrying = show
+    },
+  }
+}
+
 // Use the same planted kneel and mirrored reach as picking up equipment.
 export function gatherLow(side) {
   const duration = 3.6

@@ -17,6 +17,7 @@ const key = (i, j) => i * 73856093 + j
 
 export class Land {
   #cells = new Map()
+  placed = new Set() // player-built obstacles survive chunk replacement
   #world
 
   // `world` gives the part of the world that is loaded, see engine/world.js.
@@ -48,6 +49,9 @@ export class Land {
 
   // The first obstacle that touches a circle.
   #hit(x, z, margin) {
+    for (const item of this.placed) {
+      if ((item.x - x) ** 2 + (item.z - z) ** 2 < (item.radius + margin) ** 2) return item
+    }
     const [ci, cj] = [Math.floor(x / CELL), Math.floor(z / CELL)]
     for (let i = ci - 1; i <= ci + 1; i++)
       for (let j = cj - 1; j <= cj + 1; j++) {
@@ -249,7 +253,7 @@ export class Land {
     const heights = new Float32Array(SEARCH ** 2).fill(NaN)
     const drags = new Float32Array(SEARCH ** 2)
     const edge = MIDDLE * STEP
-    for (const { items } of this.#cells.values())
+    for (const { items } of [...this.#cells.values(), { items: this.placed }])
       for (const { x, z, radius } of items) {
         const [u, v, reach] = [(x - x0 + edge) / STEP, (z - z0 + edge) / STEP, (radius + BODY) / STEP]
         for (let j = Math.max(0, Math.ceil(v - reach)); j <= Math.min(SEARCH - 1, v + reach); j++)

@@ -10,6 +10,7 @@ import woodland from '../assets/props/woodland.glb?url'
 import { Walker } from '../characters/walker.js'
 import { Wardrobe } from '../characters/wardrobe.js'
 import { Daylight } from '../scene/daylight.js'
+import { siteFor } from '../scene/firepits.js'
 import { START } from '../scene/map.js'
 import { Realm } from '../scene/realm.js'
 import { createCloseUp } from './closeup.js'
@@ -42,6 +43,7 @@ function createGame(engine, realm, hero, walker, input, npcs, daylight) {
   const sparring = new Sparring(walker, Math.random, loadTraining(hero.name))
   const scoreboard = new Scoreboard(sparring)
   const harvest = new Harvest(walker, realm)
+  const { fires } = harvest
   const hud = new Hud(walker, sparring, harvest, daylight)
   const backpack = new Backpack(hero.rig)
   hud.bar.append(backpack.toggle)
@@ -51,20 +53,32 @@ function createGame(engine, realm, hero, walker, input, npcs, daylight) {
     hud.choose(detail, () => guide.travel([x, z]), null, npc)
   })
 
-  const choose = (detail, tap = false) => {
+  const choose = (detail, tap = false, point = engine.pick(detail.x, detail.y)) => {
     // Keep the ground target even if the camera follows the hero while choosing.
-    const [x, y, z] = engine.pick(detail.x, detail.y)
+    const [x, y, z] = point
     const item = hero.rig.itemAt(x, z, y, camera.basis.toEye)
     const npc = names.at(detail)
     const source = !item && !npc && harvest.at([x, y, z], camera.basis.toEye)
-    if (tap && !npc && !item && !source) guide.travel([x, z])
-    else hud.choose(detail, () => guide.travel([x, z]), item, npc, source)
+    const ground = !item && !npc && !source
+    if (tap && ground) guide.travel([x, z])
+    else hud.choose(detail, () => guide.travel([x, z]), item, npc, ground ? siteFor(x, z, realm.land) : source)
   }
   input.addEventListener('walk', ({ detail }) => {
     if (input.device === 'touch') choose({ ...detail, left: detail.x, top: detail.y }, true)
     else guide.go(detail)
   })
   input.addEventListener('actions', ({ detail }) => choose(detail))
+  input.addEventListener('interact', () => {
+    if (backpack.open) return
+    const detail = { left: innerWidth / 2, top: innerHeight / 2 }
+    const pit = fires.ahead(hero)
+    if (pit) return hud.choose(detail, null, null, null, pit)
+    const x = hero.position[0] + Math.sin(hero.heading)
+    const z = hero.position[2] + Math.cos(hero.heading)
+    choose(detail, false, [x, realm.land.height(x, z), z])
+  })
+  input.addEventListener('focus', ({ detail }) => hud.focus(detail))
+  input.addEventListener('confirm', (event) => hud.confirm(event))
   input.addEventListener('back', () => {
     hud.dismiss()
     backpack.panel.hidePopover()
@@ -82,11 +96,13 @@ function createGame(engine, realm, hero, walker, input, npcs, daylight) {
   input.addEventListener('turn', ({ detail }) => camera.turn(detail))
 
   return (seconds) => {
-    const browsing = input.device === 'controller' && backpack.open
+    const browsing = input.device === 'controller' && (backpack.open || hud.open)
     walker.steer = browsing ? null : input.steer && camera.toGround(input.steer)
     guide.update(seconds, input.lead)
     walker.update(seconds)
     if (daylight.advance(seconds, walker.sleepSeconds, walker.moving)) engine.sun = daylight.sun
+    fires.advance(daylight.elapsed)
+    if (!walker.action) fires.resting = null
     sparring.update(seconds)
     for (const npc of npcs) npc.update(seconds, hero, sparring.target === npc)
     scoreboard.update()
@@ -94,9 +110,13 @@ function createGame(engine, realm, hero, walker, input, npcs, daylight) {
     backpack.update()
     realm.follow([hero.position[0], hero.position[2]])
 
-    camera.viewHeight = Math.exp(scale.toward(Math.log(zoom), rate, seconds, 1e-5))
+    const camp = fires.resting
+    const height = camp ? Math.max(3.6, 3.4 * innerHeight / innerWidth) : zoom
+    camera.viewHeight = Math.exp(scale.toward(Math.log(height), camp ? DRAW_BACK : rate, seconds, 1e-5))
     const rests = !walker.moving && !scale.velocity
-    const goal = rests ? camera.snap(hero.position) : hero.position
+    const [x, y, z] = hero.position
+    const centre = camp ? [(x + camp.x) / 2, y + 0.12, (z + camp.z) / 2] : hero.position
+    const goal = rests ? camera.snap(centre) : centre
     camera.target = look.map((glide, i) => glide.toward(goal[i], FOLLOW, seconds))
     names.update(engine)
     const open = engine.isHidden(hero.position) ? 1 : 0

@@ -25,6 +25,7 @@ export class Engine {
   camera = new IsoCamera()
   sun = { elevation: 0.75, azimuth: 2.4 }
   lantern = null // { position, radius, colour }
+  fires = [] // { x, y, z, strength } at ground level
   cut = null // { position, radius, strength }: a circle in which plants in front of it open up
   marker = null // { position: [x, z], radius, strength }: a ring on the ground, in metres
   softness = 0 // how far everything but the characters is blurred, as a share of the image height
@@ -100,7 +101,8 @@ export class Engine {
     if (shadowsChanged) this.#sinceLight = 0
     const finished = this.#samples > STILL_FRAMES
     const frame = JSON.stringify([view.shift, this.marker, this.softness])
-    if (finished && !renderer.waterInView && !renderer.actors.actors.length && frame === this.#frame) return false
+    if (finished && !renderer.waterInView && !renderer.actors.actors.length &&
+        !this.fires.some((fire) => fire.strength) && frame === this.#frame) return false
     this.#frame = frame
 
     renderer.render(view, {
@@ -108,6 +110,7 @@ export class Engine {
       finished,
       sky: skyFor(this.sun),
       lantern: this.lantern ?? DARK,
+      fires: this.fires,
       cut: { ...this.#cutOnScreen(), moved: this.#sinceCut < CUT_FRAMES },
       debugView: this.debugView,
       softness: this.softness * height,

@@ -4,6 +4,10 @@ import test from 'node:test'
 import { Box3, Matrix4, Vector3 } from 'three'
 import { compose, loadModel, VERTEX_BYTES } from '../../engine/model.js'
 import { lowerBark, resourceAt, resourceKey } from '../scene/resources.js'
+import { viewBasis } from '../../engine/camera.js'
+import { Land } from '../scene/land.js'
+import { siteFor } from '../scene/firepits.js'
+import { Daylight } from '../scene/daylight.js'
 import { chop, Work } from './work.js'
 import { otherHand } from './inventory.js'
 import { Fighter } from './fighter.js'
@@ -18,9 +22,9 @@ const tree = { key: 'apple', kind: 'tree', x: 0, z: 1, radius: 0.24, size: 1 }
 const bush = { ...tree, key: 'hazel', kind: 'bush' }
 const rock = { ...tree, key: 'granite', kind: 'rock' }
 
-function scene(random = 0) {
+function scene(random = 0, terrain) {
   const actor = { position: [0, 0, 0], heading: 0, skeleton: { names: [] } }
-  const land = {
+  const land = terrain ?? {
     height: () => 0, depth: () => 0, isFree: () => true,
     findPath: (_, goal) => [goal], slide: (_, goal) => goal,
   }
@@ -39,6 +43,158 @@ function scene(random = 0) {
     assert.ok(!walker.approaching && !walker.work)
   }
   return { walker, hands, harvest, inventory, count, run, realm }
+}
+
+function clearing() {
+  const world = { covers: () => true, groundHeight: () => 0, height: () => 0 }
+  const land = new Land(() => world)
+  const site = siteFor(0, 2, land)
+  return { ...scene(0, land), world, land, site }
+}
+
+test('building needs six bag stones, dry ground and an uninterrupted reach', () => {
+  const { site, land, world, walker, inventory, count, harvest, hands } = clearing()
+  const build = () => harvest.choices(site)[0]
+  for (let i = 0; i < 5; i++) inventory.add(stone)
+  hands.wear(inventory.add(stone), 'R')
+  assert.equal(build().start(), false)
+  hands.stow('R')
+  world.height = () => 0.04
+  assert.equal(build().start(), false)
+  world.height = world.groundHeight = (x) => x * 0.4
+  assert.equal(build().start(), false)
+  world.height = world.groundHeight = () => 0
+  land.add(0, 0, new Float32Array([0.3, 2, 0.2]))
+  assert.equal(build().start(), false)
+  // The ring itself fits, but a boulder blocks the fourth kneeling position.
+  land.add(0, 0, new Float32Array([0, 2.9, 0.1]))
+  assert.equal(build().start(), false)
+  land.add(0, 0, new Float32Array())
+  assert.ok(build().start())
+  for (let i = 0; i < 300 && !walker.work; i++) walker.update(1 / 60)
+  walker.update(walker.work.action.contact - 1 / 60)
+  assert.equal(walker.actor.attachments.length, 1)
+  walker.steer = [1, 0]
+  for (let i = 0; i < 60; i++) walker.update(1 / 60)
+  assert.equal(walker.actor.attachments.length, 0)
+  assert.equal(count(stone), 6)
+  assert.equal(harvest.fires.pits.size, 0)
+})
+
+test('an alternate approach checks the original stone positions at contact', () => {
+  const { site, land, walker, harvest, inventory, count } = clearing()
+  for (let i = 0; i < 6; i++) inventory.add(stone)
+  // A rock sits between two planned stances on the far side. The path
+  // to the first stone is only reachable from a diagonal.
+  land.add(0, 0, new Float32Array([0.55, 2.98, 0.1]))
+  const path = land.findPath.bind(land)
+  land.findPath = (from, goal) => Math.abs(goal[0]) < 0.01 ? [] : path(from, goal)
+  assert.ok(harvest.choices(site)[0].start())
+  for (let i = 0; i < 300 && !walker.work; i++) walker.update(1 / 60)
+  assert.ok(Math.abs(walker.actor.position[0]) > 0.3)
+  walker.update(walker.work.action.contact)
+  assert.equal(count(stone), 5)
+  const [pit] = harvest.fires.pits
+  assert.equal(pit.start, Math.PI)
+})
+
+test('interrupting the ring spends only placed stones and permits resuming or packing up', () => {
+  for (const resume of [true, false]) {
+    const { site, walker, harvest, inventory, count, run, realm } = clearing()
+    for (let i = 0; i < 6; i++) inventory.add(stone)
+    inventory.add(wood)
+    assert.ok(harvest.choices(site)[0].start())
+    for (let n = 0; n < 600 && count(stone) > 4; n++) walker.update(1 / 60)
+    walker.steer = [0, -1]
+    walker.update(1 / 60)
+    walker.steer = null
+    for (let n = 0; n < 90; n++) walker.update(1 / 60)
+    const [pit] = harvest.fires.pits
+    assert.equal(harvest.fires.ahead(walker.actor), pit)
+    assert.equal(pit.stones.length, 2)
+    assert.equal(count(stone), 4)
+    assert.equal(harvest.choices(pit).length, 2)
+    if (resume) {
+      run(pit)
+      assert.equal(pit.stones.length, 6)
+      assert.equal(count(stone), 0)
+      assert.equal(harvest.choices(pit).length, 3)
+    }
+    run(pit, resume ? 2 : 1)
+    assert.equal(count(stone), 6)
+    assert.equal(count(wood), 1)
+    assert.deepEqual(realm.engine.fires, [])
+  }
+})
+
+test('adding wood from the same stance can be cancelled before release', () => {
+  const { site, walker, harvest, inventory, count, run } = clearing()
+  for (let i = 0; i < 6; i++) inventory.add(stone)
+  inventory.add(wood)
+  inventory.add(wood)
+  run(site)
+  const [pit] = harvest.fires.pits
+  run(pit)
+  const position = [...walker.actor.position]
+  assert.equal(harvest.fires.ahead(walker.actor), pit)
+  assert.ok(harvest.choices(pit)[0].start())
+  for (let i = 0; i < 120 && !walker.work; i++) walker.update(1 / 60)
+  assert.deepEqual(walker.actor.position, position)
+  walker.update(walker.work.action.contact - 1 / 60)
+  walker.path = [[2, 2]]
+  walker.update(1)
+  assert.equal(count(wood), 1)
+  assert.equal(pit.fuel, 240)
+  assert.equal(walker.actor.attachments.length, 0)
+})
+
+for (const hz of [10, 60, 144]) {
+  test(`a camp survives streaming, burns on the sleep clock and can be relit at ${hz} Hz`, () => {
+    const { site, land, walker, inventory, count, harvest, run } = clearing()
+    const { fires } = harvest
+    for (let i = 0; i < 6; i++) inventory.add(stone)
+    run(site, 0, hz)
+    assert.equal(count(stone), 0)
+    const [pit] = fires.pits
+    assert.equal(pit.stones.length, 6)
+    land.forget([8, 8])
+    land.add(0, 0, new Float32Array())
+    assert.equal(land.isFree(0, 2), false)
+    assert.equal(harvest.choices(pit)[0].start(), false)
+    for (let i = 0; i < 3; i++) inventory.add(wood)
+    run(pit, 0, hz)
+    run(pit, 0, hz)
+    assert.equal(count(wood), 1)
+    assert.equal(pit.fuel, 480)
+    for (let i = 0; i < 8; i++) {
+      const eye = viewBasis(i).toEye
+      const point = [pit.x, 0.6, pit.z].map((v, axis) => v - 0.6 * eye[axis] / eye[1])
+      assert.equal(fires.at(point, eye), pit)
+    }
+    walker.stamina = 0.1
+    run(pit, 1, hz)
+    assert.equal(walker.action, 'lie-down')
+    const clock = new Daylight()
+    for (let i = 0; i < hz * 30; i++) {
+      walker.update(1 / hz)
+      clock.advance(1 / hz, walker.sleepSeconds)
+      fires.advance(clock.elapsed)
+    }
+    assert.equal(walker.action, 'sleep')
+    assert.ok(walker.stamina > 0.8)
+    assert.equal(pit.fuel, 0)
+    assert.equal(pit.wood.length, 0)
+    walker.wake()
+    for (let i = 0; i < hz * 10; i++) walker.update(1 / hz)
+    run(pit, 0, hz)
+    assert.equal(pit.fuel, 240)
+    assert.equal(count(wood), 0)
+    fires.advance(240)
+    run(pit, 2, hz)
+    assert.equal(land.isFree(0, 2), true)
+    assert.equal(count(stone), 6)
+    assert.equal(fires.pits.size, 0)
+  })
 }
 
 test('a bush and rocks supply the bag, tools keep their identity and only bag ingredients are spent', () => {

@@ -1,8 +1,12 @@
 import { SIDES } from './inventory.js'
 import { barkDistance, resourceAt } from '../scene/resources.js'
 import { Fallen } from '../scene/fallen.js'
-import { axe, stick, stone, wood } from './crafting.js'
-import { Work, gatherLow, pluck, scoop, climb, chop, LOG_REACH, TREE_REACH, TREE_HEIGHT } from './work.js'
+import { BURN_HOURS, Firepits, OFFSET, REACH, STONES } from '../scene/firepits.js'
+import { axe, consume, ingredients, stick, stone, wood } from './crafting.js'
+import { Work, gatherLow, placeMaterial, pluck, scoop, climb, chop, LOG_REACH, TREE_REACH, TREE_HEIGHT } from './work.js'
+
+const ROCK = { costs: [[stone, 1]] }
+const FUEL = { costs: [[wood, 1]] }
 
 // Approach logs broadside so the hero's feet stay clear of their ends.
 function headings(source, toward) {
@@ -25,7 +29,11 @@ function* stancesFor(walker, source, distance, sideOffset = 0, from) {
   // The kneeling clip reaches diagonally. Align its fingertips with the
   // nearest edge of a rock, including large boulders.
   const size = scale + source.radius / Math.hypot(distance, sideOffset)
-  for (const heading of headings(source, toward)) {
+  // Work from outside the rim. Account for the off-centre hand so a
+  // second log can be added without walking around the pit.
+  const inward = source.inward ?? (source.kind === 'firepit' ? toward : null)
+  const aim = inward === null ? toward : inward - Math.atan2(sideOffset, distance)
+  for (const heading of headings(source, aim)) {
     const sin = Math.sin(heading)
     const cos = Math.cos(heading)
     let reach = distance * size
@@ -39,7 +47,8 @@ function* stancesFor(walker, source, distance, sideOffset = 0, from) {
     ]
     if (!land.isFree(...goal) || land.depth(...goal) > 0.01) continue
     const floor = land.height(...goal)
-    if (Math.abs(land.height(source.x, source.z) - floor) > 0.23 * (reach + 0.1)) continue
+    const span = source.inward == null ? reach : Math.hypot(reach, sideOffset * size)
+    if (Math.abs(land.height(source.x, source.z) - floor) > 0.23 * (span + 0.1)) continue
     const path = land.findPath([x, z], goal)
     const last = path.at(-1)
     if (last && Math.hypot(last[0] - goal[0], last[1] - goal[1]) < 0.001) yield { goal, heading, path }
@@ -55,11 +64,14 @@ export class Harvest {
     this.realm = realm
     this.random = random
     this.fallen = new Fallen(realm.engine, walker.actor.rig.meshes)
+    this.fires = new Firepits(realm.engine, walker.actor.rig.meshes, walker.land)
   }
 
   at(point, eye) {
     const pile = this.fallen.at(point, eye)
     if (pile) return pile
+    const pit = this.fires.at(point, eye)
+    if (pit) return pit
     const source = resourceAt(this.realm.engine.world, point, eye)
     if (!this.felled.has(source?.key)) return source
   }
@@ -71,7 +83,12 @@ export class Harvest {
       reason,
       start: () => {
         if (reason || revision !== this.walker.actor.rig.inventory.revision) return false
-        if (source.key ? this.felled.has(source.key) : !this.fallen.piles.has(source)) return false
+        if (this.walker.action || this.walker.sparring) return false
+        if (source.kind === 'site') {
+          if (!this.fires.canBuild(source, this.walker.actor)) return false
+        } else if (source.kind === 'firepit') {
+          if (!this.fires.pits.has(source)) return false
+        } else if (source.key ? this.felled.has(source.key) : !this.fallen.piles.has(source)) return false
         return start()
       },
     }))
@@ -81,6 +98,7 @@ export class Harvest {
     const { walker } = this
     const hands = walker.actor.rig
     const side = SIDES.find((s) => !hands.held(s))
+    if (source.kind === 'site' || source.kind === 'firepit') return this.#camp(source, side)
     if (source.kind === 'stick') {
       return [{
         label: 'Gather ' + source.count + (source.count === 1 ? ' stick' : ' sticks'),
@@ -103,6 +121,86 @@ export class Harvest {
     const label = source.kind === 'rock' ? 'Gather stones' : 'Gather sticks'
     const reason = this.gathered.has(source.key) ? 'Gathered' : !side ? 'Hands full' : ''
     return [{ label, reason, start: () => this.#gather(source, side) }]
+  }
+
+  #camp(source, side) {
+    const { walker, fires } = this
+    const hands = walker.actor.rig
+    const empty = source.kind === 'site'
+    const missing = STONES - (source.stones?.length ?? 0)
+    const recipe = missing ? { costs: [[stone, missing]] } : FUEL
+    const cost = missing ? missing + (missing === 1 ? ' stone' : ' stones') : 'wood'
+    let reason = ''
+    if (!ingredients(hands.inventory, recipe)) reason = 'Need ' + cost
+    else if (!side) reason = 'Hands full'
+    else if (empty && !fires.canBuild(source, walker.actor)) reason = fires.full ? 'Pack up a firepit' : 'Find level, dry ground'
+    const place = {
+      label: missing ? (empty ? 'Build firepit' : 'Finish firepit') : 'Add wood',
+      reason,
+      start: () => this.#place(source, side),
+    }
+    if (!reason) place.label += missing ? ' · ' + cost : ' · +' + BURN_HOURS + 'h'
+    if (empty) return [place]
+    const rest = {
+      label: 'Rest by firepit',
+      start: () => {
+        const scale = walker.actor.sizes?.legs ?? 1
+        // Leave space for gear laid on the ground in front of the sleeper.
+        const footprint = hands.footprint()
+        const reach = Math.max(0.79, ...footprint.map(([, z]) => z + 0.32 / scale))
+        for (const plan of stancesFor(walker, source, reach)) {
+          const [x, z] = plan.goal
+          const stance = [x, walker.land.height(x, z), z]
+          if (!walker.land.restSlope(stance, plan.heading, scale, footprint)) continue
+          return walker.approach(plan, () => {
+            if (walker.rest()) fires.resting = source
+          })
+        }
+        return false
+      },
+    }
+    const choices = missing ? [place] : [place, rest]
+    if (!source.fuel && side) choices.push({
+      label: 'Pack up firepit',
+      start: () => this.#start(source, 0.15, () => ({
+        ...gatherLow(side), label: 'Packing up',
+        commit: () => {
+          fires.remove(source)
+          for (let i = 0; i < source.stones.length; i++) hands.inventory.add(stone)
+        },
+      }), side === 'L' ? 0.42 : -0.42),
+    })
+    return choices
+  }
+
+  #place(source, side) {
+    const { walker, fires } = this
+    const hands = walker.actor.rig
+    const count = source.stones?.length ?? 0
+    const building = count < STONES
+    const scale = walker.actor.sizes?.legs ?? 1
+    // Keep the feet outside the stones but bring the end of a 39 cm
+    // billet over the bed before letting go.
+    const target = building ? fires.nextStone(source, walker.actor.position)
+      : { ...source, radius: Math.max(0.19, 0.74 - Math.hypot(REACH, OFFSET) * scale) }
+    return this.#start(target, REACH, ({ goal }) => {
+      const height = (target.y - walker.land.height(...goal) + (building ? 0 : 0.23)) / scale
+      let pit
+      return {
+        ...placeMaterial(side, height, hands, building ? stone : wood,
+          () => building ? [target.matrix] : fires.nextWood(source)),
+        label: building ? 'Placing stone ' + (count + 1) + '/' + STONES : 'Adding wood',
+        commit: () => {
+          if (source.kind === 'site' && !fires.canBuild(source, walker.actor, target.start)) return
+          if (!consume(hands.inventory, building ? ROCK : FUEL)) return
+          if (building) pit = fires.placeStone(source, target)
+          else fires.feed(source)
+        },
+        next: () => {
+          if (pit && pit.stones.length < STONES) this.#place(pit, side)
+        },
+      }
+    }, side === 'L' ? OFFSET : -OFFSET)
   }
 
   #gather(source, side) {
