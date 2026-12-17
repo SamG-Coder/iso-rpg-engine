@@ -1,5 +1,6 @@
 // The frame: rasterise -> bridge -> sun rays -> refresh cache -> light -> water -> filter -> present -> final.
-import { ActorLayer, createActorPipelines } from './actors.js'
+import { ActorLayer, createActorPipelines, VERTEX_LAYOUT } from './actors.js'
+import { RigidBatch, TRANSFORMS } from './rigid.js'
 import { dot } from './camera.js'
 import { MAX_INSTANCES, TEXELS, WINDOW_CHUNKS } from './chunk.js'
 import { Culling } from './culling.js'
@@ -78,10 +79,10 @@ export class Renderer {
     const raster = device.createShaderModule({
       code: viewCode + worldCode + terrainCode + soilCode + tileCode + gbufferCode,
     })
-    const surfacePipeline = (name, topology) =>
+    const surfacePipeline = (name, topology, buffers = []) =>
       device.createRenderPipelineAsync({
         layout: 'auto',
-        vertex: { module: raster, entryPoint: `${name}Vertex` },
+        vertex: { module: raster, entryPoint: `${name}Vertex`, buffers },
         fragment: {
           module: raster,
           entryPoint: `${name}Fragment`,
@@ -107,6 +108,7 @@ export class Renderer {
     const compiling = {
       terrainPipeline: surfacePipeline('terrain', 'triangle-list'),
       cardPipeline: surfacePipeline('card', 'triangle-strip'),
+      rigidPipeline: surfacePipeline('rigid', 'triangle-list', [VERTEX_LAYOUT, TRANSFORMS]),
       bridgePipeline: computePipeline(device, viewCode + bridgeCode),
       cachePipeline: computePipeline(device, rays + radianceCode + cacheCode, { STOP_ABOVE: 1 }),
       sunPipeline: computePipeline(device, rays + surfaceCode + sunCode, { STOP_ABOVE: 1 }),
@@ -133,8 +135,9 @@ export class Renderer {
     this.actors = new ActorLayer(device, this.actorPipelines)
     this.wading = new Wading(world, this.wake, this.drops)
     const buffer = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST })
-    this.viewData = new Float32Array(72)
+    this.viewData = new Float32Array(76)
     this.view = buffer(this.viewData.byteLength, GPUBufferUsage.UNIFORM)
+    this.rigid = new RigidBatch(device, this.rigidPipeline, this.view)
     this.visible = buffer(WINDOW_CHUNKS ** 2 * MAX_INSTANCES * 4, GPUBufferUsage.STORAGE)
     this.cache = buffer(CACHE_SIDE ** 2 * CACHE_LAYERS * CACHE_CELL_BYTES, GPUBufferUsage.STORAGE)
 
@@ -324,8 +327,9 @@ export class Renderer {
       ...[camera.target[0], camera.target[2]].map((metres) => Math.floor(metres / CACHE_CELL) - CACHE_SIDE / 2),
       ...[softness, 0],
       ...(marker ? [...marker.position, marker.radius, marker.strength] : [0, 0, 0, 0]),
-      ...[...camera.shift, 0, 0],
+      ...[...camera.shift, ...world.tiltDirection],
       ...this.wake.view,
+      ...this.changedPixels(camera),
     ])
     device.queue.writeBuffer(this.view, 0, this.viewData)
 
@@ -340,6 +344,24 @@ export class Renderer {
     const timed = this.timer.resolve(encoder)
     device.queue.submit([encoder.finish()])
     if (timed) this.timer.read()
+  }
+
+  // Keep accumulated lighting outside the bounds of moving world objects.
+  changedPixels(camera) {
+    const { changes } = this.world
+    let [left, top] = this.size
+    let right = 0
+    let bottom = 0
+    for (const { position, radius } of changes) {
+      const [x, y] = this.toScreen(camera, position)
+      const pixels = radius * camera.pixelsPerMetre + 2
+      left = Math.min(left, x - pixels)
+      top = Math.min(top, y - pixels)
+      right = Math.max(right, x + pixels)
+      bottom = Math.max(bottom, y + pixels)
+    }
+    changes.length = 0
+    return [left, top, right, bottom]
   }
 
   // Where a point of the world lies in the image, in pixels.
@@ -422,6 +444,7 @@ export class Renderer {
       pass.setBindGroup(1, this.cardsOf(species))
       pass.draw(4, count[species], 0, first[species])
     }
+    this.rigid.draw(pass)
     pass.setPipeline(this.terrainPipeline)
     pass.setBindGroup(0, this.terrainGroup)
     const [left, back] = this.world.origin

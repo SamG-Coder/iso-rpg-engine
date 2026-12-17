@@ -147,6 +147,7 @@ export class Engine {
       lighting,
       cut,
       this.world.version,
+      this.world.motion,
     ])
     this.#sinceCut = cut === this.#cutPlace ? this.#sinceCut + 1 : 0
     this.#cutPlace = cut

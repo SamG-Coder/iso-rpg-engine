@@ -1,4 +1,5 @@
 import { itemName, SIDES } from '../../characters/inventory.js'
+import { craft, ingredients, recipes } from '../../characters/crafting.js'
 import './backpack.css'
 
 const hand = { L: 'Left', R: 'Right' }
@@ -68,14 +69,14 @@ export class Backpack {
   update() {
     if (!this.open) return
     const { inventory, walker } = this.hands
-    if (inventory.revision !== this.#revision || walker.action !== this.#busy) this.render()
+    if (inventory.revision !== this.#revision || (walker.action || walker.sparring) !== this.#busy) this.render()
   }
 
   render() {
     const restoreFocus = this.panel.contains(document.activeElement)
     const { inventory, walker } = this.hands
     this.#revision = inventory.revision
-    this.#busy = walker.action
+    this.#busy = walker.action || walker.sparring
     const { panel } = this
     panel.innerHTML = `<header>Equipment</header><div class="hand-slots"></div>
       <h2>Backpack</h2><div class="bag-items"></div><footer></footer>`
@@ -128,8 +129,32 @@ export class Backpack {
         slots.append(empty)
       }
     }
-    for (const instance of inventory.bag) list.append(entry(instance, null, instance.prop.twoHanded ? 'Two hands' : 'One hand'))
+    const stacks = Map.groupBy(inventory.bag, (item) => item.prop)
+    for (const stack of stacks.values()) {
+      const instance = stack.includes(this.#selected) ? this.#selected : stack[0]
+      const label = instance.prop.twoHanded ? 'Two hands' : 'One hand'
+      list.append(entry(instance, null, stack.length > 1 ? label + ' × ' + stack.length : label))
+    }
     if (!inventory.bag.size) list.textContent = 'Empty'
+    const heading = document.createElement('h2')
+    heading.textContent = 'Craft from backpack'
+    const crafting = document.createElement('div')
+    crafting.className = 'bag-items'
+    for (const recipe of recipes) {
+      const costs = recipe.costs.map(([prop, n]) => n + ' × ' + prop.name)
+      if (recipe.tool) costs.push('Requires ' + recipe.tool.name)
+      const make = button('', () => {
+        if (walker.action || walker.sparring) return
+        this.#selected = craft(inventory, recipe)
+        this.render()
+      })
+      const title = document.createElement('strong')
+      title.textContent = recipe.tool ? 'Wooden ' + recipe.output.name.toLowerCase() : recipe.output.name
+      make.append(title, costs.join(' · '))
+      make.disabled = !!walker.action || walker.sparring || !ingredients(inventory, recipe)
+      crafting.append(make)
+    }
+    panel.append(heading, crafting)
     const rows = [...panel.querySelectorAll('[aria-pressed]')]
     const active = rows.find((row) => row.instance === this.#selected) ?? list.querySelector('button') ?? rows[0]
     active?.click()

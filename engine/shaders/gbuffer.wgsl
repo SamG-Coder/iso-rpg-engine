@@ -104,6 +104,18 @@ fn cardVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index
   let corner = mix(species.rect.xy, species.rect.zw, side) * item.scale;
   var point = item.position + view.right * corner.x + view.up * corner.y;
   var height = dot(item.position - view.focus, view.toEye);
+  if (item.tilt != 0.0) {
+    let h = corner.y / view.up.y;
+    // Rotate the card width as well as its centre line. Otherwise the
+    // whole crown collapses into one scanline in a side-on fall.
+    let axis = vec3f(view.tiltDirection.x, 0.0, view.tiltDirection.y);
+    let across = corner.x * dot(axis, view.right);
+    let shift = h * sin(item.tilt) + across * (cos(item.tilt) - 1.0);
+    let drop = h * (cos(item.tilt) - 1.0) - across * sin(item.tilt);
+    let delta = axis * shift + vec3f(0.0, drop, 0.0);
+    point += delta;
+    height += dot(delta, view.toEye);
+  }
 
   if (species.followsGround > 0.5) {
     // Shear low plants along the slope. Valid because they hug the ground plane.
@@ -164,4 +176,26 @@ fn cardFragment(in: Card) -> CardPixel {
   let normal = normalize(view.right * n.x + view.up * n.y + view.toEye * sqrt(max(1.0 - dot(n, n), 4e-4)));
   let colour = mix(surface.dark, surface.bright, seen.blend) * sqrt(mix(vec3f(1.0), in.tint, surface.leaf));
   return CardPixel(vec4f(colour, surface.leaf), vec4f(normal, height), toDepth(height));
+}
+
+struct Rigid {
+  @builtin(position) clip: vec4f,
+  @location(0) colour: vec3f,
+  @location(1) normal: vec3f,
+  @location(2) height: f32,
+}
+
+@vertex
+fn rigidVertex(
+  @location(0) position: vec3f, @location(1) normal: vec4f, @location(2) colour: vec4f,
+  @location(6) x: vec4f, @location(7) y: vec4f, @location(8) z: vec4f, @location(9) origin: vec4f,
+) -> Rigid {
+  let basis = mat3x3f(x.xyz, y.xyz, z.xyz);
+  let point = basis * position + origin.xyz;
+  return Rigid(clipPosition(point), sqrt(colour.rgb), basis * normal.xyz, dot(point - view.focus, view.toEye));
+}
+
+@fragment
+fn rigidFragment(in: Rigid) -> Pixel {
+  return Pixel(vec4f(in.colour, 0.0), vec4f(normalize(in.normal), in.height));
 }

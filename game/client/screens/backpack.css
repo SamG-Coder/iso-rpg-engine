@@ -67,11 +67,12 @@
   background: transparent;
   border: 0;
 }
-.backpack button[aria-pressed] {
+.backpack button[aria-pressed], .bag-items button {
   text-align: left;
   color: #d0ae79;
   font-size: 13px;
 }
+.bag-items button:disabled strong { color: #b09e86; }
 .backpack strong {
   display: block;
   margin-top: 4px;

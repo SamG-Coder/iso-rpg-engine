@@ -1,0 +1,199 @@
+import { SIDES } from './inventory.js'
+import { resourceAt } from '../scene/resources.js'
+import { Fallen } from '../scene/fallen.js'
+import { axe, stick, stone, wood } from './crafting.js'
+import { Work, gatherLow, pluck, climb, chop } from './work.js'
+
+// Approach logs broadside so the hero's feet stay clear of their ends.
+function headings(source, toward) {
+  if (source.kind === 'log') {
+    const side = Math.sin(toward - source.heading) >= 0 ? 1 : -1
+    const across = source.heading + side * Math.PI / 2
+    return [0, 4, 1, -1, 3, -3].map((step) => across + step * Math.PI / 4)
+  }
+  return [0, 1, -1, 2, -2, 3, -3, 4].map((step) => toward + step * Math.PI / 4)
+}
+
+// Test a ring of stances. An incomplete path must never
+// grant the reward, even if its endpoint lies close to the target.
+function stanceFor(walker, source, distance, sideOffset = 0) {
+  const { actor, land } = walker
+  if (land.depth(source.x, source.z) > 0.01) return
+  const [x, , z] = actor.position
+  const toward = Math.atan2(source.x - x, source.z - z)
+  const scale = actor.sizes?.legs ?? 1
+  // The kneeling clip reaches diagonally. Align its fingertips with the
+  // nearest edge of a rock, including large boulders.
+  const size = scale + source.radius / Math.hypot(distance, sideOffset)
+  const reach = distance * size
+  for (const heading of headings(source, toward)) {
+    const sin = Math.sin(heading)
+    const cos = Math.cos(heading)
+    const goal = [
+      source.x - reach * sin - sideOffset * size * cos,
+      source.z - reach * cos + sideOffset * size * sin,
+    ]
+    if (!land.isFree(...goal) || land.depth(...goal) > 0.01) continue
+    const floor = land.height(...goal)
+    if (Math.abs(land.height(source.x, source.z) - floor) > 0.23 * (reach + 0.1)) continue
+    const path = land.findPath([x, z], goal)
+    const last = path.at(-1)
+    if (last && Math.hypot(last[0] - goal[0], last[1] - goal[1]) < 0.001) return { goal, heading, path }
+  }
+}
+
+export class Harvest {
+  gathered = new Set()
+  felled = new Set()
+
+  constructor(walker, realm, random = Math.random) {
+    this.walker = walker
+    this.realm = realm
+    this.random = random
+    this.fallen = new Fallen(realm.engine, walker.actor.rig.meshes)
+  }
+
+  at(point, eye) {
+    const pile = this.fallen.at(point, eye)
+    if (pile) return pile
+    const source = resourceAt(this.realm.engine.world, point, eye)
+    if (!this.felled.has(source?.key)) return source
+  }
+
+  choices(source) {
+    const revision = this.walker.actor.rig.inventory.revision
+    return this.#options(source).map(({ label, reason, start }) => ({
+      label,
+      reason,
+      start: () => {
+        if (reason || revision !== this.walker.actor.rig.inventory.revision) return false
+        if (source.key ? this.felled.has(source.key) : !this.fallen.piles.has(source)) return false
+        return start()
+      },
+    }))
+  }
+
+  #options(source) {
+    const { walker } = this
+    const hands = walker.actor.rig
+    const side = SIDES.find((s) => !hands.held(s))
+    if (source.kind === 'stick') {
+      return [{
+        label: 'Gather ' + source.count + (source.count === 1 ? ' stick' : ' sticks'),
+        reason: side ? '' : 'Hands full',
+        start: () => this.#collect([source], side),
+      }]
+    }
+    if (source.kind === 'tree' || source.kind === 'log') {
+      const slot = [...hands.inventory.slots.values()].find(({ prop }) => prop === axe)
+      const logs = source.kind === 'log'
+      const cut = {
+        label: logs ? 'Cut log into wood' : 'Fell tree',
+        reason: slot ? '' : 'Equip stone axe',
+        start: () => this.#cut(source, slot, logs),
+      }
+      if (logs) return [cut]
+      const reason = this.gathered.has(source.key) ? 'Gathered' : hands.inventory.slots.size ? 'Free both hands' : ''
+      return [{ label: 'Climb and shake', reason, start: () => this.#shake(source) }, cut]
+    }
+    const label = source.kind === 'rock' ? 'Gather stones' : 'Gather sticks'
+    const reason = this.gathered.has(source.key) ? 'Gathered' : !side ? 'Hands full' : ''
+    return [{ label, reason, start: () => this.#gather(source, side) }]
+  }
+
+  #gather(source, side) {
+    if (this.gathered.has(source.key)) return false
+    const rock = source.kind === 'rock'
+    const offset = side === 'L' ? 0.42 : -0.42
+    const motion = rock ? gatherLow(side) : pluck(side, Math.min(1.05, Math.max(0.58, source.size * 1.3)))
+    return this.#start(source, rock ? 0.15 : 0.49, () => ({
+      ...motion,
+      label: rock ? 'Gathering stones' : 'Gathering sticks',
+      commit: () => {
+        this.gathered.add(source.key)
+        const prop = rock ? stone : stick
+        for (let i = 0; i < 2; i++) this.walker.actor.rig.inventory.add(prop)
+      },
+    }), rock ? offset : 0)
+  }
+
+  #shake(source) {
+    if (this.gathered.has(source.key)) return false
+    return this.#start(source, 0.46, (plan) => {
+      const { world } = this.realm.engine
+      let piles
+      let landed = false
+      const motion = climb((angle) => world.tilt(source.chunk, source.index, angle, plan.heading + Math.PI / 2))
+      return {
+        ...motion,
+        sample: (pose, t, walker) => {
+          motion.sample(pose, t, walker)
+          if (piles && !landed) {
+            const flight = (t - motion.contact) / 0.79
+            this.fallen.animate(piles, flight)
+            landed = flight >= 1
+          }
+        },
+        commit: () => {
+          this.gathered.add(source.key)
+          const count = 4 + Math.floor(this.random() * 7)
+          piles = this.fallen.scatter(source, plan, count, false, this.walker.land)
+          this.fallen.animate(piles, (this.walker.work.elapsed - motion.contact) / 0.79)
+        },
+        next: () => this.#collect(piles, 'L'),
+      }
+    })
+  }
+
+  #collect(piles, side) {
+    const [pile, ...remaining] = piles
+    return this.#start(pile, 0.15, () => ({
+      ...gatherLow(side), label: 'Gathering sticks',
+      commit: () => {
+        this.fallen.remove(pile)
+        for (let i = 0; i < pile.count; i++) this.walker.actor.rig.inventory.add(stick)
+      },
+      next: () => {
+        if (remaining.length) this.#collect(remaining, side)
+      },
+    }), side === 'L' ? 0.34 : -0.34)
+  }
+
+  #cut(source, slot, logs) {
+    return this.#start(source, logs ? 0.66 : 0.74, (plan) => {
+      const { world } = this.realm.engine
+      const motion = chop(slot, logs, (shake, fall) => {
+        if (!logs) world.tilt(source.chunk, source.index, shake + fall * Math.PI / 2, plan.heading)
+      })
+      return {
+        ...motion,
+        commit: () => {
+          if (logs) {
+            this.fallen.remove(source)
+            for (let i = 0; i < source.count * 2; i++) this.walker.actor.rig.inventory.add(wood)
+          }
+        },
+        finish: () => {
+          if (logs) return
+          this.felled.add(source.key)
+          this.realm.fell(source)
+          this.fallen.scatter(source, plan, 3, true, this.walker.land)
+        },
+      }
+    })
+  }
+
+  #start(source, reach, build, offset) {
+    const { walker } = this
+    if (walker.action || walker.sparring) return false
+    const plan = stanceFor(walker, source, reach, offset)
+    if (!plan) return false
+    const { inventory } = walker.actor.rig
+    const revision = inventory.revision
+    return walker.approach(plan, () => {
+      if (inventory.revision !== revision || !walker.land.isFree(...plan.goal)) return
+      if (walker.land.depth(...plan.goal) > 0.01 || walker.land.depth(source.x, source.z) > 0.01) return
+      new Work(walker, build(plan))
+    })
+  }
+}
